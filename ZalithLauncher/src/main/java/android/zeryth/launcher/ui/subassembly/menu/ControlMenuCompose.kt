@@ -50,6 +50,16 @@ import net.kdt.pojavlaunch.customcontrols.EditorExitable
  * app's Compose theme (rounded tonal buttons, surface containers), and
  * routed to the same ControlLayout calls.
  */
+/** Bridge for Java hosts (CustomControlsActivity): returns the ComposeView content lambda. */
+fun controlMenuContent(
+    activity: Activity,
+    exitListener: EditorExitable,
+    controlLayout: ControlLayout,
+    export: Boolean = true
+): @Composable () -> Unit = {
+    ControlMenuPanelThemed(activity, exitListener, controlLayout, export)
+}
+
 @Composable
 fun ControlMenuPanelThemed(
     activity: Activity,

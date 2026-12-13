@@ -56,11 +56,8 @@ public class CustomControlsActivity extends BaseActivity implements EditorExitab
 		});
 
 		androidx.compose.ui.platform.ComposeView composeView = new androidx.compose.ui.platform.ComposeView(this);
-		composeView.setContent(() -> {
-			android.zeryth.launcher.ui.subassembly.menu.ControlMenuComposeKt.ControlMenuPanelThemed(
-					CustomControlsActivity.this, CustomControlsActivity.this, controlLayout, true);
-			return kotlin.Unit.INSTANCE;
-		});
+		composeView.setContent(android.zeryth.launcher.ui.subassembly.menu.ControlMenuComposeKt.controlMenuContent(
+				CustomControlsActivity.this, CustomControlsActivity.this, controlLayout, true));
 
 		drawerNavigationView.addView(composeView);
 		controlLayout.setModifiable(true);
