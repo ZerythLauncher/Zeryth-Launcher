@@ -144,6 +144,13 @@
             android:theme="@style/Theme.Material3.DayNight.Dialog.Alert" />
 
         <activity
+            android:name="net.kdt.pojavlaunch.CustomControlsActivity"
+            android:configChanges="keyboardHidden|orientation|screenSize|keyboard|navigation"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="sensorLandscape" />
+
+        <activity
             android:name=".filemanager.ui.FileManagerActivity"
             android:process=":filemanager"
             android:taskAffinity=":filemanager"

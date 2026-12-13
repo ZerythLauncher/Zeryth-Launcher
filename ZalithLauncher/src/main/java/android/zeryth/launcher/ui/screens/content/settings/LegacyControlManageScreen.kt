@@ -139,6 +139,12 @@ fun LegacyControlManageContent(
         LegacyControlManager.refresh()
     }
 
+    val editorLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        LegacyControlManager.refresh()
+    }
+
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -351,7 +357,11 @@ fun LegacyControlManageContent(
                     legacyByFile[data.file]?.let { shareFile(context, it.file) }
                 },
                 onEditLayout = { data ->
-                    legacyByFile[data.file]?.let { operation = LegacyOperation.EditInfo(it) }
+                    legacyByFile[data.file]?.let {
+                        val intent = android.content.Intent(context, net.kdt.pojavlaunch.CustomControlsActivity::class.java)
+                        intent.putExtra(net.kdt.pojavlaunch.CustomControlsActivity.BUNDLE_CONTROL_PATH, it.file.absolutePath)
+                        editorLauncher.launch(intent)
+                    }
                 },
                 onEditText = { data, string, type ->
                     legacyByFile[data.file]?.let {

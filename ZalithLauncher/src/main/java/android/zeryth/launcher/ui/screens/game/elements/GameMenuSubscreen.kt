@@ -121,6 +121,7 @@ fun GameMenuSubscreen(
     isLegacyMode: Boolean = false,
     mouseCursorEnabled: Boolean = false,
     onToggleMouseCursor: () -> Unit = {},
+    onEditLegacyLayout: () -> Unit = {},
     onSendKeycode: () -> Unit,
     onReplacementControl: () -> Unit,
     onEditLayout: () -> Unit,
@@ -177,6 +178,7 @@ fun GameMenuSubscreen(
                                 isLegacyMode = isLegacyMode,
                                 mouseCursorEnabled = mouseCursorEnabled,
                                 onToggleMouseCursor = onToggleMouseCursor,
+                                onEditLegacyLayout = onEditLegacyLayout,
                                 onSendKeycode = onSendKeycode,
                                 onReplacementControl = onReplacementControl,
                                 onEditLayout = onEditLayout
@@ -526,6 +528,7 @@ private fun ControlOverview(
     isLegacyMode: Boolean = false,
     mouseCursorEnabled: Boolean = false,
     onToggleMouseCursor: () -> Unit = {},
+    onEditLegacyLayout: () -> Unit = {},
     onSendKeycode: () -> Unit,
     onReplacementControl: () -> Unit,
     onEditLayout: () -> Unit
@@ -554,6 +557,18 @@ private fun ControlOverview(
         }
         //切换虚拟鼠标光标（仅Legacy模式）
         if (isLegacyMode) {
+            item {
+                MenuTextButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    text = stringResource(R.string.option_edit_controls),
+                    onClick = {
+                        onEditLegacyLayout()
+                        closeScreen()
+                    },
+                    color = color,
+                    contentColor = contentColor,
+                )
+            }
             item {
                 MenuTextButton(
                     modifier = Modifier.fillMaxWidth(),

@@ -11,4 +11,12 @@
       <dimen name="_40sdp">40dp</dimen>
       <dimen name="_48sdp">48dp</dimen>
       <dimen name="_280sdp">280dp</dimen>
+      <dimen name="_260sdp">260dp</dimen>
+      <dimen name="_12sdp">12dp</dimen>
+      <dimen name="_8sdp">8dp</dimen>
+      <dimen name="padding_small">@dimen/_2sdp</dimen>
+      <dimen name="padding_moderate">@dimen/_6sdp</dimen>
+      <dimen name="padding_heavy">@dimen/_12sdp</dimen>
+      <dimen name="padding_input_bottom">@dimen/padding_heavy</dimen>
+      <dimen name="dialog_min_width">@dimen/_480sdp</dimen>
   </resources>

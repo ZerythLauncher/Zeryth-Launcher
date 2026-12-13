@@ -191,6 +191,7 @@ fun PojavControlLayout(
     legacyFile: File,
     isGrabbing: Boolean,
     mouseCursorToggleRequest: Int = 0,
+    reloadKey: Int = 0,
     onMenuButtonClicked: () -> Unit,
     onKeyboardButtonClicked: () -> Unit = {},
     onMouseCursorStateChanged: (Boolean) -> Unit = {}
@@ -200,7 +201,7 @@ fun PojavControlLayout(
     val currentOnCursorStateChanged by rememberUpdatedState(onMouseCursorStateChanged)
     val mouseControlMode = ControlSettings.mouseControlMode.state
 
-    key(legacyFile.absolutePath) {
+    key(legacyFile.absolutePath + "_" + reloadKey) {
         AndroidView(
             factory = { context ->
                 Tools.currentDisplayMetrics.setTo(context.resources.displayMetrics)

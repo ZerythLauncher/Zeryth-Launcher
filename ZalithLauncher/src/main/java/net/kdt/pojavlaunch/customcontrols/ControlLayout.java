@@ -80,7 +80,7 @@ public class ControlLayout extends FrameLayout {
 
 
         public void loadLayout(String jsonPath) throws IOException, JsonSyntaxException {
-                File jsonFile = jsonPath != null ? new File(jsonPath) : new File(ControlSettings.INSTANCE.getControlLayout().getValue());
+                File jsonFile = jsonPath != null ? new File(jsonPath) : new File(PathManager.DIR_CTRLMAP_PATH + "/" + ControlSettings.INSTANCE.getLegacyControlLayout().getValue());
 
                 CustomControls layout;
                 if (jsonFile.exists()) {
@@ -850,7 +850,8 @@ public class ControlLayout extends FrameLayout {
                 SelectControlsDialog dialog = new SelectControlsDialog(getContext(), file -> {
                         String absolutePath = file.getAbsolutePath();
                         try {
-                                ControlSettings.INSTANCE.getControlLayout().save(absolutePath);
+                                ControlSettings.INSTANCE.getLegacyControlLayout().save(file.getName());
+                                ControlSettings.INSTANCE.getControlType().save("legacy");
                                 loadLayout(absolutePath);
                         } catch (IOException|JsonSyntaxException e) {
                                 Tools.showError(getContext(), e);

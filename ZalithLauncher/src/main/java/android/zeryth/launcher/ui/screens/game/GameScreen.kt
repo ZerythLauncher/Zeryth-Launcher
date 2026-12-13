@@ -77,6 +77,11 @@ import android.zeryth.launcher.bridge.ZLNativeInvoker
 import android.zeryth.launcher.game.control.legacy.PojavControlLayout
 import android.zeryth.launcher.game.input.LWJGLCharSender
 import android.zeryth.launcher.path.PathManager
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.zeryth.launcher.game.control.legacy.LegacyControlManager
+import net.kdt.pojavlaunch.CustomControlsActivity
 import android.zeryth.launcher.game.keycodes.mapToKeycode
 import android.zeryth.launcher.game.launch.handler.GameHandler
 import android.zeryth.launcher.game.renderer.SimpleRendererInfo
@@ -615,6 +620,13 @@ fun GameScreen(
         val name = ControlSettings.legacyControlLayout.getValue()
         if (name.isNotEmpty()) File(PathManager.DIR_LEGACY_CONTROL_LAYOUTS, name).takeIf { it.exists() } else null
     } else null
+    var legacyReloadKey by remember { mutableIntStateOf(0) }
+    val legacyEditorLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        LegacyControlManager.refresh()
+        legacyReloadKey++
+    }
     val terracottaViewModel = rememberTerracottaViewModel(
         keyTag = gameHandler.toString() + "_Terracotta",
         gameHandler = gameHandler,
@@ -713,6 +725,7 @@ fun GameScreen(
                     legacyFile = legacyFile,
                     isGrabbing = isGrabbing,
                     mouseCursorToggleRequest = viewModel.mouseCursorToggleRequest,
+                    reloadKey = legacyReloadKey,
                     onMenuButtonClicked = { viewModel.switchMenu() },
                     onKeyboardButtonClicked = {
                         eventViewModel.sendEvent(EventViewModel.Event.Game.SwitchIme(null))
@@ -831,6 +844,13 @@ fun GameScreen(
             isLegacyMode = isLegacyMode,
             mouseCursorEnabled = viewModel.legacyMouseCursorEnabled,
             onToggleMouseCursor = { viewModel.toggleMouseCursor() },
+            onEditLegacyLayout = {
+                legacyFile?.let {
+                    val intent = Intent(context, CustomControlsActivity::class.java)
+                    intent.putExtra(CustomControlsActivity.BUNDLE_CONTROL_PATH, it.absolutePath)
+                    legacyEditorLauncher.launch(intent)
+                }
+            },
             onSendKeycode = { viewModel.sendKeycodeState = SendKeycodeState.ShowDialog },
             onReplacementControl = { viewModel.replacementControlState = ReplacementControlState.Show },
             onEditLayout = {

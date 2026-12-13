@@ -1,6 +1,9 @@
 package android.zeryth.launcher.utils.path;
 
+  import android.content.Context;
   import android.os.Environment;
+
+  import java.io.File;
 
   /**
    * Compatibility shim for ZL1 code. Provides stand-in paths that mirror
@@ -21,7 +24,19 @@ package android.zeryth.launcher.utils.path;
 
       public static String getDirCtrlmapPath() {
           if (sDirCtrlmapPath == null) {
-              sDirCtrlmapPath = getDirData() + "/controlmap";
+              // Route ZL1 editor storage to the legacy layouts directory so the
+              // editor, LegacyControlManager and the in-game renderer share files.
+              try {
+                  Context ctx = android.zeryth.launcher.context.ContextsKt.getGlobalContext();
+                  File external = ctx.getExternalFilesDir(null);
+                  if (external != null) {
+                      sDirCtrlmapPath = new File(external, "legacy_control_layouts").getAbsolutePath();
+                  }
+              } catch (Throwable ignored) {
+              }
+              if (sDirCtrlmapPath == null) {
+                  sDirCtrlmapPath = getDirData() + "/controlmap";
+              }
           }
           return sDirCtrlmapPath;
       }
