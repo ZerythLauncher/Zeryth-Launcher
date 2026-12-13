@@ -38,7 +38,7 @@ jint JNI_OnLoad(JavaVM* vm, void* reserved) {
         dalvikJavaVMPtr = vm;
         JNIEnv *env = NULL;
         (*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_4);
-        class_ZLInvoker = (*env)->NewGlobalRef(env,(*env)->FindClass(env, "com/movtery/zalithlauncher/bridge/ZLNativeInvoker"));
+        class_ZLInvoker = (*env)->NewGlobalRef(env,(*env)->FindClass(env, "android/zeryth/launcher/bridge/ZLNativeInvoker"));
         method_OpenLink= (*env)->GetStaticMethodID(env, class_ZLInvoker, "openLink", "(Ljava/lang/String;)V");
         method_OpenPath= (*env)->GetStaticMethodID(env, class_ZLInvoker, "openLink", "(Ljava/lang/String;)V");
         method_QuerySystemClipboard = (*env)->GetStaticMethodID(env, class_ZLInvoker, "querySystemClipboard", "()V");
@@ -50,7 +50,7 @@ jint JNI_OnLoad(JavaVM* vm, void* reserved) {
     return JNI_VERSION_1_4;
 }
 
-JNIEXPORT void JNICALL Java_com_movtery_zalithlauncher_bridge_ZLBridge_sendInputData(JNIEnv* env, jclass clazz, jint type, jint i1, jint i2, jint i3, jint i4) {
+JNIEXPORT void JNICALL Java_android_zeryth_launcher_bridge_ZLBridge_sendInputData(JNIEnv* env, jclass clazz, jint type, jint i1, jint i2, jint i3, jint i4) {
     if (runtimeJNIEnvPtr_INPUT == NULL) {
         if (runtimeJavaVMPtr == NULL) {
             return;
@@ -78,7 +78,7 @@ JNIEXPORT void JNICALL Java_com_movtery_zalithlauncher_bridge_ZLBridge_sendInput
 }
 
 int threadAttached = 0;
-JNIEXPORT jint JNICALL Java_com_movtery_zalithlauncher_bridge_ZLBridge_renderAWTScreenFrame(JNIEnv* env, jclass clazz, jintArray outArray) {
+JNIEXPORT jint JNICALL Java_android_zeryth_launcher_bridge_ZLBridge_renderAWTScreenFrame(JNIEnv* env, jclass clazz, jintArray outArray) {
     if (outArray == NULL) {
         return -1;
     }
@@ -188,7 +188,7 @@ JNIEXPORT void JNICALL Java_net_java_openjdk_cacio_ctc_CTCDesktopPeer_openUri(JN
     if(detachable) (*dalvikJavaVMPtr)->DetachCurrentThread(dalvikJavaVMPtr);
 }
 
-JNIEXPORT void JNICALL Java_com_movtery_zalithlauncher_bridge_ZLBridge_clipboardReceived(JNIEnv *env, jclass clazz, jstring clipboardData, jstring clipboardDataMime) {
+JNIEXPORT void JNICALL Java_android_zeryth_launcher_bridge_ZLBridge_clipboardReceived(JNIEnv *env, jclass clazz, jstring clipboardData, jstring clipboardDataMime) {
     if(method_SystemClipboardDataReceived == NULL || class_CTCClipboard == NULL) return;
     if (runtimeJNIEnvPtr_INPUT == NULL) {
         if (runtimeJavaVMPtr == NULL) {
@@ -207,7 +207,7 @@ JNIEXPORT void JNICALL Java_com_movtery_zalithlauncher_bridge_ZLBridge_clipboard
 }
 
 JNIEXPORT void JNICALL
-Java_com_movtery_zalithlauncher_bridge_ZLBridge_moveWindow(JNIEnv *env, jclass clazz, jint xoff, jint yoff) {
+Java_android_zeryth_launcher_bridge_ZLBridge_moveWindow(JNIEnv *env, jclass clazz, jint xoff, jint yoff) {
     if (runtimeJNIEnvPtr_INPUT == NULL) {
         if (runtimeJavaVMPtr == NULL) {
             return;

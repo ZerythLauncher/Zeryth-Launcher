@@ -25,7 +25,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ZalithLauncher"
+rootProject.name = "ZerythLauncher"
 
 include(":ZalithLauncher")
 include(":LWJGL")

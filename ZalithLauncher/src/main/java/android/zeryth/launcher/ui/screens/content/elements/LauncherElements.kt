@@ -1,0 +1,653 @@
+/*
+ * Zalith Launcher 2
+ * Copyright (C) 2025-2026 MovTery <movtery228@qq.com> and contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/gpl-3.0.txt>.
+ */
+
+package android.zeryth.launcher.ui.screens.content.elements
+
+import android.app.Activity
+import android.net.Uri
+import android.os.Parcelable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.zeryth.launcher.R
+import android.zeryth.launcher.coroutine.TaskSystem
+import android.zeryth.launcher.game.account.Account
+import android.zeryth.launcher.game.account.AccountsManager
+import android.zeryth.launcher.game.account.accountErrorText
+import android.zeryth.launcher.game.account.auth_server.AuthServerHelper
+import android.zeryth.launcher.game.account.isMicrosoftAccount
+import android.zeryth.launcher.game.account.microsoftLogin
+import android.zeryth.launcher.game.plugin.ApkPlugin
+import android.zeryth.launcher.game.plugin.natives.NativePluginManager
+import android.zeryth.launcher.game.plugin.renderer.RendererPluginManager
+import android.zeryth.launcher.game.renderer.RendererInterface
+import android.zeryth.launcher.game.renderer.Renderers
+import android.zeryth.launcher.game.version.installed.Version
+import android.zeryth.launcher.game.version.installed.utils.isBiggerVer
+import android.zeryth.launcher.game.version.installed.utils.isLowerVer
+import android.zeryth.launcher.setting.LauncherSettings
+import android.zeryth.launcher.setting.enums.BackgroundBlur
+import android.zeryth.launcher.ui.AndroidStringText
+import android.zeryth.launcher.ui.androidText
+import android.zeryth.launcher.ui.components.AppDialog
+import android.zeryth.launcher.ui.components.ButtonPosition
+import android.zeryth.launcher.ui.components.LocalImage
+import android.zeryth.launcher.ui.components.MarqueeText
+import android.zeryth.launcher.ui.components.PositionButton
+import android.zeryth.launcher.ui.components.PositionFilledTonalButton
+import android.zeryth.launcher.ui.components.SimpleAlertDialog
+import android.zeryth.launcher.ui.components.VideoPlayer
+import android.zeryth.launcher.ui.components.rememberDialogMaxHeight
+import android.zeryth.launcher.ui.components.rememberLocalImageModel
+import android.zeryth.launcher.ui.screens.content.FirstLoginMenu
+import android.zeryth.launcher.ui.theme.cardColor
+import android.zeryth.launcher.ui.theme.onCardColor
+import android.zeryth.launcher.utils.canHandlePermission
+import android.zeryth.launcher.utils.checkStoragePermissions
+import android.zeryth.launcher.utils.device.VulkanCheckRequest
+import android.zeryth.launcher.utils.file.InvalidFilenameException
+import android.zeryth.launcher.utils.file.checkFilenameValidity
+import android.zeryth.launcher.utils.hasStoragePermission
+import android.zeryth.launcher.viewmodel.BackgroundContentKind
+import android.zeryth.launcher.viewmodel.BackgroundViewModel
+import android.zeryth.launcher.viewmodel.ErrorViewModel
+import android.zeryth.launcher.viewmodel.EventViewModel
+import android.zeryth.launcher.viewmodel.LaunchGameViewModel
+import android.zeryth.launcher.viewmodel.resolveBackgroundBlur
+import android.zeryth.launcher.viewmodel.sendToast
+import android.zeryth.launcher.viewmodel.whiteOverlayAlpha
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import kotlinx.parcelize.Parcelize
+import java.io.File
+
+@Parcelize
+sealed interface QuickPlay : Parcelable {
+    /** 快速启动游玩存档  仅支持 1.20+ 23w14a+ */
+    @Parcelize
+    data class Save(val saveName: String): QuickPlay
+
+    /** 快速启动游玩服务器 */
+    @Parcelize
+    data class Server(val serverAddress: String): QuickPlay
+}
+
+sealed interface LaunchGameOperation {
+    data object None : LaunchGameOperation
+    /** 没有安装版本/没有选中有效版本 */
+    data object NoVersion : LaunchGameOperation
+    /** 版本名称非法时 */
+    data class InvalidVersionName(val th: InvalidFilenameException) : LaunchGameOperation
+    /** 没有可用账号 */
+    data object NoAccount : LaunchGameOperation
+
+    /** 渲染器可配置，但需要用到文件管理权限 */
+    data class RendererNoStoragePermission(
+        val renderer: RendererInterface,
+        val version: Version,
+        val quickPlay: QuickPlay?
+    ) : LaunchGameOperation
+
+    /** 当前渲染器不支持选中版本，等待用户选择是否忽略风险继续启动 */
+    data class UnsupportedRenderer(
+        val renderer: RendererInterface,
+        val version: Version
+    ) : LaunchGameOperation
+
+    /** 当前已加载的插件不支持选中的版本 */
+    data class UnsupportedPlugins(
+        val plugins: List<ApkPlugin>,
+        val version: Version,
+        val quickPlay: QuickPlay?
+    ): LaunchGameOperation
+
+    /** 尝试启动：启动前检查一些东西 */
+    data class TryLaunch(
+        val version: Version?,
+        val quickPlay: QuickPlay? = null
+    ) : LaunchGameOperation
+
+    /** 账号凭据已被服务端拒绝，需要重新登录 */
+    data class AccountRelogin(
+        val account: Account,
+        val version: Version,
+        val quickPlay: QuickPlay?,
+        val logging: Boolean = false,
+        val error: Throwable? = null
+    ) : LaunchGameOperation
+
+    /** 账号刷新失败，可选择跳过刷新继续启动 */
+    data class AccountRefreshFailed(
+        val account: Account,
+        val error: Throwable,
+        val version: Version,
+        val quickPlay: QuickPlay?
+    ) : LaunchGameOperation
+
+    /** 正式启动 */
+    data class RealLaunch(
+        val version: Version,
+        val quickPlay: QuickPlay?,
+        val skipAccountRefresh: Boolean = false
+    ) : LaunchGameOperation
+}
+
+@Composable
+fun LaunchGameOperation(
+    activity: Activity,
+    eventViewModel: EventViewModel,
+    launchGameViewModel: LaunchGameViewModel,
+    exitActivity: () -> Unit,
+    ensureVulkanSupported: suspend (String?, VulkanCheckRequest) -> Boolean,
+    submitError: (ErrorViewModel.ThrowableMessage) -> Unit,
+    toAccountManageScreen: (FirstLoginMenu) -> Unit = {},
+    toVersionManageScreen: () -> Unit = {},
+    navigateToWeb: (String) -> Unit = {},
+    backToMain: () -> Unit = {},
+    checkIfInWebScreen: () -> Boolean = { false }
+) {
+    val launchGameOperation by launchGameViewModel.launchGameOperation.collectAsStateWithLifecycle()
+
+    when (val operation = launchGameOperation) {
+        is LaunchGameOperation.None -> {}
+        is LaunchGameOperation.NoVersion -> {
+            LaunchedEffect(Unit) {
+                eventViewModel.sendToast(androidText(R.string.game_launch_no_version))
+                toVersionManageScreen()
+                launchGameViewModel.updateOperation(LaunchGameOperation.None)
+            }
+        }
+        is LaunchGameOperation.InvalidVersionName -> {
+            val th = operation.th
+            SimpleAlertDialog(
+                title = stringResource(R.string.versions_manage_invalid),
+                text = th.getInvalidSummary(),
+                confirmText = stringResource(R.string.generic_cancel),
+                onDismiss = {
+                    launchGameViewModel.updateOperation(LaunchGameOperation.None)
+                }
+            )
+        }
+        is LaunchGameOperation.NoAccount -> {
+            LaunchedEffect(Unit) {
+                eventViewModel.sendToast(androidText(R.string.game_launch_no_account))
+                toAccountManageScreen(FirstLoginMenu.NORMAL)
+                launchGameViewModel.updateOperation(LaunchGameOperation.None)
+            }
+        }
+        is LaunchGameOperation.RendererNoStoragePermission -> {
+            LaunchedEffect(Unit) {
+                val renderer = operation.renderer
+                val version = operation.version
+                val quickPlay = operation.quickPlay
+                withContext(Dispatchers.Main) {
+                    checkStoragePermissions(
+                        activity = activity,
+                        message = activity.getString(R.string.renderer_version_storage_permissions, renderer.getRendererName()),
+                        messageSdk30 = activity.getString(R.string.renderer_version_storage_permissions_sdk30, renderer.getRendererName()),
+                        onDialogCancel = {
+                            //用户拒绝授权，但仍然允许启动（不过这会导致配置无法读取）
+                            launchGameViewModel.updateOperation(LaunchGameOperation.RealLaunch(version, quickPlay))
+                        }
+                    )
+                }
+                launchGameViewModel.updateOperation(LaunchGameOperation.None)
+            }
+        }
+        is LaunchGameOperation.UnsupportedRenderer -> {
+            SimpleAlertDialog(
+                title = stringResource(R.string.generic_warning),
+                text = stringResource(
+                    R.string.renderer_version_unsupported_warning,
+                    operation.renderer.getRendererName()
+                ),
+                confirmText = stringResource(R.string.generic_anyway),
+                onConfirm = {
+                    launchGameViewModel.confirmUnsupportedRenderer()
+                },
+                onDismiss = {
+                    launchGameViewModel.dismissUnsupportedRenderer()
+                }
+            )
+        }
+        is LaunchGameOperation.UnsupportedPlugins -> {
+            val plugins = operation.plugins
+            val version = operation.version
+            val quickPlay = operation.quickPlay
+            SimpleAlertDialog(
+                title = stringResource(R.string.generic_warning),
+                text = stringResource(R.string.plugin_unsupported_warning, plugins.joinToString(", ") { it.appName }),
+                confirmText = stringResource(R.string.generic_anyway),
+                onConfirm = {
+                    launchGameViewModel.updateOperation(LaunchGameOperation.RealLaunch(version, quickPlay))
+                },
+                onDismiss = {
+                    launchGameViewModel.updateOperation(LaunchGameOperation.None)
+                }
+            )
+        }
+        is LaunchGameOperation.TryLaunch -> {
+            LaunchedEffect(Unit) {
+                val version = operation.version ?: run {
+                    launchGameViewModel.updateOperation(LaunchGameOperation.NoVersion)
+                    return@LaunchedEffect
+                }
+
+                try {
+                    checkFilenameValidity(version.getVersionName())
+                } catch (th: InvalidFilenameException) {
+                    launchGameViewModel.updateOperation(LaunchGameOperation.InvalidVersionName(th))
+                    return@LaunchedEffect
+                }
+
+                val quickPlay = operation.quickPlay
+
+                AccountsManager.currentAccountFlow.value ?: run {
+                    launchGameViewModel.updateOperation(LaunchGameOperation.NoAccount)
+                    return@LaunchedEffect
+                }
+
+                val currentRenderer = Renderers.setCurrentRenderer(version.getRenderer())
+
+                val mcVer = version.getVersionInfo()!!.minecraftVersion
+
+                val unsupportedPlugins = NativePluginManager.getCheckedPlugins().filter { plugin ->
+                    (plugin.minMCVer?.let { mcVer.isLowerVer(it) } ?: false) ||
+                            (plugin.maxMCVer?.let { mcVer.isBiggerVer(it) } ?: false)
+                }
+                if (unsupportedPlugins.isNotEmpty()) {
+                    launchGameViewModel.updateOperation(LaunchGameOperation.UnsupportedPlugins(unsupportedPlugins, version, quickPlay))
+                    return@LaunchedEffect
+                }
+
+                //为可配置的渲染器检查文件管理权限
+                //前提：系统支持这个设置
+                if (
+                    canHandlePermission &&  !hasStoragePermission &&
+                    RendererPluginManager.isConfigurablePlugin(version.getRenderer())
+                ) {
+                    launchGameViewModel.updateOperation(LaunchGameOperation.RendererNoStoragePermission(currentRenderer, version, quickPlay))
+                    return@LaunchedEffect
+                }
+
+                //正式启动游戏
+                launchGameViewModel.updateOperation(LaunchGameOperation.RealLaunch(version, quickPlay))
+            }
+        }
+        is LaunchGameOperation.AccountRelogin -> {
+            if (operation.account.isMicrosoftAccount()) {
+                var selectLoginMethod by remember { mutableStateOf(false) }
+
+                val startReloginLogin: (useSystemBrowser: Boolean) -> Unit = { useSystemBrowser ->
+                    launchGameViewModel.updateOperation(LaunchGameOperation.None)
+                    microsoftLogin(
+                        context = activity,
+                        useSystemBrowser = useSystemBrowser,
+                        toWeb = navigateToWeb,
+                        toSystemBrowser = { url ->
+                            eventViewModel.sendEvent(EventViewModel.Event.OpenLink(url))
+                        },
+                        backToMain = backToMain,
+                        checkIfInWebScreen = checkIfInWebScreen,
+                        updateOperation = {},
+                        showToast = { text, duration -> eventViewModel.sendToast(text, duration) },
+                        submitError = submitError
+                    ) {
+                        activity.runOnUiThread {
+                            launchGameViewModel.updateOperation(
+                                LaunchGameOperation.RealLaunch(
+                                    operation.version,
+                                    operation.quickPlay
+                                )
+                            )
+                        }
+                    }
+                }
+
+                if (selectLoginMethod) {
+                    MicrosoftLoginMethodDialog(
+                        onDismissRequest = {
+                            selectLoginMethod = false
+                        },
+                        onSystemBrowser = {
+                            startReloginLogin(true)
+                        },
+                        onInternalBrowser = {
+                            startReloginLogin(false)
+                        }
+                    )
+                } else {
+                    MicrosoftReloginDialog(
+                        onDismissRequest = {
+                            launchGameViewModel.updateOperation(LaunchGameOperation.None)
+                        },
+                        onConfirm = {
+                            selectLoginMethod = true
+                        }
+                    )
+                }
+            } else {
+                OtherAccountReloginDialog(
+                    account = operation.account,
+                    logging = operation.logging,
+                    error = operation.error,
+                    onDismissRequest = {
+                        launchGameViewModel.updateOperation(LaunchGameOperation.None)
+                    },
+                    onConfirm = { password ->
+                        launchGameViewModel.updateOperation(operation.copy(logging = true, error = null))
+                        AuthServerHelper(
+                            baseUrl = operation.account.otherBaseUrl!!,
+                            serverName = operation.account.accountType!!,
+                            email = operation.account.otherAccount!!,
+                            password = password,
+                            onSuccess = { acc, _ ->
+                                AccountsManager.markSessionValidated(acc)
+                                AccountsManager.suspendSaveAccount(acc)
+                                activity.runOnUiThread {
+                                    launchGameViewModel.updateOperation(
+                                        LaunchGameOperation.RealLaunch(
+                                            operation.version,
+                                            operation.quickPlay)
+                                    )
+                                }
+                            },
+                            onFailed = { th ->
+                                activity.runOnUiThread {
+                                    launchGameViewModel.updateOperation(
+                                        operation.copy(
+                                            logging = false,
+                                            error = th
+                                        ))
+                                }
+                            }
+                        ).let { helper ->
+                            TaskSystem.submitTask(helper.justLogin(activity, operation.account))
+                        }
+                    }
+                )
+            }
+        }
+        is LaunchGameOperation.AccountRefreshFailed -> {
+            val state = operation
+            AccountRefreshFailedDialog(
+                error = state.error,
+                onSkip = {
+                    launchGameViewModel.updateOperation(
+                        LaunchGameOperation.RealLaunch(
+                            state.version,
+                            state.quickPlay,
+                            skipAccountRefresh = true
+                        )
+                    )
+                },
+                onRetry = {
+                    launchGameViewModel.updateOperation(LaunchGameOperation.RealLaunch(state.version, state.quickPlay))
+                },
+                onCancel = {
+                    launchGameViewModel.updateOperation(LaunchGameOperation.None)
+                }
+            )
+        }
+        is LaunchGameOperation.RealLaunch -> {
+            LaunchedEffect(Unit) {
+                val version = operation.version
+                val quickPlay = operation.quickPlay
+                version.apply {
+                    offlineAccountLogin = false
+                    quickPlaySingle = quickPlay
+                }
+                launchGameViewModel.start(
+                    activity = activity,
+                    version = version,
+                    exitActivity = exitActivity,
+                    submitError = submitError,
+                    quickPlay = quickPlay,
+                    skipAccountRefresh = operation.skipAccountRefresh,
+                    ensureVulkanSupported = ensureVulkanSupported
+                )
+                launchGameViewModel.updateOperation(LaunchGameOperation.None)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountRefreshFailedDialog(
+    error: Throwable,
+    onSkip: () -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit
+) {
+    AppDialog(
+        onDismissRequest = onCancel
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .heightIn(max = rememberDialogMaxHeight())
+                .fillMaxHeight(),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .padding(all = 6.dp)
+                    .heightIn(max = (maxHeight - 12.dp).coerceAtMost(rememberDialogMaxHeight()))
+                    .wrapContentHeight(),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = cardColor(false),
+                contentColor = onCardColor(),
+                shadowElevation = 6.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.account_refresh_failed_title),
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Spacer(modifier = Modifier.size(12.dp))
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .fillMaxWidth()
+                    ) {
+                        AndroidStringText(
+                            text = accountErrorText(error),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            text = stringResource(R.string.account_refresh_failed_skip_message),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Spacer(modifier = Modifier.size(16.dp))
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        PositionButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            position = ButtonPosition.Top,
+                            onClick = onRetry
+                        ) {
+                            MarqueeText(text = stringResource(R.string.account_refresh_failed_retry))
+                        }
+                        PositionFilledTonalButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            position = ButtonPosition.Middle,
+                            onClick = onSkip
+                        ) {
+                            MarqueeText(text = stringResource(R.string.account_refresh_failed_skip))
+                        }
+                        PositionFilledTonalButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            position = ButtonPosition.Bottom,
+                            onClick = onCancel
+                        ) {
+                            MarqueeText(text = stringResource(R.string.generic_cancel))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 启动器背景图片/视频层
+ */
+@Composable
+fun Background(
+    viewModel: BackgroundViewModel,
+    modifier: Modifier = Modifier,
+    allowVideo: Boolean = true
+) {
+    val blur = LauncherSettings.backgroundBlur.state
+    val opacity = LauncherSettings.launcherBackgroundOpacity.state
+    val backgroundMode = LauncherSettings.backgroundBlurType.state == BackgroundBlur.Background
+    val contentKind = when {
+        !viewModel.isValid -> BackgroundContentKind.NONE
+        viewModel.isVideo && allowVideo -> BackgroundContentKind.VIDEO
+        viewModel.isImage && viewModel.isAnimatedImage -> BackgroundContentKind.ANIMATED_IMAGE
+        viewModel.isImage -> BackgroundContentKind.STATIC_IMAGE
+        else -> BackgroundContentKind.NONE
+    }
+    val blurDecision = resolveBackgroundBlur(contentKind, blur, opacity)
+    val backgroundBlurEnabled = backgroundMode && blurDecision.enabled
+    val backgroundFrame = viewModel.blurredBackgroundFrame
+    val density = LocalDensity.current
+
+    Box(
+        modifier = modifier
+            .backgroundCapture(
+                store = viewModel,
+                recordContent = blurDecision.captureFrames,
+                displayBlurred = backgroundBlurEnabled && blurDecision.captureFrames,
+                blurRadiusPx = blur * density.density,
+                whiteOverlayAlpha = if (
+                    backgroundBlurEnabled && backgroundFrame?.whiteOverlayApplied != true
+                ) {
+                    whiteOverlayAlpha(blur)
+                } else {
+                    0f
+                }
+            )
+    ) {
+        if (viewModel.isValid) {
+            when {
+                viewModel.isVideo && allowVideo -> {
+                    VideoPlayer(
+                        videoUri = Uri.fromFile(viewModel.backgroundFile),
+                        modifier = Modifier.fillMaxSize(),
+                        refreshTrigger = viewModel.refreshTrigger,
+                        volume = LauncherSettings.videoBackgroundVolume.state / 100f
+                    )
+                }
+                viewModel.isImage -> {
+                    val blurred = backgroundFrame?.image
+                    if (backgroundBlurEnabled && blurDecision.cacheStaticImage && blurred != null) {
+                        Image(
+                            bitmap = blurred,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        BackgroundImage(
+                            modifier = Modifier.fillMaxSize(),
+                            imageFile = viewModel.backgroundFile,
+                            isAnimated = viewModel.isAnimatedImage
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackgroundImage(
+    imageFile: File,
+    isAnimated: Boolean,
+    modifier: Modifier = Modifier
+) {
+    //GIF 的动画帧由绘制 → invalidateSelf → 再绘制的自续循环推进，
+    //任何一帧失效丢失都会让动画永久冻结，由帧时钟显式逐帧驱动重绘，保证循环自愈
+    val frameTick = remember { mutableIntStateOf(0) }
+    if (isAnimated) {
+        LaunchedEffect(Unit) {
+            while (isActive) {
+                withFrameNanos { }
+                frameTick.intValue++
+            }
+        }
+    }
+
+    LocalImage(
+        model = rememberLocalImageModel(imageFile),
+        modifier = modifier.then(
+            if (isAnimated) {
+                Modifier.drawBehind {
+                    frameTick.intValue
+                }
+            } else {
+                Modifier
+            }
+        ),
+        contentScale = ContentScale.Crop,
+        crossfade = false,
+        // 背景会被捕获并模糊，硬件位图无法参与软件层处理
+        allowHardware = false,
+    )
+}

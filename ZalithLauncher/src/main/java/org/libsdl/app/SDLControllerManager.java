@@ -32,7 +32,7 @@ import android.view.View;
 
 import androidx.annotation.Keep;
 
-import com.movtery.zalithlauncher.utils.logging.Logger;
+import android.zeryth.launcher.utils.logging.Logger;
 
 import java.util.ArrayList;
 import java.util.Collections;

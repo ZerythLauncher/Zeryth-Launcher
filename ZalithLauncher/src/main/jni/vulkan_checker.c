@@ -43,7 +43,7 @@ static void vulkan_log(JNIEnv *env, const char *level, const char *fmt, ...) {
 #define ZL_MAX_PATCH_VERSION 4095
 
 JNIEXPORT void JNICALL
-Java_com_movtery_zalithlauncher_utils_device_VulkanChecker_nativeSetLogCallback(
+Java_android_zeryth_launcher_utils_device_VulkanChecker_nativeSetLogCallback(
         JNIEnv *env,
         jclass clazz,
         jobject callback
@@ -70,7 +70,7 @@ void *loadCustomVulkan(const char *driver_lib, const char *native_dir, const cha
 const char *getCustomDriverError(void);
 
 JNIEXPORT jobject JNICALL
-Java_com_movtery_zalithlauncher_utils_device_VulkanChecker_nativeCheckVulkan(
+Java_android_zeryth_launcher_utils_device_VulkanChecker_nativeCheckVulkan(
         JNIEnv *env,
         jclass clazz,
         jboolean jUseCustomDriver,
@@ -433,7 +433,7 @@ Java_com_movtery_zalithlauncher_utils_device_VulkanChecker_nativeCheckVulkan(
     PUT_FEAT("vertexAttributeInstanceRateDivisor", vertexAttributeInstanceRateDivisor);
 #undef PUT_FEAT
 
-    jclass capClass = (*env)->FindClass(env, "com/movtery/zalithlauncher/utils/device/VulkanCapabilities");
+    jclass capClass = (*env)->FindClass(env, "android/zeryth/launcher/utils/device/VulkanCapabilities");
     jmethodID capInit = (*env)->GetMethodID(env, capClass, "<init>", "(IIILjava/util/List;Ljava/util/Map;Z)V");
 
     jint major = (jint) VK_API_VERSION_MAJOR(deviceApiVersion);

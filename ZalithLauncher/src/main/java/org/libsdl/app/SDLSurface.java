@@ -32,7 +32,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 
-import com.movtery.zalithlauncher.game.sdl.SdlBridge;
+import android.zeryth.launcher.game.sdl.SdlBridge;
 
 import java.util.function.Consumer;
 
