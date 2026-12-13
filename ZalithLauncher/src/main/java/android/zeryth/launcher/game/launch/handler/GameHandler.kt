@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.IntSize
 import com.movtery.inputmap.keycodes.LwjglGlfwKeycode
 import android.zeryth.launcher.bridge.ZLBridge
 import android.zeryth.launcher.game.control.ControlManager
+import android.zeryth.launcher.game.control.legacy.LegacyControlManager
 import android.zeryth.launcher.game.input.EfficientAndroidLWJGLKeycode
 import android.zeryth.launcher.game.input.LWJGLCharSender
 import android.zeryth.launcher.game.launch.GameLauncher
@@ -251,6 +252,7 @@ class GameHandler(
 
     private fun refreshControls() {
         ControlManager.refresh()
+        LegacyControlManager.refresh()
     }
 
     init {

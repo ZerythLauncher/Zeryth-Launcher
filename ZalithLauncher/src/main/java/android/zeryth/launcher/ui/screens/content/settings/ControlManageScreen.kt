@@ -19,6 +19,17 @@
 package android.zeryth.launcher.ui.screens.content.settings
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -35,16 +46,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -58,6 +75,7 @@ import androidx.compose.material3.nonInteractiveScrollbar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,6 +86,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -158,9 +177,11 @@ private sealed interface ControlOperation {
     data class EditDescription(val data: ControlData) : ControlOperation
     /** 编辑版本名称 */
     data class EditVersion(val data: ControlData) : ControlOperation
+    /** 恢复内置默认布局 */
+    data class RestoreBuiltIn(val data: ControlData) : ControlOperation
 }
 
-private enum class EditTextType(val length: Int, val titleRes: Int, val allowEmpty: Boolean) {
+enum class EditTextType(val length: Int, val titleRes: Int, val allowEmpty: Boolean) {
     NAME(length = NAME_LENGTH, titleRes = R.string.control_manage_create_new_name, false),
     AUTHOR(length = AUTHOR_NAME_LENGTH, titleRes = R.string.control_manage_create_new_author, true)
 }
@@ -215,6 +236,194 @@ private fun rememberControlViewModel() = viewModel(
 }
 
 @Composable
+private fun ControlTypeTabRow(
+    selectedTab: Int,
+    onTabSelected: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tabs = listOf(
+        Pair(stringResource(R.string.control_manage_tab_zalith2), R.drawable.ic_dashboard_outlined),
+        Pair(stringResource(R.string.control_manage_tab_legacy), R.drawable.ic_article_outlined)
+    )
+    BoxWithConstraints(
+        modifier = modifier
+            .height(52.dp)
+            .clip(MaterialTheme.shapes.extraLarge)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(4.dp)
+    ) {
+        val tabWidth = maxWidth / tabs.size
+        val indicatorOffset by animateDpAsState(
+            targetValue = tabWidth * selectedTab,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "tab_indicator"
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(tabWidth)
+                .fillMaxHeight()
+                .clip(MaterialTheme.shapes.extraLarge)
+                .background(MaterialTheme.colorScheme.primaryContainer)
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            tabs.forEachIndexed { index, tabEntry ->
+                val (label, iconRes) = tabEntry
+                val isSelected = selectedTab == index
+                val contentColor = if (isSelected)
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                else
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { onTabSelected(index) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = contentColor
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleControlTypeSelector(
+    currentType: String,
+    onTypeChange: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp)
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures { _, dragAmount ->
+                        if (dragAmount > 8f) expanded = true
+                        else if (dragAmount < -8f) expanded = false
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier.size(width = 40.dp, height = 4.dp),
+                shape = RoundedCornerShape(2.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+            ) {}
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ) + fadeIn(),
+            exit = shrinkVertically(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ) + fadeOut()
+        ) {
+            ControlTypeSelector(currentType = currentType, onTypeChange = onTypeChange)
+        }
+    }
+}
+
+@Composable
+private fun ControlTypeSelector(
+    currentType: String,
+    onTypeChange: (String) -> Unit
+) {
+    var type by remember { mutableStateOf(currentType) }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_control_default_system_title),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Text(
+                    text = stringResource(R.string.settings_control_default_system_summary),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f)
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    modifier = Modifier.weight(1f),
+                    selected = type == "zalith2",
+                    onClick = {
+                        type = "zalith2"
+                        onTypeChange("zalith2")
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.control_manage_tab_zalith2),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                )
+                FilterChip(
+                    modifier = Modifier.weight(1f),
+                    selected = type == "legacy",
+                    onClick = {
+                        type = "legacy"
+                        onTypeChange("legacy")
+                    },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.control_manage_tab_legacy),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun ControlManageScreen(
     key: NestedNavKey.Settings,
     settingsScreenKey: TitledNavKey?,
@@ -259,6 +468,9 @@ fun ControlManageScreen(
                     message = androidText(e.getMessageOrToString())
                 )
             }
+        },
+        onRestore = { data ->
+            ControlManager.restoreBuiltInLayout(context)
         }
     )
 
@@ -268,11 +480,35 @@ fun ControlManageScreen(
     ) { isVisible ->
         val selectedLayout by ControlManager.selectedLayout.collectAsStateWithLifecycle()
         val isRefreshing by ControlManager.isRefreshing.collectAsStateWithLifecycle()
+        var selectedTab by remember { mutableIntStateOf(if (ControlSettings.controlType.getValue() == "legacy") 1 else 0) }
 
-        AnimatedRow(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(all = 12.dp),
+                .padding(all = 12.dp)
+        ) {
+            ControlTypeTabRow(
+                selectedTab = selectedTab,
+                onTabSelected = { selectedTab = it },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            CollapsibleControlTypeSelector(
+                currentType = ControlSettings.controlType.getValue(),
+                onTypeChange = { type ->
+                    ControlSettings.controlType.save(type)
+                    selectedTab = if (type == "legacy") 1 else 0
+                }
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when (selectedTab) {
+                    0 -> AnimatedRow(
+            modifier = Modifier.fillMaxSize(),
             isVisible = isVisible
         ) {
             AnimatedItem { ctx ->
@@ -301,6 +537,9 @@ fun ControlManageScreen(
                     },
                     onDelete = { data ->
                         viewModel.operation = ControlOperation.Delete(data)
+                    },
+                    onRestore = { data ->
+                        viewModel.operation = ControlOperation.RestoreBuiltIn(data)
                     },
                     eventViewModel = eventViewModel,
                 )
@@ -331,6 +570,15 @@ fun ControlManageScreen(
                     }
                 )
             }
+                }
+                    1 -> LegacyControlManageContent(
+                        modifier = Modifier.fillMaxSize(),
+                        isVisible = isVisible,
+                        submitError = submitError,
+                        eventViewModel = eventViewModel
+                    )
+                }
+            }
         }
     }
 }
@@ -344,7 +592,8 @@ private fun ControlOperation(
     changeOperation: (ControlOperation) -> Unit,
     onCreate: (name: String, author: String, versionName: String) -> Unit,
     onDelete: (ControlData) -> Unit,
-    onSave: (ControlData) -> Unit
+    onSave: (ControlData) -> Unit,
+    onRestore: (ControlData) -> Unit
 ) {
     when (operation) {
         is ControlOperation.None -> {}
@@ -369,6 +618,20 @@ private fun ControlOperation(
                 },
                 onConfirm = {
                     onDelete(data)
+                    changeOperation(ControlOperation.None)
+                }
+            )
+        }
+        is ControlOperation.RestoreBuiltIn -> {
+            SimpleAlertDialog(
+                title = stringResource(R.string.generic_warning),
+                text = stringResource(R.string.control_manage_builtin_restore_message),
+                confirmText = stringResource(R.string.control_manage_builtin_restore_confirm),
+                onConfirm = {
+                    onRestore(operation.data)
+                    changeOperation(ControlOperation.None)
+                },
+                onDismiss = {
                     changeOperation(ControlOperation.None)
                 }
             )
@@ -441,7 +704,7 @@ private fun ControlOperation(
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ControlLayoutList(
+fun ControlLayoutList(
     modifier: Modifier = Modifier,
     dataList: List<ControlData>,
     locale: Locale,
@@ -450,7 +713,11 @@ private fun ControlLayoutList(
     onCreate: () -> Unit,
     onCopy: (ControlData) -> Unit,
     onDelete: (ControlData) -> Unit,
+    onRestore: (ControlData) -> Unit,
     eventViewModel: EventViewModel,
+    selectedFileName: String? = null,
+    onSelectControl: (ControlData) -> Unit = { ControlManager.selectControl(it) },
+    onImportOverride: (() -> Unit)? = null,
 ) {
     BackgroundCard(
         modifier = modifier.fillMaxHeight(),
@@ -469,6 +736,7 @@ private fun ControlLayoutList(
                 onRefresh = onRefresh,
                 onCreate = onCreate,
                 eventViewModel = eventViewModel,
+                onImportOverride = onImportOverride,
             )
 
             if (dataList.isNotEmpty()) {
@@ -491,10 +759,11 @@ private fun ControlLayoutList(
                                 .padding(vertical = 6.dp),
                             data = data,
                             locale = locale,
-                            selected = data.file.name == ControlSettings.controlLayout.state,
-                            onSelected = { ControlManager.selectControl(data) },
+                            selected = data.file.name == (selectedFileName ?: ControlSettings.controlLayout.state),
+                            onSelected = { onSelectControl(data) },
                             onCopy = { onCopy(data) },
-                            onDelete = { onDelete(data) }
+                            onDelete = { onDelete(data) },
+                            onRestore = { onRestore(data) }
                         )
                     }
                 }
@@ -519,6 +788,7 @@ private fun ControlListHeader(
     onRefresh: () -> Unit,
     onCreate: () -> Unit,
     eventViewModel: EventViewModel,
+    onImportOverride: (() -> Unit)? = null,
 ) {
     CardTitleLayout {
         val scrollState = rememberScrollState()
@@ -544,12 +814,21 @@ private fun ControlListHeader(
                 contentDescription = stringResource(R.string.generic_refresh),
                 text = stringResource(R.string.generic_refresh),
             )
-            ImportMultipleFileButton(
-                extension = "json",
-                progressUris = { uris ->
-                    eventViewModel.sendEvent(EventViewModel.Event.ImportControls(uris))
-                }
-            )
+            if (onImportOverride != null) {
+                IconTextButton(
+                    onClick = onImportOverride,
+                    painter = painterResource(R.drawable.ic_download),
+                    contentDescription = stringResource(R.string.legacy_control_manage_import),
+                    text = stringResource(R.string.legacy_control_manage_import),
+                )
+            } else {
+                ImportMultipleFileButton(
+                    extension = "json",
+                    progressUris = { uris ->
+                        eventViewModel.sendEvent(EventViewModel.Event.ImportControls(uris))
+                    }
+                )
+            }
             IconTextButton(
                 onClick = onCreate,
                 painter = painterResource(R.drawable.ic_add_box_outlined),
@@ -572,6 +851,7 @@ private fun ControlLayoutItem(
     onSelected: () -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
+    onRestore: () -> Unit,
     color: Color = itemColor(),
     contentColor: Color = onItemColor(),
 ) {
@@ -622,6 +902,19 @@ private fun ControlLayoutItem(
                         },
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    if (data.isBuiltIn) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Text(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                text = stringResource(R.string.legacy_control_manage_builtin_badge),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
                 }
 
                 if (data.isSupport) {
@@ -648,14 +941,27 @@ private fun ControlLayoutItem(
                     contentDescription = stringResource(R.string.generic_copy)
                 )
             }
+            //恢复内置默认值（仅内置布局显示）
+            if (data.isBuiltIn) {
+                IconButton(
+                    onClick = onRestore
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_restart_alt),
+                        contentDescription = stringResource(R.string.control_manage_builtin_restore)
+                    )
+                }
+            }
             //删除
-            IconButton(
-                onClick = onDelete
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_delete_outlined),
-                    contentDescription = stringResource(R.string.generic_delete)
-                )
+            if (!data.isBuiltIn) {
+                IconButton(
+                    onClick = onDelete
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_delete_outlined),
+                        contentDescription = stringResource(R.string.generic_delete)
+                    )
+                }
             }
         }
     }
@@ -666,7 +972,7 @@ private fun ControlLayoutItem(
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ControlLayoutInfo(
+fun ControlLayoutInfo(
     modifier: Modifier = Modifier,
     isLoading: Boolean,
     data: ControlData? = null,
@@ -675,7 +981,8 @@ private fun ControlLayoutInfo(
     onEditLayout: (ControlData) -> Unit,
     onEditText: (ControlData, ObservableTranslatableString, type: EditTextType) -> Unit,
     onEditDescription: (ControlData) -> Unit,
-    onEditVersion: (ControlData) -> Unit
+    onEditVersion: (ControlData) -> Unit,
+    extraInfoContent: LazyListScope.(ControlData) -> Unit = {}
 ) {
     BackgroundCard(
         modifier = modifier.fillMaxHeight(),
@@ -782,6 +1089,8 @@ private fun ControlLayoutInfo(
                         }
                     }
                 }
+
+                extraInfoContent(data)
             }
 
             Row(
@@ -816,7 +1125,7 @@ private fun ControlLayoutInfo(
 }
 
 @Composable
-private fun ControlInfoItem(
+fun ControlInfoItem(
     modifier: Modifier = Modifier,
     title: String,
     value: String,
@@ -844,7 +1153,7 @@ private fun ControlInfoItem(
 }
 
 @Composable
-private fun ControlInfoItem(
+fun ControlInfoItem(
     modifier: Modifier = Modifier,
     onEdit: () -> Unit,
     color: Color = itemColor(),

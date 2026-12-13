@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black_or_white">#000000</color>
+    <color name="text_background_fill">#B3DEDEDE</color>
+    <color name="primary_text">#0E0E0E</color>
+    <color name="background_app">#BDD9DD</color>
+    <color name="dialog_background">#F4F4F4</color>
+    <color name="menu_overlay">#BEFFFFFF</color>
+    <color name="background_item">#CCFFFFFF</color>
+    <color name="background_item_selected">#D8DEEEF1</color>
+    <color name="background_item_disabled">#D9FFDADA</color>
+    <color name="edit_box_fill">#E1EDEC</color>
+    <color name="edit_box_fill_selected">#D2E8E5</color>
+    <color name="background_ripple_effect">#A6A6A6</color>
+</resources>

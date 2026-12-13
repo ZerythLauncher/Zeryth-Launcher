@@ -230,6 +230,132 @@ public class EfficientAndroidLWJGLKeycode {
         return -1;
     }
 
+    private static final java.util.Map<Integer, String> sKeycodesName = new java.util.HashMap<>();
+    private static final java.util.Map<Integer, Integer> sKeycodesNameRes = new java.util.HashMap<>();
+
+    static {
+        sKeycodesName.put(KeyEvent.KEYCODE_HOME, "Home");
+        sKeycodesName.put(KeyEvent.KEYCODE_BACK, "Back (Esc)");
+        sKeycodesName.put(KeyEvent.KEYCODE_0, "0");
+        sKeycodesName.put(KeyEvent.KEYCODE_1, "1");
+        sKeycodesName.put(KeyEvent.KEYCODE_2, "2");
+        sKeycodesName.put(KeyEvent.KEYCODE_3, "3");
+        sKeycodesName.put(KeyEvent.KEYCODE_4, "4");
+        sKeycodesName.put(KeyEvent.KEYCODE_5, "5");
+        sKeycodesName.put(KeyEvent.KEYCODE_6, "6");
+        sKeycodesName.put(KeyEvent.KEYCODE_7, "7");
+        sKeycodesName.put(KeyEvent.KEYCODE_8, "8");
+        sKeycodesName.put(KeyEvent.KEYCODE_9, "9");
+        sKeycodesName.put(KeyEvent.KEYCODE_POUND, "# (3)");
+        sKeycodesName.put(KeyEvent.KEYCODE_DPAD_UP, "↑");
+        sKeycodesName.put(KeyEvent.KEYCODE_DPAD_DOWN, "↓");
+        sKeycodesName.put(KeyEvent.KEYCODE_DPAD_LEFT, "←");
+        sKeycodesName.put(KeyEvent.KEYCODE_DPAD_RIGHT, "→");
+        sKeycodesName.put(KeyEvent.KEYCODE_A, "A");
+        sKeycodesName.put(KeyEvent.KEYCODE_B, "B");
+        sKeycodesName.put(KeyEvent.KEYCODE_C, "C");
+        sKeycodesName.put(KeyEvent.KEYCODE_D, "D");
+        sKeycodesName.put(KeyEvent.KEYCODE_E, "E");
+        sKeycodesName.put(KeyEvent.KEYCODE_F, "F");
+        sKeycodesName.put(KeyEvent.KEYCODE_G, "G");
+        sKeycodesName.put(KeyEvent.KEYCODE_H, "H");
+        sKeycodesName.put(KeyEvent.KEYCODE_I, "I");
+        sKeycodesName.put(KeyEvent.KEYCODE_J, "J");
+        sKeycodesName.put(KeyEvent.KEYCODE_K, "K");
+        sKeycodesName.put(KeyEvent.KEYCODE_L, "L");
+        sKeycodesName.put(KeyEvent.KEYCODE_M, "M");
+        sKeycodesName.put(KeyEvent.KEYCODE_N, "N");
+        sKeycodesName.put(KeyEvent.KEYCODE_O, "O");
+        sKeycodesName.put(KeyEvent.KEYCODE_P, "P");
+        sKeycodesName.put(KeyEvent.KEYCODE_Q, "Q");
+        sKeycodesName.put(KeyEvent.KEYCODE_R, "R");
+        sKeycodesName.put(KeyEvent.KEYCODE_S, "S");
+        sKeycodesName.put(KeyEvent.KEYCODE_T, "T");
+        sKeycodesName.put(KeyEvent.KEYCODE_U, "U");
+        sKeycodesName.put(KeyEvent.KEYCODE_V, "V");
+        sKeycodesName.put(KeyEvent.KEYCODE_W, "W");
+        sKeycodesName.put(KeyEvent.KEYCODE_X, "X");
+        sKeycodesName.put(KeyEvent.KEYCODE_Y, "Y");
+        sKeycodesName.put(KeyEvent.KEYCODE_Z, "Z");
+        sKeycodesName.put(KeyEvent.KEYCODE_COMMA, ",");
+        sKeycodesName.put(KeyEvent.KEYCODE_PERIOD, ".");
+        sKeycodesName.put(KeyEvent.KEYCODE_TAB, "Tab ⇄");
+        sKeycodesName.put(KeyEvent.KEYCODE_ENTER, "Enter ↲");
+        sKeycodesName.put(KeyEvent.KEYCODE_DEL, "← Backspace");
+        sKeycodesName.put(KeyEvent.KEYCODE_GRAVE, "`");
+        sKeycodesName.put(KeyEvent.KEYCODE_MINUS, "-");
+        sKeycodesName.put(KeyEvent.KEYCODE_EQUALS, "=");
+        sKeycodesName.put(KeyEvent.KEYCODE_LEFT_BRACKET, "[");
+        sKeycodesName.put(KeyEvent.KEYCODE_RIGHT_BRACKET, "]");
+        sKeycodesName.put(KeyEvent.KEYCODE_BACKSLASH, "\\");
+        sKeycodesName.put(KeyEvent.KEYCODE_SEMICOLON, ";");
+        sKeycodesName.put(KeyEvent.KEYCODE_APOSTROPHE, "'");
+        sKeycodesName.put(KeyEvent.KEYCODE_SLASH, "/");
+        sKeycodesName.put(KeyEvent.KEYCODE_AT, "@ (2)");
+        sKeycodesName.put(KeyEvent.KEYCODE_PAGE_UP, "PGUp +");
+        sKeycodesName.put(KeyEvent.KEYCODE_PAGE_DOWN, "PGDn -");
+        sKeycodesName.put(KeyEvent.KEYCODE_ESCAPE, "Esc");
+        sKeycodesName.put(KeyEvent.KEYCODE_CAPS_LOCK, "Caps Lock");
+        sKeycodesName.put(KeyEvent.KEYCODE_BREAK, "Pause/Break");
+        sKeycodesName.put(KeyEvent.KEYCODE_MOVE_HOME, "Home");
+        sKeycodesName.put(KeyEvent.KEYCODE_MOVE_END, "End");
+        sKeycodesName.put(KeyEvent.KEYCODE_INSERT, "Insert");
+        sKeycodesName.put(KeyEvent.KEYCODE_F1, "F1");
+        sKeycodesName.put(KeyEvent.KEYCODE_F2, "F2");
+        sKeycodesName.put(KeyEvent.KEYCODE_F3, "F3");
+        sKeycodesName.put(KeyEvent.KEYCODE_F4, "F4");
+        sKeycodesName.put(KeyEvent.KEYCODE_F5, "F5");
+        sKeycodesName.put(KeyEvent.KEYCODE_F6, "F6");
+        sKeycodesName.put(KeyEvent.KEYCODE_F7, "F7");
+        sKeycodesName.put(KeyEvent.KEYCODE_F8, "F8");
+        sKeycodesName.put(KeyEvent.KEYCODE_F9, "F9");
+        sKeycodesName.put(KeyEvent.KEYCODE_F10, "F10");
+        sKeycodesName.put(KeyEvent.KEYCODE_F11, "F11");
+        sKeycodesName.put(KeyEvent.KEYCODE_F12, "F12");
+        sKeycodesName.put(KeyEvent.KEYCODE_NUM_LOCK, "Num Lock");
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_UNKNOWN, android.zeryth.launcher.R.string.keycode_unspecified);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_ALT_LEFT, android.zeryth.launcher.R.string.keycode_left_alt);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_ALT_RIGHT, android.zeryth.launcher.R.string.keycode_right_alt);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_SHIFT_LEFT, android.zeryth.launcher.R.string.keycode_left_shift);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_SHIFT_RIGHT, android.zeryth.launcher.R.string.keycode_right_shift);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_SPACE, android.zeryth.launcher.R.string.keycode_space);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_PLUS, android.zeryth.launcher.R.string.keycode_kp_plus);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_CTRL_LEFT, android.zeryth.launcher.R.string.keycode_left_ctrl);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_CTRL_RIGHT, android.zeryth.launcher.R.string.keycode_right_ctrl);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_0, android.zeryth.launcher.R.string.keycode_kp_0);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_1, android.zeryth.launcher.R.string.keycode_kp_1);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_2, android.zeryth.launcher.R.string.keycode_kp_2);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_3, android.zeryth.launcher.R.string.keycode_kp_3);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_4, android.zeryth.launcher.R.string.keycode_kp_4);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_5, android.zeryth.launcher.R.string.keycode_kp_5);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_6, android.zeryth.launcher.R.string.keycode_kp_6);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_7, android.zeryth.launcher.R.string.keycode_kp_7);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_8, android.zeryth.launcher.R.string.keycode_kp_8);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_9, android.zeryth.launcher.R.string.keycode_kp_9);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_DIVIDE, android.zeryth.launcher.R.string.keycode_kp_divide);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_MULTIPLY, android.zeryth.launcher.R.string.keycode_kp_multiply);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_SUBTRACT, android.zeryth.launcher.R.string.keycode_kp_subtract);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_ADD, android.zeryth.launcher.R.string.keycode_kp_plus);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_DOT, android.zeryth.launcher.R.string.keycode_kp_decimal);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_COMMA, android.zeryth.launcher.R.string.keycode_kp_comma);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_ENTER, android.zeryth.launcher.R.string.keycode_kp_enter);
+        sKeycodesNameRes.put(KeyEvent.KEYCODE_NUMPAD_EQUALS, android.zeryth.launcher.R.string.keycode_kp_equal);
+    }
+
+    public static java.util.List<String> generateKeyName() {
+        java.util.List<String> names = new java.util.ArrayList<>(sAndroidKeycodes.length);
+        for (int androidKeycode : sAndroidKeycodes) {
+            String name = sKeycodesName.get(androidKeycode);
+            if (name == null) {
+                Integer resId = sKeycodesNameRes.get(androidKeycode);
+                name = resId != null
+                        ? android.zeryth.launcher.context.ContextExecutor.getString(resId)
+                        : KeyEvent.keyCodeToString(androidKeycode);
+            }
+            names.add(name);
+        }
+        return names;
+    }
     private static void add(int androidKeycode, short LWJGLKeycode){
         sAndroidKeycodes[mTmpCount] = androidKeycode;
         sLwjglKeycodes[mTmpCount] = LWJGLKeycode;
