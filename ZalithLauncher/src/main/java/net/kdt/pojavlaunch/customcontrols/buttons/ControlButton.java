@@ -27,8 +27,6 @@ import org.lwjgl.glfw.CallbackBridge;
 @SuppressLint({"ViewConstructor", "AppCompatCustomView"})
 public class ControlButton extends TextView implements ControlInterface {
     private final Paint mRectPaint = new Paint();
-    private final Paint mEditOutlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private int mEditOutlineColor = 0;
     protected ControlData mProperties;
     private final ControlLayout mControlLayout;
 
@@ -49,7 +47,6 @@ public class ControlButton extends TextView implements ControlInterface {
         setPadding(4, 4, 4, 4);
         setTextSize(14); // Nullify the default size setting
         setOutlineProvider(null); // Disable shadow casting, removing one drawing pass
-        mEditOutlinePaint.setStyle(Paint.Style.STROKE);
 
         //setOnLongClickListener(this);
 
@@ -90,20 +87,6 @@ public class ControlButton extends TextView implements ControlInterface {
         super.onDraw(canvas);
         if (mIsToggled || (!mProperties.isToggle && isActivated()))
             canvas.drawRoundRect(0, 0, getWidth(), getHeight(), mComputedRadius, mComputedRadius, mRectPaint);
-        // Editor (modifiable) mode: theme-primary outline so translucent/dark
-        // buttons stay visible against the canvas; fills stay true to the layout.
-        if (mControlLayout.getModifiable()) {
-            if (mEditOutlineColor == 0) {
-                TypedValue value = new TypedValue();
-                mEditOutlineColor = getContext().getTheme().resolveAttribute(R.attr.colorPrimary, value, true)
-                        ? value.data : Color.WHITE;
-                mEditOutlinePaint.setColor(mEditOutlineColor);
-            }
-            float sw = Math.max(2f, 2f * getResources().getDisplayMetrics().density);
-            mEditOutlinePaint.setStrokeWidth(sw);
-            float inset = sw / 2f;
-            canvas.drawRoundRect(inset, inset, Math.max(inset, getWidth() - inset), Math.max(inset, getHeight() - inset), mComputedRadius, mComputedRadius, mEditOutlinePaint);
-        }
     }
 
 
