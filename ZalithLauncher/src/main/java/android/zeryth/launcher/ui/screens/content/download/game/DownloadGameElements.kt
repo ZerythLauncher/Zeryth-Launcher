@@ -43,7 +43,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -313,7 +312,12 @@ fun RustEngineCard(
         modifier = modifier,
         shape = shape,
         color = color,
-        contentColor = contentColor
+        contentColor = contentColor,
+        border = if (selected) {
+            androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        }
     ) {
         Column(
             modifier = Modifier
@@ -330,7 +334,7 @@ fun RustEngineCard(
                 Spacer(modifier = Modifier.width(16.dp))
                 Image(
                     modifier = Modifier.size(34.dp),
-                    painter = painterResource(R.drawable.ic_rust_engine),
+                    painter = painterResource(R.drawable.img_rust_engine),
                     contentDescription = null
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -343,12 +347,6 @@ fun RustEngineCard(
                         selected -> stringResource(R.string.download_game_rust_engine_selected)
                         else -> stringResource(R.string.download_game_addon_available)
                     }
-                )
-
-                Switch(
-                    checked = selected,
-                    onCheckedChange = { onSelectedChange(it) },
-                    enabled = supported
                 )
 
                 Spacer(modifier = Modifier.width(8.dp))
