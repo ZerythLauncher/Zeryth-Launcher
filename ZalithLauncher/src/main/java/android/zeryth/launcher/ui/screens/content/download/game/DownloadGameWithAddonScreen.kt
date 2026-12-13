@@ -239,6 +239,35 @@ fun DownloadGameWithAddonScreen(
     ) { isVisible ->
         val animatedCtx = rememberAnimatedContext(isVisible = isVisible)
 
+        // Rust Engine is mutually exclusive with Java loaders: selecting any loader cancels it
+        val currentAddon = viewModel.currentAddon
+        LaunchedEffect(
+            currentAddon.optifineVersion.value,
+            currentAddon.forgeVersion.value,
+            currentAddon.neoforgeVersion.value,
+            currentAddon.fabricVersion.value,
+            currentAddon.fabricAPIVersion.value,
+            currentAddon.legacyFabricVersion.value,
+            currentAddon.legacyFabricAPIVersion.value,
+            currentAddon.quiltVersion.value,
+            currentAddon.quiltAPIVersion.value
+        ) {
+            if (currentAddon.rustEngineSelected.value && (
+                        currentAddon.optifineVersion.value != null ||
+                                currentAddon.forgeVersion.value != null ||
+                                currentAddon.neoforgeVersion.value != null ||
+                                currentAddon.fabricVersion.value != null ||
+                                currentAddon.fabricAPIVersion.value != null ||
+                                currentAddon.legacyFabricVersion.value != null ||
+                                currentAddon.legacyFabricAPIVersion.value != null ||
+                                currentAddon.quiltVersion.value != null ||
+                                currentAddon.quiltAPIVersion.value != null
+                        )
+            ) {
+                currentAddon.rustEngineSelected.value = false
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -275,7 +304,9 @@ fun DownloadGameWithAddonScreen(
                             quilt = viewModel.currentAddon.quiltVersion.value
                                 .takeIf { loaderSupports.isQuiltSupports },
                             quiltAPI = viewModel.currentAddon.quiltAPIVersion.value
-                                .takeIf { loaderSupports.isQuiltSupports }
+                                .takeIf { loaderSupports.isQuiltSupports },
+                            rustEngine = viewModel.currentAddon.rustEngineSelected.value &&
+                                RustEngineSupport.supports(key.gameVersion)
                         )
                     )
                 }
@@ -477,6 +508,21 @@ fun DownloadGameWithAddonScreen(
                     }
                 }
 
+                AnimatedItem { ctx ->
+                    RustEngineCard(
+                        modifier = Modifier.animated(ctx),
+                        selected = viewModel.currentAddon.rustEngineSelected.value,
+                        supported = RustEngineSupport.supports(key.gameVersion),
+                        onSelectedChange = { selected ->
+                            viewModel.currentAddon.rustEngineSelected.value = selected
+                            if (selected) {
+                                viewModel.currentAddon.clearAllLoaderSelections()
+                            }
+                            viewModel.refreshIcon()
+                        }
+                    )
+                }
+
                 Spacer(Modifier)
             }
         }
@@ -610,6 +656,7 @@ private fun VersionIconPreview(
 ) {
     val iconRes = remember(refreshIcon, gameType) {
         when {
+            currentAddon.rustEngineSelected.value -> R.drawable.ic_rust_engine
             currentAddon.optifineVersion.value != null && currentAddon.forgeVersion.value != null -> R.drawable.img_anvil //OptiFine & Forge 同时选择
             currentAddon.optifineVersion.value != null -> R.drawable.img_loader_optifine
             currentAddon.forgeVersion.value != null -> R.drawable.img_anvil
@@ -646,6 +693,7 @@ private fun AutoChangeVersionName(
         currentAddon.fabricVersion.value,
         currentAddon.legacyFabricVersion.value,
         currentAddon.quiltVersion.value,
+        currentAddon.rustEngineSelected.value,
     ) {
         if (editedByUser) return@LaunchedEffect
 
@@ -656,6 +704,7 @@ private fun AutoChangeVersionName(
         val modloaderValue = buildString {
             with(currentAddon) {
                 when {
+                    rustEngineSelected.value -> append(stringResource(R.string.download_game_type_rust_engine))
                     optifineVersion.value != null && forgeVersion.value != null -> {
                         append(formatForge(forgeVersion.value!!))
                         append('-')

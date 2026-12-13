@@ -78,6 +78,22 @@ class CurrentAddon {
     var quiltVersion = mutableStateOf<QuiltVersion?>(null)
     var quiltAPIVersion = mutableStateOf<ModVersion?>(null)
 
+    /** 是否选择了 Rust 引擎（选择后与其它 Java 加载器互斥） */
+    var rustEngineSelected = mutableStateOf(false)
+
+    /** 清除所有 Java 加载器选择（Rust 引擎与它们互斥） */
+    fun clearAllLoaderSelections() {
+        optifineVersion.value = null
+        forgeVersion.value = null
+        neoforgeVersion.value = null
+        fabricVersion.value = null
+        fabricAPIVersion.value = null
+        legacyFabricVersion.value = null
+        legacyFabricAPIVersion.value = null
+        quiltVersion.value = null
+        quiltAPIVersion.value = null
+    }
+
     //加载状态
     var optifineState by mutableStateOf<AddonState>(AddonState.None)
     var forgeState by mutableStateOf<AddonState>(AddonState.None)
@@ -272,6 +288,16 @@ data class LoaderVerSupports(
     val isQuiltSupports: Boolean,
     val isLegacyFabricSupports: Boolean,
 )
+
+/**
+ * 支持 Rust 引擎（Starling/Horizon）的 Minecraft 版本白名单。
+ * 引擎与 Java 版游戏文件格式绑定，新增版本支持时在此扩充。
+ */
+object RustEngineSupport {
+    val supportedVersions = setOf("26.3")
+
+    fun supports(gameVersion: String): Boolean = gameVersion in supportedVersions
+}
 
 @Composable
 fun rememberLoaderVerSupports(mcVer: String) = remember(mcVer) {

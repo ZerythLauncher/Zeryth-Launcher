@@ -334,6 +334,9 @@
     <string name="download_game_type_april_fools">April Fools</string>
     <!-- Toggleable filter chip on the game version selection screen for old versions -->
     <string name="download_game_type_old">Old Version</string>
+    <string name="download_game_type_rust_engine">Rust Engine</string>
+    <string name="download_game_rust_engine_selected">Selected</string>
+    <string name="download_game_rust_engine_unavailable">Not available for this version</string>
     <!-- Subsection label for Alpha versions on the game version selection screen -->
     <string name="download_game_type_old_alpha">Alpha</string>
     <!-- Subsection label for Beta versions on the game version selection screen -->
