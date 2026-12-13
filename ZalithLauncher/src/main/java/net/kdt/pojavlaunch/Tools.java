@@ -1,5 +1,6 @@
 package net.kdt.pojavlaunch;
 
+  import android.app.Activity;
   import android.app.AlertDialog;
   import android.content.Context;
   import android.util.DisplayMetrics;
@@ -18,6 +19,20 @@ package net.kdt.pojavlaunch;
   public class Tools {
 
       public static DisplayMetrics currentDisplayMetrics = new DisplayMetrics();
+
+      public static DisplayMetrics getDisplayMetrics(Activity activity) {
+          // Window metrics (correct for hosted views in editor/game surfaces);
+          // ZL1 used real-metrics-minus-notch, which fed CallbackBridge physical size.
+          DisplayMetrics displayMetrics = activity.getResources().getDisplayMetrics();
+          currentDisplayMetrics = displayMetrics;
+          return displayMetrics;
+      }
+
+      public static void updateWindowSize(Activity activity) {
+          currentDisplayMetrics = getDisplayMetrics(activity);
+          org.lwjgl.glfw.CallbackBridge.physicalWidth = currentDisplayMetrics.widthPixels;
+          org.lwjgl.glfw.CallbackBridge.physicalHeight = currentDisplayMetrics.heightPixels;
+      }
 
       public static final Gson GLOBAL_GSON = new Gson();
 

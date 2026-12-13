@@ -80,6 +80,11 @@ public class ControlLayout extends FrameLayout {
 
 
         public void loadLayout(String jsonPath) throws IOException, JsonSyntaxException {
+                // Defensive: never lay out controls against a zeroed DisplayMetrics
+                // (host activities are responsible for Tools.updateWindowSize).
+                if (Tools.currentDisplayMetrics.density == 0f) {
+                        Tools.currentDisplayMetrics.setTo(getContext().getResources().getDisplayMetrics());
+                }
                 File jsonFile = jsonPath != null ? new File(jsonPath) : new File(PathManager.DIR_CTRLMAP_PATH + "/" + ControlSettings.INSTANCE.getLegacyControlLayout().getValue());
 
                 CustomControls layout;

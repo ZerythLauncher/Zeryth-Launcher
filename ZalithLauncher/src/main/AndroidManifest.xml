@@ -148,7 +148,8 @@
             android:configChanges="keyboardHidden|orientation|screenSize|keyboard|navigation"
             android:exported="false"
             android:launchMode="singleTop"
-            android:screenOrientation="sensorLandscape" />
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.Zeryth.Editor" />
 
         <activity
             android:name=".filemanager.ui.FileManagerActivity"

@@ -240,6 +240,9 @@ fun PojavControlLayout(
                 }
             },
             update = { container ->
+                // Keep metrics in sync across rotation/resize; ControlLayout.onSizeChanged
+                // refreshes button positions from these.
+                Tools.currentDisplayMetrics.setTo(container.context.resources.displayMetrics)
                 container.controlLayout.setControlVisible(true)
                 container.touchpad.onGrabState(isGrabbing)
                 container.applyMouseControlMode(mouseControlMode)

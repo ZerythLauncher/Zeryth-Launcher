@@ -2,6 +2,13 @@
 <resources>
     <color name="background_menu_element">#3299AB</color>
 
+    <!-- ZL1 editor activity theme: always light, matching the ZL1 layouts'
+         white panels / dark text (the app-wide DayNight theme resolves to dark
+         in system dark mode, which made sidebar text white-on-white). -->
+    <style name="Theme.Zeryth.Editor" parent="Theme.Material3.Light.NoActionBar">
+        <item name="android:windowBackground">@color/background_app</item>
+    </style>
+
     <style name="RoundedCornersImageView">
         <item name="cornerFamily">rounded</item>
         <item name="cornerSize">4%</item>

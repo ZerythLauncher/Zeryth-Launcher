@@ -20,16 +20,19 @@ class GameMenuViewWrapper(
 ) {
 
     private val button: ImageButton = ImageButton(activity).apply {
+        val density = resources.displayMetrics.density
+        val sizePx = (48 * density).toInt()
         setImageResource(android.R.drawable.ic_menu_more)
         setBackgroundResource(android.R.drawable.menuitem_background)
+        setPadding((12 * density).toInt(), (12 * density).toInt(), (12 * density).toInt(), (12 * density).toInt())
         setOnClickListener(listener)
         layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
+            sizePx,
+            sizePx,
             Gravity.END or Gravity.TOP
         ).apply {
-            topMargin = 24
-            rightMargin = 24
+            topMargin = (12 * density).toInt()
+            rightMargin = (12 * density).toInt()
         }
     }
 
