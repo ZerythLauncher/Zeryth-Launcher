@@ -119,6 +119,20 @@ fun File.isImageFile(): Boolean {
 }
 
 /**
+ * Resize [width] x [height] to fit within [scale] units (maintaining aspect ratio).
+ * Used by ZL1 legacy backport mouse rendering.
+ */
+fun resizeWithRatio(width: Int, height: Int, scale: Int): Dimension {
+    if (width <= 0 || height <= 0) return Dimension.square(scale.coerceAtLeast(1))
+    val maxDim = maxOf(width, height)
+    val ratio = scale.toFloat() / maxDim
+    return Dimension.of(
+        (width * ratio).toInt().coerceAtLeast(1),
+        (height * ratio).toInt().coerceAtLeast(1)
+    )
+}
+
+/**
  * 判断文件是否为 GIF 图片
  */
 fun File.isGifFile(): Boolean {

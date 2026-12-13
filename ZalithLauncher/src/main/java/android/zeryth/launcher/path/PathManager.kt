@@ -55,6 +55,7 @@ class PathManager {
         lateinit var DIR_NATIVE_LOGS: File
         lateinit var DIR_IMAGE_CACHE: File
         lateinit var DIR_CONTROL_LAYOUTS: File
+        lateinit var DIR_LEGACY_CONTROL_LAYOUTS: File
         lateinit var DIR_TERRACOTTA: File
         lateinit var DIR_STYLES: File
         lateinit var DIR_FFMPEG_BIN: File
@@ -93,6 +94,7 @@ class PathManager {
             DIR_NATIVE_LOGS = File(launcherLogsDir, "native")
             DIR_IMAGE_CACHE = File(DIR_CACHE, "images")
             DIR_CONTROL_LAYOUTS = File(DIR_FILES_EXTERNAL, "control_layouts")
+            DIR_LEGACY_CONTROL_LAYOUTS = File(DIR_FILES_EXTERNAL, "legacy_control_layouts")
             DIR_TERRACOTTA = File(DIR_FILES_PRIVATE, "net.burningtnt.terracotta")
             DIR_STYLES = File(DIR_FILES_PRIVATE, "special_styles")
             DIR_FFMPEG_BIN = File(DIR_FILES_PRIVATE, "ffmpeg_bin")
@@ -136,7 +138,7 @@ class PathManager {
                 DIR_JNA, DIR_COMPONENTS, DIR_MOUSE_POINTER, DIR_BACKGROUND,
                 DIR_CACHE_GAME_DOWNLOADER, DIR_CACHE_MODPACK_DOWNLOADER, DIR_CACHE_MODPACK_EXPORTER,
                 DIR_CACHE_SAVE_EXPORTER, DIR_CACHE_MOD_UPDATER, DIR_CACHE_APP_ICON, DIR_CACHE_HOME_PAGE,
-                DIR_NATIVE_LOGS, DIR_IMAGE_CACHE, DIR_CONTROL_LAYOUTS,
+                DIR_NATIVE_LOGS, DIR_IMAGE_CACHE, DIR_CONTROL_LAYOUTS, DIR_LEGACY_CONTROL_LAYOUTS,
                 DIR_TERRACOTTA, DIR_STYLES,
                 DIR_FFMPEG_BIN,
             ).forEach(::ensureDirExists)

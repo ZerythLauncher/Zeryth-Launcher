@@ -303,6 +303,7 @@ android {
         compose = true
         buildConfig = true
         prefab = true
+        viewBinding = true
     }
     testOptions {
         unitTests {
@@ -423,6 +424,12 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.constraintlayout.compose)
+    implementation(libs.androidx.drawerlayout)
+    implementation(libs.androidx.recyclerview)
+    implementation(libs.portrait.sdp)
+    implementation(libs.portrait.ssp)
+    implementation(libs.flexbox)
+    implementation(libs.checkerboarddrawable)
     implementation(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.androidx.media3.exoplayer)

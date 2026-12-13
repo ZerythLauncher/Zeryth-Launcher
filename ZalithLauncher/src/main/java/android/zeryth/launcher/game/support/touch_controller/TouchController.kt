@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.fastForEach
 import androidx.core.content.getSystemService
 import androidx.core.view.inputmethod.EditorInfoCompat
+import android.zeryth.launcher.game.control.legacy.LegacyButtonTracker
 import android.zeryth.launcher.game.input.LWJGLCharSender
 import android.zeryth.launcher.game.support.touch_controller.ControllerProxy.proxyClient
 import kotlinx.coroutines.CancellationException
@@ -702,6 +703,11 @@ fun Modifier.touchControllerInputModifier(
 
 /**
  * 单独捕获触摸事件，为TouchController模组的控制代理提供信息
+ *
+ * Touches that land on Legacy control buttons (tracked by [LegacyButtonTracker]) are
+ * excluded: those pointers belong to the button overlay and must NOT be forwarded to
+ * the mod as gameplay / camera touches.  This prevents the well-known issue where
+ * pressing Attack also causes the camera to rotate.
  */
 @Composable
 fun Modifier.touchControllerTouchModifier(
@@ -709,6 +715,9 @@ fun Modifier.touchControllerTouchModifier(
 ) = this.pointerInput(Unit) {
     awaitPointerEventScope {
         val activePointers = mutableMapOf<PointerId, Int>()
+        // Compose pointer IDs that were pressed on a Legacy button – excluded from
+        // TouchController reporting for the full lifetime of that touch gesture.
+        val buttonOwnedPointers = mutableSetOf<PointerId>()
         var nextPointerId = 1
 
         fun PointerInputChange.toProxyOffset(): Pair<Float, Float> {
@@ -730,6 +739,8 @@ fun Modifier.touchControllerTouchModifier(
                 val proxyClient = proxyClient.value
                 event.changes.fastForEach { change ->
                     if (change.changedToUpIgnoreConsumed()) {
+                        // Always clean up button-owned tracking on lift, regardless.
+                        buttonOwnedPointers.remove(change.id)
                         //抬起事件即使已被其他处理器消费，也必须发送释放，否则模组侧指针会残留
                         activePointers.remove(change.id)?.let { pointerId ->
                             proxyClient?.removePointer(pointerId)
@@ -737,6 +748,12 @@ fun Modifier.touchControllerTouchModifier(
                     } else {
                         if (change.isConsumed) return@fastForEach
                         if (change.changedToDownIgnoreConsumed()) {
+                            // If this new touch lands on a Legacy button, claim it as
+                            // button-owned for the entire gesture and skip TC reporting.
+                            if (LegacyButtonTracker.isOnButton(change.position.x, change.position.y)) {
+                                buttonOwnedPointers.add(change.id)
+                                return@fastForEach
+                            }
                             if (!activePointers.containsKey(change.id)) {
                                 val pointerId = nextPointerId++
                                 activePointers[change.id] = pointerId
@@ -744,6 +761,8 @@ fun Modifier.touchControllerTouchModifier(
                                 proxyClient?.addPointer(pointerId, x, y)
                             }
                         } else if (change.pressed && event.type == PointerEventType.Move) {
+                            // Skip move updates for pointers owned by Legacy buttons.
+                            if (change.id in buttonOwnedPointers) return@fastForEach
                             activePointers[change.id]?.let { pointerId ->
                                 val (x, y) = change.toProxyOffset()
                                 proxyClient?.addPointer(pointerId, x, y)
