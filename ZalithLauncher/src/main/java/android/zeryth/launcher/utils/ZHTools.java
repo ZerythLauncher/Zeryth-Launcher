@@ -100,5 +100,9 @@ package android.zeryth.launcher.utils;
       public static boolean getDisableGestures() {
           return false;
       }
+
+      public static long getCurrentTimeMillis() {
+          return System.currentTimeMillis();
+      }
   }
   

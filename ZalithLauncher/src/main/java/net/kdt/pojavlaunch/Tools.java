@@ -12,12 +12,22 @@ package net.kdt.pojavlaunch;
   import java.io.FileWriter;
   import java.io.IOException;
   import java.io.InputStreamReader;
+  import java.io.PrintWriter;
+  import java.io.StringWriter;
 
   public class Tools {
 
       public static DisplayMetrics currentDisplayMetrics = new DisplayMetrics();
 
       public static final Gson GLOBAL_GSON = new Gson();
+
+      public static String printToString(Throwable throwable) {
+          StringWriter stringWriter = new StringWriter();
+          PrintWriter printWriter = new PrintWriter(stringWriter);
+          throwable.printStackTrace(printWriter);
+          printWriter.close();
+          return stringWriter.toString();
+      }
 
       public static void showError(Context ctx, Throwable e) {
           showError(ctx, e.toString(), e);
