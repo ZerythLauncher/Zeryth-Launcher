@@ -686,6 +686,7 @@ private fun AutoChangeVersionName(
     editedByUser: Boolean,
     changeValue: (String) -> Unit = {}
 ) {
+    val rustEngineName = stringResource(R.string.download_game_type_rust_engine)
     LaunchedEffect(
         currentAddon.optifineVersion.value,
         currentAddon.forgeVersion.value,
@@ -704,7 +705,7 @@ private fun AutoChangeVersionName(
         val modloaderValue = buildString {
             with(currentAddon) {
                 when {
-                    rustEngineSelected.value -> append(stringResource(R.string.download_game_type_rust_engine))
+                    rustEngineSelected.value -> append(rustEngineName)
                     optifineVersion.value != null && forgeVersion.value != null -> {
                         append(formatForge(forgeVersion.value!!))
                         append('-')
