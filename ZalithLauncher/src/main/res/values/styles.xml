@@ -19,9 +19,13 @@
         <item name="cornerSize">50%</item>
     </style>
 
-    <style name="CustomDialogStyle" parent="Theme.Material3.Dialog">
+    <style name="CustomDialogStyle" parent="Theme.AppCompat.Light.Dialog">
         <item name="android:windowBackground">@drawable/dialog_background</item>
         <item name="android:scrollbarThumbHorizontal">@color/background_menu_element</item>
         <item name="android:scrollbarThumbVertical">@color/background_menu_element</item>
+        <item name="colorSurface">@color/dialog_background</item>
+        <item name="colorOnSurface">@color/primary_text</item>
+        <item name="colorOutlineVariant">@color/text_background_fill</item>
+        <item name="colorPrimary">@color/background_menu_element</item>
     </style>
 </resources>
