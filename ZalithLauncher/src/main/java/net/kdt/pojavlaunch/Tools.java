@@ -3,7 +3,10 @@ package net.kdt.pojavlaunch;
   import android.app.Activity;
   import android.app.AlertDialog;
   import android.content.Context;
+  import android.os.Build;
   import android.util.DisplayMetrics;
+  import android.view.View;
+  import android.view.WindowManager;
 
   import com.google.gson.Gson;
 
@@ -32,6 +35,39 @@ package net.kdt.pojavlaunch;
           currentDisplayMetrics = getDisplayMetrics(activity);
           org.lwjgl.glfw.CallbackBridge.physicalWidth = currentDisplayMetrics.widthPixels;
           org.lwjgl.glfw.CallbackBridge.physicalHeight = currentDisplayMetrics.heightPixels;
+      }
+
+      public static void setFullscreen(Activity activity) {
+          final View decorView = activity.getWindow().getDecorView();
+          View.OnSystemUiVisibilityChangeListener visibilityChangeListener = visibility -> {
+              boolean multiWindowMode = activity.isInMultiWindowMode();
+              if (!multiWindowMode) {
+                  if ((visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0) {
+                      decorView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                              | View.SYSTEM_UI_FLAG_FULLSCREEN
+                              | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                              | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                              | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                              | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+                  }
+              } else {
+                  decorView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+              }
+          };
+          decorView.setOnSystemUiVisibilityChangeListener(visibilityChangeListener);
+          visibilityChangeListener.onSystemUiVisibilityChange(decorView.getSystemUiVisibility());
+      }
+
+      public static void ignoreNotch(boolean shouldIgnore, Activity activity) {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+              if (shouldIgnore) {
+                  activity.getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+              } else {
+                  activity.getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
+              }
+              activity.getWindow().setFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN);
+              updateWindowSize(activity);
+          }
       }
 
       public static final Gson GLOBAL_GSON = new Gson();

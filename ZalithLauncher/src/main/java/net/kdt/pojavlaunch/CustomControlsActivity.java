@@ -47,6 +47,15 @@ public class CustomControlsActivity extends BaseActivity implements EditorExitab
 
 		drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
 		drawerLayout.setScrimColor(Color.TRANSPARENT);
+		drawerLayout.addDrawerListener(new DrawerLayout.DrawerListener() {
+			@Override public void onDrawerSlide(android.view.View drawerView, float slideOffset) {}
+			@Override public void onDrawerOpened(android.view.View drawerView) {
+				// The hint has served its purpose once the menu is first opened.
+				binding.controlsTip.setVisibility(android.view.View.GONE);
+			}
+			@Override public void onDrawerClosed(android.view.View drawerView) {}
+			@Override public void onDrawerStateChanged(int newState) {}
+		});
 
 		ViewControlMenuBinding controlMenuBinding = ViewControlMenuBinding.inflate(getLayoutInflater());
 		new ControlMenu(this, this, controlMenuBinding, controlLayout, true);

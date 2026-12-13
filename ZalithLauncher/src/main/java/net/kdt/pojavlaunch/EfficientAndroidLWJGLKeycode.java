@@ -35,11 +35,11 @@ package net.kdt.pojavlaunch;
       }
 
       /**
-       * Generates a list of human-readable key names.
-       * Returns an empty list as a safe stub (key name UI is a best-effort feature).
+       * Generates a list of human-readable key names, aligned with the
+       * app implementation's keycode table order (spinner selections index into this).
        */
       public static List<String> generateKeyName() {
-          return new ArrayList<>();
+          return android.zeryth.launcher.game.input.EfficientAndroidLWJGLKeycode.generateKeyName();
       }
   }
   

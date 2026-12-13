@@ -27,6 +27,13 @@ public abstract class BaseActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onPostResume() {
+        super.onPostResume();
+        Tools.setFullscreen(this);
+        Tools.ignoreNotch(shouldIgnoreNotch(), this);
+    }
+
+    @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         Tools.updateWindowSize(this);
