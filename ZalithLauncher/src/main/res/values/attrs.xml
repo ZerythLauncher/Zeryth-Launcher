@@ -5,5 +5,14 @@
       <attr name="colorPrimary" format="color" />
       <attr name="colorControlNormal" format="color" />
       <attr name="editTextStyle" format="reference" />
+      <declare-styleable name="AnimConstraintLayout">
+          <attr name="ripple_for_constraint" format="boolean"/>
+      </declare-styleable>
+      <declare-styleable name="AnimRelativeLayout">
+          <attr name="ripple_for_relative" format="boolean"/>
+      </declare-styleable>
+      <declare-styleable name="AnimTextView">
+          <attr name="ripple_for_text" format="boolean"/>
+      </declare-styleable>
   </resources>
   

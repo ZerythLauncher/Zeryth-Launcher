@@ -19,4 +19,5 @@
       <dimen name="padding_heavy">@dimen/_12sdp</dimen>
       <dimen name="padding_input_bottom">@dimen/padding_heavy</dimen>
       <dimen name="dialog_min_width">@dimen/_480sdp</dimen>
+      <dimen name="padding_input_top">@dimen/_11sdp</dimen>
   </resources>
