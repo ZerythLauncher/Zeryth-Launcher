@@ -429,6 +429,7 @@ dependencies {
     implementation(libs.portrait.sdp)
     implementation(libs.portrait.ssp)
     implementation(libs.flexbox)
+    implementation(libs.checkerboarddrawable)
     implementation(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.androidx.media3.exoplayer)

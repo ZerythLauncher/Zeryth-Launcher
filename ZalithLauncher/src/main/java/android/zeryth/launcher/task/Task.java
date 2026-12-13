@@ -14,6 +14,10 @@ package android.zeryth.launcher.task;
           return task;
       }
 
+      public static Task<Void> runTask(Runnable runnable) {
+          return runTask(TaskExecutors.getAndroidUI(), runnable);
+      }
+
       public static Task<Void> runTask(Executor executor, Runnable runnable) {
           Task<Void> task = new Task<>();
           task.mRunnable = () -> executor.execute(runnable);

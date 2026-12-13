@@ -79,6 +79,7 @@ androidx-recyclerview = { group = "androidx.recyclerview", name = "recyclerview"
 portrait-sdp = { module = "com.github.PojavLauncherTeam:portrait-sdp", version = "ed33e89cbc" }
 portrait-ssp = { module = "com.github.PojavLauncherTeam:portrait-ssp", version = "6c02fd739b" }
 flexbox = { module = "com.google.android.flexbox:flexbox", version = "3.0.0" }
+checkerboarddrawable = { module = "com.github.duanhong169:checkerboarddrawable", version = "1.0.2" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "coreSplashscreen" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }
