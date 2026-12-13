@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark variants for the ZL1 editor resources, matched to ZL2's default
+     Material3 dark scheme (surface / surface-container tones). -->
+<resources>
+    <color name="background_app">#FF1C110E</color>
+    <color name="dialog_background">#FF291D19</color>
+    <color name="background_item">#CC291D19</color>
+    <color name="background_item_selected">#D8342723</color>
+    <color name="background_item_disabled">#D92E282A</color>
+    <color name="edit_box_fill">#FF342723</color>
+    <color name="edit_box_fill_selected">#FF3B2E28</color>
+    <color name="primary_text">#FFF4DED8</color>
+    <color name="black_or_white">#FFFFFFFF</color>
+    <color name="text_background_fill">#B3291D19</color>
+    <color name="background_ripple_effect">#FF8B716A</color>
+    <color name="menu_overlay">#BE1C110E</color>
+</resources>
