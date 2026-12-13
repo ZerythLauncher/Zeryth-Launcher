@@ -163,25 +163,25 @@ private class GameDownloadViewModel: ViewModel() {
      */
     private fun launchRustEngine(context: Context) {
         android.os.Handler(android.os.Looper.getMainLooper()).post {
-        val vulkanOk = context.packageManager.hasSystemFeature(
-            PackageManager.FEATURE_VULKAN_VERSION, 0x400003
-        )
-        if (!vulkanOk) {
-            Logger.warning("DownloadGame", "Rust engine requires Vulkan 1.3 on this device; not launching")
-            Toast.makeText(
-                context,
-                "Rust Engine requires Vulkan 1.3 on this device",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-        runCatching {
-            context.startActivity(
-                Intent(context, io.github.juanluci.starling.GameActivity::class.java)
+            val vulkanOk = context.packageManager.hasSystemFeature(
+                "android.hardware.vulkan.version", 0x400003
             )
-        }.onFailure {
-            Logger.warning("DownloadGame", "Failed to launch Rust engine", it)
-        }
+            if (!vulkanOk) {
+                Logger.warning("DownloadGame", "Rust engine requires Vulkan 1.3 on this device; not launching")
+                Toast.makeText(
+                    context,
+                    "Rust Engine requires Vulkan 1.3 on this device",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                runCatching {
+                    context.startActivity(
+                        Intent(context, io.github.juanluci.starling.GameActivity::class.java)
+                    )
+                }.onFailure {
+                    Logger.warning("DownloadGame", "Failed to launch Rust engine", it)
+                }
+            }
         }
     }
 
