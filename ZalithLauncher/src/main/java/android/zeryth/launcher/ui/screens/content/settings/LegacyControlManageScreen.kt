@@ -82,6 +82,15 @@ import android.zeryth.launcher.ui.androidText
 import android.zeryth.launcher.utils.string.getMessageOrToString
 import android.zeryth.launcher.utils.string.isEmptyOrBlank
 import android.zeryth.launcher.viewmodel.ErrorViewModel
+import android.zeryth.launcher.viewmodel.EventViewModel
+import android.zeryth.launcher.game.control.ControlData
+import android.zeryth.launcher.game.control.legacy.LegacyControlConverter
+import android.zeryth.launcher.ui.components.SimpleEditDialog
+import android.zeryth.launcher.ui.screens.main.control_editor.edit_translatable.EditTranslatableTextDialog
+import androidx.compose.ui.platform.LocalConfiguration
+import com.movtery.layer_controller.observable.ObservableControlLayout
+import com.movtery.layer_controller.observable.ObservableTranslatableString
+import com.movtery.layer_controller.utils.VERSION_NAME_LENGTH
 import kotlinx.coroutines.launch
 
 private sealed interface LegacyOperation {
@@ -89,6 +98,22 @@ private sealed interface LegacyOperation {
     data object CreateNew : LegacyOperation
     data class Delete(val data: LegacyControlData) : LegacyOperation
     data class EditInfo(val data: LegacyControlData) : LegacyOperation
+    data class EditText(
+        val data: LegacyControlData,
+        val string: ObservableTranslatableString,
+        val type: EditTextType
+    ) : LegacyOperation
+
+    data class EditDescription(
+        val data: LegacyControlData,
+        val string: ObservableTranslatableString
+    ) : LegacyOperation
+
+    data class EditVersion(
+        val data: LegacyControlData,
+        val converted: ControlData
+    ) : LegacyOperation
+
     data class RestoreBuiltIn(val data: LegacyControlData) : LegacyOperation
 }
 
@@ -98,7 +123,7 @@ fun LegacyControlManageContent(
     modifier: Modifier = Modifier,
     isVisible: Boolean,
     submitError: (ErrorViewModel.ThrowableMessage) -> Unit,
-    onSetDefault: (LegacyControlData) -> Unit = {}
+    eventViewModel: EventViewModel
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -181,6 +206,69 @@ fun LegacyControlManageContent(
                 }
             )
         }
+        is LegacyOperation.EditText -> {
+            EditTranslatableTextDialog(
+                title = stringResource(op.type.titleRes),
+                text = op.string,
+                onDismissRequest = {
+                    op.string.reset()
+                    operation = LegacyOperation.None
+                },
+                onClose = {
+                    if (!op.type.allowEmpty) {
+                        if (op.string.default.isEmptyOrBlank()) return@EditTranslatableTextDialog
+                        if (op.string.matchQueue.any { it.value.isEmptyOrBlank() }) return@EditTranslatableTextDialog
+                    }
+                    val info = when (op.type) {
+                        EditTextType.NAME -> op.data.info.copy(name = op.string.default)
+                        EditTextType.AUTHOR -> op.data.info.copy(author = op.string.default)
+                    }
+                    LegacyControlManager.saveInfo(op.data, info)
+                    operation = LegacyOperation.None
+                },
+                allowEmpty = op.type.allowEmpty,
+                closeText = stringResource(R.string.generic_save),
+                take = op.type.length
+            )
+        }
+        is LegacyOperation.EditDescription -> {
+            EditTranslatableTextDialog(
+                title = stringResource(R.string.control_manage_info_description),
+                text = op.string,
+                singleLine = false,
+                onDismissRequest = {
+                    op.string.reset()
+                    operation = LegacyOperation.None
+                },
+                onClose = {
+                    LegacyControlManager.saveInfo(op.data, op.data.info.copy(desc = op.string.default))
+                    operation = LegacyOperation.None
+                },
+                closeText = stringResource(R.string.generic_save)
+            )
+        }
+        is LegacyOperation.EditVersion -> {
+            val info = op.converted.controlLayout.info
+            SimpleEditDialog(
+                title = stringResource(R.string.control_manage_create_new_version_name),
+                value = info.versionName,
+                onValueChange = {
+                    info.versionName = it.take(VERSION_NAME_LENGTH)
+                },
+                supportingText = {
+                    Text(stringResource(R.string.generic_input_length, info.versionName.length, VERSION_NAME_LENGTH))
+                },
+                singleLine = true,
+                onDismissRequest = {
+                    info.resetVersionName()
+                    operation = LegacyOperation.None
+                },
+                onConfirm = {
+                    LegacyControlManager.saveInfo(op.data, op.data.info.copy(version = info.versionName))
+                    operation = LegacyOperation.None
+                }
+            )
+        }
         is LegacyOperation.RestoreBuiltIn -> {
             SimpleAlertDialog(
                 title = stringResource(R.string.generic_warning),
@@ -197,504 +285,128 @@ fun LegacyControlManageContent(
         }
     }
 
+    // Convert legacy layouts to ControlData so this tab reuses the exact Zalith2
+    // list/info components; every callback is routed back to LegacyControlManager.
+    val locale = LocalConfiguration.current.locales[0]
+    val convertedList = remember(dataList) {
+        dataList.mapNotNull { legacy ->
+            val layout = LegacyControlConverter.convert(legacy.file) ?: return@mapNotNull null
+            legacy to ControlData(
+                file = legacy.file,
+                controlLayout = ObservableControlLayout(layout),
+                isSupport = true,
+                isBuiltIn = legacy.isBuiltIn
+            )
+        }
+    }
+    val legacyByFile = convertedList.associate { it.second.file to it.first }
+    val selectedConverted = convertedList.firstOrNull { it.first.file == selectedLayout?.file }?.second
+
     AnimatedRow(
         modifier = modifier,
         isVisible = isVisible
     ) {
         AnimatedItem { ctx ->
-            LegacyLayoutList(
+            ControlLayoutList(
                 modifier = Modifier
                     .weight(0.5f)
                     .animated(ctx, from = AnimatedDirection.Right),
-                dataList = dataList,
+                dataList = convertedList.map { it.second },
+                locale = locale,
                 isLoading = isRefreshing,
-                selectedLayout = selectedLayout,
-                onRefresh = { LegacyControlManager.refresh() },
-                onImport = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-                onCreate = { operation = LegacyOperation.CreateNew },
-                onSelect = { data -> LegacyControlManager.selectControl(data) },
-                onDuplicate = { data -> LegacyControlManager.duplicate(data) },
-                onDelete = { data -> operation = LegacyOperation.Delete(data) },
-                onRestore = { data -> operation = LegacyOperation.RestoreBuiltIn(data) }
+                onRefresh = {
+                    LegacyControlManager.refresh()
+                },
+                onCreate = {
+                    operation = LegacyOperation.CreateNew
+                },
+                onCopy = { data ->
+                    legacyByFile[data.file]?.let { LegacyControlManager.duplicate(it) }
+                },
+                onDelete = { data ->
+                    legacyByFile[data.file]?.let { operation = LegacyOperation.Delete(it) }
+                },
+                onRestore = { data ->
+                    legacyByFile[data.file]?.let { operation = LegacyOperation.RestoreBuiltIn(it) }
+                },
+                eventViewModel = eventViewModel,
+                selectedFileName = selectedLayout?.file?.name,
+                onSelectControl = { data ->
+                    legacyByFile[data.file]?.let { LegacyControlManager.selectControl(it) }
+                },
+                onImportOverride = {
+                    importLauncher.launch(arrayOf("application/json", "*/*"))
+                }
             )
         }
         AnimatedItem { ctx ->
-            LegacyLayoutInfo(
+            ControlLayoutInfo(
                 modifier = Modifier
                     .weight(0.5f)
                     .animated(ctx, from = AnimatedDirection.Right),
                 isLoading = isRefreshing,
-                data = selectedLayout,
-                onShareLayout = { data -> shareFile(context, data.file) },
-                onEditInfo = { data -> operation = LegacyOperation.EditInfo(data) },
-                onSetDefault = onSetDefault
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun LegacyLayoutList(
-    modifier: Modifier = Modifier,
-    dataList: List<LegacyControlData>,
-    selectedLayout: LegacyControlData?,
-    isLoading: Boolean,
-    onRefresh: () -> Unit,
-    onImport: () -> Unit,
-    onCreate: () -> Unit,
-    onSelect: (LegacyControlData) -> Unit,
-    onDuplicate: (LegacyControlData) -> Unit = {},
-    onDelete: (LegacyControlData) -> Unit,
-    onRestore: (LegacyControlData) -> Unit = {}
-) {
-    BackgroundCard(
-        modifier = modifier.fillMaxHeight(),
-        shape = MaterialTheme.shapes.extraLarge
-    ) {
-        if (isLoading) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                LoadingIndicator()
-            }
-        } else {
-            LegacyListHeader(
-                modifier = Modifier.fillMaxWidth(),
-                onRefresh = onRefresh,
-                onImport = onImport,
-                onCreate = onCreate,
-            )
-
-            if (dataList.isNotEmpty()) {
-                val scrollState = rememberLazyListState()
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .nonInteractiveScrollbar(
-                            state = scrollState.scrollIndicatorState!!,
-                            orientation = Orientation.Vertical,
-                        ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    state = scrollState,
-                ) {
-                    items(dataList, key = { it.file.name }) { data ->
-                        val isSelected = selectedLayout?.file?.name == data.file.name
-                        LegacyLayoutItem(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp),
-                            data = data,
-                            isSelected = isSelected,
-                            onSelect = { onSelect(data) },
-                            onDuplicate = { onDuplicate(data) },
-                            onDelete = { onDelete(data) },
-                            onRestore = { onRestore(data) }
-                        )
+                data = selectedConverted,
+                locale = locale,
+                onShareLayout = { data ->
+                    legacyByFile[data.file]?.let { shareFile(context, it.file) }
+                },
+                onEditLayout = { data ->
+                    legacyByFile[data.file]?.let { operation = LegacyOperation.EditInfo(it) }
+                },
+                onEditText = { data, string, type ->
+                    legacyByFile[data.file]?.let {
+                        operation = LegacyOperation.EditText(it, string, type)
                     }
-                }
-            } else {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    ScalingLabel(text = stringResource(R.string.legacy_control_manage_empty))
-                }
-            }
-        }
-    }
-}
-
-/**
- * 左侧：控制布局列表顶部操作栏 (mirrors the Zalith2 tab header)
- */
-@Composable
-private fun LegacyListHeader(
-    modifier: Modifier = Modifier,
-    onRefresh: () -> Unit,
-    onImport: () -> Unit,
-    onCreate: () -> Unit,
-) {
-    CardTitleLayout {
-        val scrollState = rememberScrollState()
-
-        Row(
-            modifier = Modifier
-                .fadeEdge(
-                    state = scrollState,
-                    length = 32.dp,
-                    direction = EdgeDirection.Horizontal
-                )
-                .then(
-                    modifier
-                        .horizontalScroll(state = scrollState)
-                        .padding(all = 8.dp)
-                ),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconTextButton(
-                onClick = onRefresh,
-                painter = painterResource(R.drawable.ic_refresh),
-                contentDescription = stringResource(R.string.generic_refresh),
-                text = stringResource(R.string.generic_refresh),
-            )
-            IconTextButton(
-                onClick = onImport,
-                painter = painterResource(R.drawable.ic_download),
-                contentDescription = stringResource(R.string.legacy_control_manage_import),
-                text = stringResource(R.string.legacy_control_manage_import),
-            )
-            IconTextButton(
-                onClick = onCreate,
-                painter = painterResource(R.drawable.ic_add_box_outlined),
-                contentDescription = stringResource(R.string.legacy_control_manage_create_new),
-                text = stringResource(R.string.legacy_control_manage_create_new),
-            )
-        }
-    }
-}
-
-@Composable
-private fun LegacyLayoutItem(
-    modifier: Modifier = Modifier,
-    data: LegacyControlData,
-    isSelected: Boolean,
-    onSelect: () -> Unit,
-    onDuplicate: () -> Unit,
-    onDelete: () -> Unit,
-    onRestore: () -> Unit = {}
-) {
-    val scale = remember { Animatable(initialValue = 0.95f) }
-    LaunchedEffect(Unit) {
-        scale.animateTo(targetValue = 1f, animationSpec = getAnimateTween())
-    }
-
-    Surface(
-        modifier = modifier.graphicsLayer(scaleY = scale.value, scaleX = scale.value),
-        color = itemColor(),
-        contentColor = onItemColor(),
-        shape = MaterialTheme.shapes.large,
-        onClick = {
-            if (!isSelected) onSelect()
-        }
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape = MaterialTheme.shapes.large)
-                .padding(all = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RadioButton(
-                selected = isSelected,
-                onClick = {
-                    if (!isSelected) onSelect()
-                }
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.height(IntrinsicSize.Min),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MarqueeText(
-                        modifier = Modifier.weight(1f, fill = false),
-                        text = data.info.name.ifEmpty { data.file.name },
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    if (data.isBuiltIn) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            shape = MaterialTheme.shapes.small
-                        ) {
-                            Text(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                text = stringResource(R.string.legacy_control_manage_builtin_badge),
-                                style = MaterialTheme.typography.labelSmall
+                },
+                onEditDescription = { data ->
+                    legacyByFile[data.file]?.let {
+                        operation = LegacyOperation.EditDescription(it, data.controlLayout.info.description)
+                    }
+                },
+                onEditVersion = { data ->
+                    legacyByFile[data.file]?.let {
+                        operation = LegacyOperation.EditVersion(it, data)
+                    }
+                },
+                extraInfoContent = { converted ->
+                    val legacy = legacyByFile[converted.file]
+                    if (legacy != null) {
+                        item {
+                            ControlInfoItem(
+                                modifier = Modifier.fillMaxWidth(),
+                                title = stringResource(R.string.legacy_control_manage_info_buttons),
+                                value = legacy.buttonCount.toString(),
+                                onEdit = { operation = LegacyOperation.EditInfo(legacy) }
+                            )
+                        }
+                        item {
+                            ControlInfoItem(
+                                modifier = Modifier.fillMaxWidth(),
+                                title = stringResource(R.string.legacy_control_manage_info_joysticks),
+                                value = legacy.joystickCount.toString(),
+                                onEdit = { operation = LegacyOperation.EditInfo(legacy) }
+                            )
+                        }
+                        item {
+                            ControlInfoItem(
+                                modifier = Modifier.fillMaxWidth(),
+                                title = stringResource(R.string.legacy_control_manage_info_drawers),
+                                value = legacy.drawerCount.toString(),
+                                onEdit = { operation = LegacyOperation.EditInfo(legacy) }
+                            )
+                        }
+                        item {
+                            ControlInfoItem(
+                                modifier = Modifier.fillMaxWidth(),
+                                title = stringResource(R.string.legacy_control_manage_info_format_version),
+                                value = legacy.formatVersion.toString(),
+                                onEdit = { operation = LegacyOperation.EditInfo(legacy) }
                             )
                         }
                     }
                 }
-                val subtitle = data.info.version.ifEmpty { data.info.author }
-                if (!subtitle.isEmptyOrBlank()) {
-                    MarqueeText(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-            IconButton(onClick = onDuplicate) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_copy_all_outlined),
-                    contentDescription = stringResource(R.string.legacy_control_manage_duplicate)
-                )
-            }
-            if (data.isBuiltIn) {
-                IconButton(onClick = onRestore) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_restart_alt),
-                        contentDescription = stringResource(R.string.control_manage_builtin_restore)
-                    )
-                }
-            }
-            if (!data.isBuiltIn) {
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_delete_outlined),
-                        contentDescription = stringResource(R.string.generic_delete)
-                    )
-                }
-            }
+            )
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun LegacyLayoutInfo(
-    modifier: Modifier = Modifier,
-    isLoading: Boolean,
-    data: LegacyControlData?,
-    onShareLayout: (LegacyControlData) -> Unit,
-    onEditInfo: (LegacyControlData) -> Unit,
-    onSetDefault: (LegacyControlData) -> Unit = {}
-) {
-    BackgroundCard(
-        modifier = modifier.fillMaxHeight(),
-        shape = MaterialTheme.shapes.extraLarge
-    ) {
-        if (isLoading) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                LoadingIndicator()
-            }
-        } else if (data == null) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                ScalingLabel(text = stringResource(R.string.control_manage_info_empty))
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(all = 12.dp)
-            ) {
-                item {
-                    LegacyInfoItem(
-                        modifier = Modifier.fillMaxWidth(),
-                        title = stringResource(R.string.control_manage_create_new_name),
-                        value = data.info.name.ifEmpty { stringResource(R.string.generic_unspecified) },
-                        onEdit = {
-                            onEditInfo(data)
-                        }
-                    )
-                }
-                item {
-                    LegacyInfoItem(
-                        modifier = Modifier.fillMaxWidth(),
-                        title = stringResource(R.string.control_manage_create_new_author),
-                        value = data.info.author.ifEmpty { stringResource(R.string.generic_unspecified) },
-                        onEdit = {
-                            onEditInfo(data)
-                        }
-                    )
-                }
-                item {
-                    LegacyInfoItem(
-                        modifier = Modifier.fillMaxWidth(),
-                        title = stringResource(R.string.control_manage_create_new_version_name),
-                        value = data.info.version.ifEmpty { stringResource(R.string.generic_unspecified) },
-                        onEdit = {
-                            onEditInfo(data)
-                        }
-                    )
-                }
-                if (data.info.desc.isEmptyOrBlank()) {
-                    item {
-                        LegacyInfoItem(
-                            modifier = Modifier.fillMaxWidth(),
-                            title = stringResource(R.string.control_manage_info_description),
-                            value = stringResource(R.string.control_manage_info_description_empty),
-                            onEdit = {
-                                onEditInfo(data)
-                            }
-                        )
-                    }
-                } else {
-                    item {
-                        Spacer(Modifier.height(4.dp))
-                        LegacyInfoItem(
-                            modifier = Modifier.fillMaxWidth(),
-                            onEdit = {
-                                onEditInfo(data)
-                            }
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.control_manage_info_description),
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                HorizontalDivider(
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Text(
-                                    text = data.info.desc,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-                    }
-                }
-                item {
-                    LegacyInfoItem(
-                        modifier = Modifier.fillMaxWidth(),
-                        title = stringResource(R.string.legacy_control_manage_info_buttons),
-                        value = data.buttonCount.toString(),
-                    onEdit = {
-                        onEditInfo(data)
-                    }
-                    )
-                }
-                item {
-                    LegacyInfoItem(
-                        modifier = Modifier.fillMaxWidth(),
-                        title = stringResource(R.string.legacy_control_manage_info_joysticks),
-                        value = data.joystickCount.toString(),
-                    onEdit = {
-                        onEditInfo(data)
-                    }
-                    )
-                }
-                item {
-                    LegacyInfoItem(
-                        modifier = Modifier.fillMaxWidth(),
-                        title = stringResource(R.string.legacy_control_manage_info_drawers),
-                        value = data.drawerCount.toString(),
-                    onEdit = {
-                        onEditInfo(data)
-                    }
-                    )
-                }
-                item {
-                    LegacyInfoItem(
-                        modifier = Modifier.fillMaxWidth(),
-                        title = stringResource(R.string.legacy_control_manage_info_format_version),
-                        value = data.formatVersion.toString(),
-                    onEdit = {
-                        onEditInfo(data)
-                    }
-                    )
-                }
-
-            }
-
-            Row(
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                ScalingActionButton(
-                    modifier = Modifier
-                        .weight(1f, fill = false),
-                    onClick = { onShareLayout(data) }
-                ) {
-                    MarqueeText(
-                        text = stringResource(R.string.generic_share)
-                    )
-                }
-
-                ScalingActionButton(
-                    modifier = Modifier
-                        .weight(1f, fill = false),
-                    onClick = { onEditInfo(data) }
-                ) {
-                    MarqueeText(
-                        text = stringResource(R.string.legacy_control_manage_edit_info)
-                    )
-                }
-
-                ScalingActionButton(
-                    modifier = Modifier
-                        .weight(1f, fill = false),
-                    onClick = {
-                        LegacyControlManager.selectControl(data)
-                        onSetDefault(data)
-                    }
-                ) {
-                    MarqueeText(
-                        text = stringResource(R.string.legacy_control_manage_set_default)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LegacyInfoItem(
-    modifier: Modifier = Modifier,
-    title: String,
-    value: String,
-    onEdit: () -> Unit,
-    color: Color = itemColor(),
-    contentColor: Color = onItemColor(),
-) {
-    LegacyInfoItem(
-        modifier = modifier,
-        onEdit = onEdit,
-        color = color,
-        contentColor = contentColor,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium
-        )
-        MarqueeText(
-            modifier = Modifier.weight(1f),
-            text = value,
-            textAlign = TextAlign.End,
-            style = MaterialTheme.typography.bodyMedium
-        )
-    }
-}
-
-@Composable
-private fun LegacyInfoItem(
-    modifier: Modifier = Modifier,
-    onEdit: () -> Unit,
-    color: Color = itemColor(),
-    contentColor: Color = onItemColor(),
-    content: @Composable RowScope.() -> Unit
-) {
-    Surface(
-        modifier = modifier,
-        color = color,
-        contentColor = contentColor,
-        shape = MaterialTheme.shapes.large,
-        onClick = onEdit
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape = MaterialTheme.shapes.large)
-                .padding(all = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            content = content
-        )
     }
 }
 

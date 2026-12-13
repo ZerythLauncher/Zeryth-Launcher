@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -180,7 +181,7 @@ private sealed interface ControlOperation {
     data class RestoreBuiltIn(val data: ControlData) : ControlOperation
 }
 
-private enum class EditTextType(val length: Int, val titleRes: Int, val allowEmpty: Boolean) {
+enum class EditTextType(val length: Int, val titleRes: Int, val allowEmpty: Boolean) {
     NAME(length = NAME_LENGTH, titleRes = R.string.control_manage_create_new_name, false),
     AUTHOR(length = AUTHOR_NAME_LENGTH, titleRes = R.string.control_manage_create_new_author, true)
 }
@@ -573,7 +574,8 @@ fun ControlManageScreen(
                     1 -> LegacyControlManageContent(
                         modifier = Modifier.fillMaxSize(),
                         isVisible = isVisible,
-                        submitError = submitError
+                        submitError = submitError,
+                        eventViewModel = eventViewModel
                     )
                 }
             }
@@ -702,7 +704,7 @@ private fun ControlOperation(
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ControlLayoutList(
+fun ControlLayoutList(
     modifier: Modifier = Modifier,
     dataList: List<ControlData>,
     locale: Locale,
@@ -713,6 +715,9 @@ private fun ControlLayoutList(
     onDelete: (ControlData) -> Unit,
     onRestore: (ControlData) -> Unit,
     eventViewModel: EventViewModel,
+    selectedFileName: String? = null,
+    onSelectControl: (ControlData) -> Unit = { ControlManager.selectControl(it) },
+    onImportOverride: (() -> Unit)? = null,
 ) {
     BackgroundCard(
         modifier = modifier.fillMaxHeight(),
@@ -731,6 +736,7 @@ private fun ControlLayoutList(
                 onRefresh = onRefresh,
                 onCreate = onCreate,
                 eventViewModel = eventViewModel,
+                onImportOverride = onImportOverride,
             )
 
             if (dataList.isNotEmpty()) {
@@ -753,8 +759,8 @@ private fun ControlLayoutList(
                                 .padding(vertical = 6.dp),
                             data = data,
                             locale = locale,
-                            selected = data.file.name == ControlSettings.controlLayout.state,
-                            onSelected = { ControlManager.selectControl(data) },
+                            selected = data.file.name == (selectedFileName ?: ControlSettings.controlLayout.state),
+                            onSelected = { onSelectControl(data) },
                             onCopy = { onCopy(data) },
                             onDelete = { onDelete(data) },
                             onRestore = { onRestore(data) }
@@ -782,6 +788,7 @@ private fun ControlListHeader(
     onRefresh: () -> Unit,
     onCreate: () -> Unit,
     eventViewModel: EventViewModel,
+    onImportOverride: (() -> Unit)? = null,
 ) {
     CardTitleLayout {
         val scrollState = rememberScrollState()
@@ -807,12 +814,21 @@ private fun ControlListHeader(
                 contentDescription = stringResource(R.string.generic_refresh),
                 text = stringResource(R.string.generic_refresh),
             )
-            ImportMultipleFileButton(
-                extension = "json",
-                progressUris = { uris ->
-                    eventViewModel.sendEvent(EventViewModel.Event.ImportControls(uris))
-                }
-            )
+            if (onImportOverride != null) {
+                IconTextButton(
+                    onClick = onImportOverride,
+                    painter = painterResource(R.drawable.ic_download),
+                    contentDescription = stringResource(R.string.legacy_control_manage_import),
+                    text = stringResource(R.string.legacy_control_manage_import),
+                )
+            } else {
+                ImportMultipleFileButton(
+                    extension = "json",
+                    progressUris = { uris ->
+                        eventViewModel.sendEvent(EventViewModel.Event.ImportControls(uris))
+                    }
+                )
+            }
             IconTextButton(
                 onClick = onCreate,
                 painter = painterResource(R.drawable.ic_add_box_outlined),
@@ -956,7 +972,7 @@ private fun ControlLayoutItem(
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ControlLayoutInfo(
+fun ControlLayoutInfo(
     modifier: Modifier = Modifier,
     isLoading: Boolean,
     data: ControlData? = null,
@@ -965,7 +981,8 @@ private fun ControlLayoutInfo(
     onEditLayout: (ControlData) -> Unit,
     onEditText: (ControlData, ObservableTranslatableString, type: EditTextType) -> Unit,
     onEditDescription: (ControlData) -> Unit,
-    onEditVersion: (ControlData) -> Unit
+    onEditVersion: (ControlData) -> Unit,
+    extraInfoContent: LazyListScope.(ControlData) -> Unit = {}
 ) {
     BackgroundCard(
         modifier = modifier.fillMaxHeight(),
@@ -1072,6 +1089,8 @@ private fun ControlLayoutInfo(
                         }
                     }
                 }
+
+                extraInfoContent(data)
             }
 
             Row(
@@ -1106,7 +1125,7 @@ private fun ControlLayoutInfo(
 }
 
 @Composable
-private fun ControlInfoItem(
+fun ControlInfoItem(
     modifier: Modifier = Modifier,
     title: String,
     value: String,
@@ -1134,7 +1153,7 @@ private fun ControlInfoItem(
 }
 
 @Composable
-private fun ControlInfoItem(
+fun ControlInfoItem(
     modifier: Modifier = Modifier,
     onEdit: () -> Unit,
     color: Color = itemColor(),
