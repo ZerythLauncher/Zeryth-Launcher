@@ -222,4 +222,10 @@ object ControlSettings : SettingsRegistry() {
      * 全局默认控制布局文件名
      */
     val controlLayout = stringSetting("controlLayout", "")
+    val legacyControlLayout = stringSetting("legacyControlLayout", "")
+
+    /**
+     * Active control type: "zalith2" or "legacy"
+     */
+    val controlType = stringSetting("controlType", "zalith2")
 }

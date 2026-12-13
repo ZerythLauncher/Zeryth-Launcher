@@ -3246,4 +3246,27 @@
     <string name="note_weaver_room_size">Room size</string>
     <!-- Parameter slider in the NoteWeaver reverb effect -->
     <string name="note_weaver_damping">Damping</string>
+    <string name="control_manage_builtin_restore">Restore Defaults</string>
+    <string name="control_manage_builtin_restore_confirm">Restore</string>
+    <string name="control_manage_builtin_restore_message">Restore this built-in control layout to its original state?</string>
+    <string name="control_manage_tab_legacy">Zalith 1 Legacy</string>
+    <string name="control_manage_tab_zalith2">Zalith 2</string>
+    <string name="legacy_control_manage_builtin_badge">Built-in</string>
+    <string name="legacy_control_manage_create_new">Create New</string>
+    <string name="legacy_control_manage_delete_message">Delete the layout \"%s\"?</string>
+    <string name="legacy_control_manage_duplicate">Duplicate</string>
+    <string name="legacy_control_manage_edit_info">Edit Info</string>
+    <string name="legacy_control_manage_empty">No legacy layouts found. Import a Zalith Launcher 1 layout (.json) to get started.</string>
+    <string name="legacy_control_manage_import">Import Legacy</string>
+    <string name="legacy_control_manage_import_failed">Failed to import layout: %s</string>
+    <string name="legacy_control_manage_info_buttons">Buttons</string>
+    <string name="legacy_control_manage_info_drawers">Drawers</string>
+    <string name="legacy_control_manage_info_format_version">Format Version</string>
+    <string name="legacy_control_manage_info_joysticks">Joysticks</string>
+    <string name="legacy_control_manage_not_legacy">This file is not a valid Zalith Launcher 1 control layout.</string>
+    <string name="legacy_control_manage_set_default">Set as Default</string>
+    <string name="settings_control_default_system_legacy">Zalith Launcher 1 (Legacy)</string>
+    <string name="settings_control_default_system_summary">Choose which control system launches Minecraft by default</string>
+    <string name="settings_control_default_system_title">Default Control System</string>
+    <string name="settings_control_default_system_zalith2">Zalith Launcher 2</string>
 </resources>

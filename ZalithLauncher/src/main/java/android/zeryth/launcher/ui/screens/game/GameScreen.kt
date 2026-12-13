@@ -74,7 +74,9 @@ import android.zeryth.launcher.R
 import android.zeryth.launcher.bridge.CURSOR_DISABLED
 import android.zeryth.launcher.bridge.ZLBridgeStates
 import android.zeryth.launcher.bridge.ZLNativeInvoker
+import android.zeryth.launcher.game.control.legacy.LegacyControlConverter
 import android.zeryth.launcher.game.input.LWJGLCharSender
+import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.game.keycodes.mapToKeycode
 import android.zeryth.launcher.game.launch.handler.GameHandler
 import android.zeryth.launcher.game.renderer.SimpleRendererInfo
@@ -352,6 +354,22 @@ private class GameViewModel(
     }
 
     private fun getLayout(layoutFile: File? = currentControlFile): ControlLayout {
+        if (ControlSettings.controlType.getValue() == "legacy") {
+            // Legacy (ZL1) mode: convert the selected legacy layout to a
+            // LayerController layout and render it via ControlBoxLayout.
+            val legacyName = ControlSettings.legacyControlLayout.getValue()
+            val legacyFile = legacyName.takeIf { it.isNotEmpty() }
+                ?.let { File(PathManager.DIR_LEGACY_CONTROL_LAYOUTS, it) }
+                ?.takeIf { it.exists() }
+            return legacyFile?.let {
+                try {
+                    LegacyControlConverter.convert(it)
+                } catch (e: Exception) {
+                    Logger.warning(TAG, "Failed to convert legacy control layout: $it", e)
+                    null
+                }
+            } ?: EmptyControlLayout
+        }
         return layoutFile?.let {
             try {
                 loadLayoutFromFile(it)

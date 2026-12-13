@@ -167,6 +167,7 @@ object ControlManager {
     fun selectControl(data: ControlData) {
         if (!data.file.exists() || !data.isSupport) return
         ControlSettings.controlLayout.save(data.file.name)
+        ControlSettings.controlType.save("zalith2")
         _selectedLayout.update { data }
     }
 
