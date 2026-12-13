@@ -16,7 +16,7 @@ import android.zeryth.launcher.setting.AllStaticSettings;
 import android.zeryth.launcher.ui.control.mouse.CursorHotspot;
 import android.zeryth.launcher.utils.ZHTools;
 import android.zeryth.launcher.utils.image.Dimension;
-import android.zeryth.launcher.utils.image.ImageUtils;
+import android.zeryth.launcher.utils.image.ImageUtilsKt;
 
 import net.kdt.pojavlaunch.GrabListener;
 
@@ -110,7 +110,7 @@ public class Touchpad extends View implements GrabListener, AbstractTouchpad {
         // Matches ZL2's MousePointer composable: mouseSize is a Dp value applied directly
         // as the cursor's rendered size (converted to px here since this is a plain View).
         int sizePx = (int) ZHTools.dipToPx(getContext(), ZHTools.getMouseSizeDp());
-        Dimension mousescale = ImageUtils.resizeWithRatio(mMousePointerDrawable.getIntrinsicWidth(), mMousePointerDrawable.getIntrinsicHeight(),
+        Dimension mousescale = ImageUtilsKt.resizeWithRatio(mMousePointerDrawable.getIntrinsicWidth(), mMousePointerDrawable.getIntrinsicHeight(),
                 sizePx);
         mMousePointerDrawable.setBounds(0, 0, mousescale.width, mousescale.height);
 
