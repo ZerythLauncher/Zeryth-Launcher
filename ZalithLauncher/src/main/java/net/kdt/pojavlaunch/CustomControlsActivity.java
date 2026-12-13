@@ -45,6 +45,7 @@ public class CustomControlsActivity extends BaseActivity implements EditorExitab
 
 		drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
 		drawerLayout.setScrimColor(Color.TRANSPARENT);
+		binding.controlsTip.postDelayed(() -> binding.controlsTip.setVisibility(android.view.View.GONE), 5000);
 		drawerLayout.addDrawerListener(new DrawerLayout.DrawerListener() {
 			@Override public void onDrawerSlide(android.view.View drawerView, float slideOffset) {}
 			@Override public void onDrawerOpened(android.view.View drawerView) {
@@ -85,7 +86,9 @@ public class CustomControlsActivity extends BaseActivity implements EditorExitab
 
 	@Override
 	public boolean shouldIgnoreNotch() {
-		return false;
+		// Allow drawing into the display cutout (short edge in landscape);
+		// MODE_NEVER letterboxes a black bar over the notch area.
+		return true;
 	}
 
 	@Override
