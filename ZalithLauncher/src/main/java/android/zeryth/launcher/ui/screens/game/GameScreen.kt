@@ -74,7 +74,7 @@ import android.zeryth.launcher.R
 import android.zeryth.launcher.bridge.CURSOR_DISABLED
 import android.zeryth.launcher.bridge.ZLBridgeStates
 import android.zeryth.launcher.bridge.ZLNativeInvoker
-import android.zeryth.launcher.game.control.legacy.LegacyControlConverter
+import android.zeryth.launcher.game.control.legacy.PojavControlLayout
 import android.zeryth.launcher.game.input.LWJGLCharSender
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.game.keycodes.mapToKeycode
@@ -158,6 +158,14 @@ private class GameViewModel(
     var gameMenuState by mutableStateOf(MenuState.NONE)
     /** 游戏菜单-控制设置区域Tab选择的索引 */
     var controlMenuTabIndex by mutableIntStateOf(0)
+    /** Legacy模式：虚拟鼠标光标切换请求计数器，悬浮菜单与布局内专用按钮共用同一计数器以保持同步 */
+    var mouseCursorToggleRequest by mutableIntStateOf(0)
+    /** Legacy模式：虚拟鼠标光标当前是否显示 */
+    var legacyMouseCursorEnabled by mutableStateOf(false)
+    /** 切换Legacy模式下的虚拟鼠标光标显示状态 */
+    fun toggleMouseCursor() {
+        mouseCursorToggleRequest++
+    }
     /** 强制关闭弹窗操作状态 */
     var forceCloseState by mutableStateOf<ForceCloseOperation>(ForceCloseOperation.None)
     /** 发送键值操作状态 */
@@ -355,20 +363,10 @@ private class GameViewModel(
 
     private fun getLayout(layoutFile: File? = currentControlFile): ControlLayout {
         if (ControlSettings.controlType.getValue() == "legacy") {
-            // Legacy (ZL1) mode: convert the selected legacy layout to a
-            // LayerController layout and render it via ControlBoxLayout.
-            val legacyName = ControlSettings.legacyControlLayout.getValue()
-            val legacyFile = legacyName.takeIf { it.isNotEmpty() }
-                ?.let { File(PathManager.DIR_LEGACY_CONTROL_LAYOUTS, it) }
-                ?.takeIf { it.exists() }
-            return legacyFile?.let {
-                try {
-                    LegacyControlConverter.convert(it)
-                } catch (e: Exception) {
-                    Logger.warning(TAG, "Failed to convert legacy control layout: $it", e)
-                    null
-                }
-            } ?: EmptyControlLayout
+            // In legacy mode, PojavControlLayout (View-based) renders the ZL1 controls
+            // directly — no LayerController conversion needed. Return an empty layout so
+            // the ZL2 ControlBoxLayout renders nothing.
+            return EmptyControlLayout
         }
         return layoutFile?.let {
             try {
@@ -611,6 +609,12 @@ fun GameScreen(
     val isGrabbing = remember(cursorMode) {
         cursorMode == CURSOR_DISABLED
     }
+    // Legacy mode: PojavLauncher native ControlLayout replaces the LayerController system.
+    val isLegacyMode = ControlSettings.controlType.getValue() == "legacy"
+    val legacyFile: File? = if (isLegacyMode) {
+        val name = ControlSettings.legacyControlLayout.getValue()
+        if (name.isNotEmpty()) File(PathManager.DIR_LEGACY_CONTROL_LAYOUTS, name).takeIf { it.exists() } else null
+    } else null
     val terracottaViewModel = rememberTerracottaViewModel(
         keyTag = gameHandler.toString() + "_Terracotta",
         gameHandler = gameHandler,
@@ -694,6 +698,28 @@ fun GameScreen(
             }
 
             //控制布局层
+            if (isLegacyMode && legacyFile != null) {
+                // Legacy (Zalith 1) mode: native View-based ControlLayout.
+                // Touch routing handled natively — see PojavControlLayout.kt.
+                // When the Touch Controller proxy is enabled, intercept all touch events
+                // at the Compose level (PointerEventPass.Initial) and forward them to the
+                // proxy client so the mod receives pointer positions — matching ZL2 behaviour.
+                PojavControlLayout(
+                    modifier = Modifier.fillMaxSize().then(
+                        if (isTouchProxyEnabled)
+                            Modifier.touchControllerTouchModifier(screenSize = screenSize)
+                        else Modifier
+                    ),
+                    legacyFile = legacyFile,
+                    isGrabbing = isGrabbing,
+                    mouseCursorToggleRequest = viewModel.mouseCursorToggleRequest,
+                    onMenuButtonClicked = { viewModel.switchMenu() },
+                    onKeyboardButtonClicked = {
+                        eventViewModel.sendEvent(EventViewModel.Event.Game.SwitchIme(null))
+                    },
+                    onMouseCursorStateChanged = { viewModel.legacyMouseCursorEnabled = it }
+                )
+            } else if (!isLegacyMode) {
             val controlsOpacity by GameUiSettings.controlsOpacity.flow.collectAsStateWithLifecycle()
             ControlBoxLayout(
                 modifier = Modifier.fillMaxSize(),
@@ -727,6 +753,7 @@ fun GameScreen(
                     onTouch = { viewModel.switchControlLayer(HideLayerWhen.None) },
                     gamepadViewModel = gamepadViewModel.takeIf { ControlSettings.gamepadControl.state }
                 )
+            }
             }
 
             //物品栏触发层
@@ -801,6 +828,9 @@ fun GameScreen(
             onInputMethod = {
                 eventViewModel.sendEvent(EventViewModel.Event.Game.SwitchIme(null))
             },
+            isLegacyMode = isLegacyMode,
+            mouseCursorEnabled = viewModel.legacyMouseCursorEnabled,
+            onToggleMouseCursor = { viewModel.toggleMouseCursor() },
             onSendKeycode = { viewModel.sendKeycodeState = SendKeycodeState.ShowDialog },
             onReplacementControl = { viewModel.replacementControlState = ReplacementControlState.Show },
             onEditLayout = {

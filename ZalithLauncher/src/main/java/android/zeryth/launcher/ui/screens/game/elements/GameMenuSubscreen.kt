@@ -118,6 +118,9 @@ fun GameMenuSubscreen(
     onOpenTerracottaMenu: () -> Unit,
     onRefreshWindowSize: () -> Unit,
     onInputMethod: () -> Unit,
+    isLegacyMode: Boolean = false,
+    mouseCursorEnabled: Boolean = false,
+    onToggleMouseCursor: () -> Unit = {},
     onSendKeycode: () -> Unit,
     onReplacementControl: () -> Unit,
     onEditLayout: () -> Unit,
@@ -171,6 +174,9 @@ fun GameMenuSubscreen(
                                 modifier = Modifier.fillMaxSize(),
                                 closeScreen = closeScreen,
                                 onInputMethod = onInputMethod,
+                                isLegacyMode = isLegacyMode,
+                                mouseCursorEnabled = mouseCursorEnabled,
+                                onToggleMouseCursor = onToggleMouseCursor,
                                 onSendKeycode = onSendKeycode,
                                 onReplacementControl = onReplacementControl,
                                 onEditLayout = onEditLayout
@@ -517,6 +523,9 @@ private fun ControlOverview(
     contentColor: Color = onCardColor(),
     closeScreen: () -> Unit,
     onInputMethod: () -> Unit,
+    isLegacyMode: Boolean = false,
+    mouseCursorEnabled: Boolean = false,
+    onToggleMouseCursor: () -> Unit = {},
     onSendKeycode: () -> Unit,
     onReplacementControl: () -> Unit,
     onEditLayout: () -> Unit
@@ -542,6 +551,23 @@ private fun ControlOverview(
                 color = color,
                 contentColor = contentColor,
             )
+        }
+        //切换虚拟鼠标光标（仅Legacy模式）
+        if (isLegacyMode) {
+            item {
+                MenuTextButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    text = stringResource(
+                        if (mouseCursorEnabled) R.string.game_menu_option_mouse_cursor_off
+                        else R.string.game_menu_option_mouse_cursor_on
+                    ),
+                    onClick = {
+                        onToggleMouseCursor()
+                    },
+                    color = color,
+                    contentColor = contentColor,
+                )
+            }
         }
         //自动唤起输入法（SDL）
         item {

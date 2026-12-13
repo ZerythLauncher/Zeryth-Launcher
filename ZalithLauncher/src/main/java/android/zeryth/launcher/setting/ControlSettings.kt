@@ -228,4 +228,24 @@ object ControlSettings : SettingsRegistry() {
      * Active control type: "zalith2" or "legacy"
      */
     val controlType = stringSetting("controlType", "zalith2")
+
+    /** Legacy (ZL1 backport) button snapping — snap control buttons to a grid when editing */
+    val buttonSnapping = boolSetting("buttonSnapping", false)
+
+    /** Legacy (ZL1 backport) button snapping distance in dp */
+    val buttonSnappingDistance = intSetting("buttonSnappingDistance", 8, 1..64)
+
+    /** Legacy (ZL1 backport) global button scale percentage (25–200 %) */
+    val buttonScale = intSetting("buttonscale", 100, 25..200)
+
+    /** Legacy (ZL1 backport) whether button labels are shown in all-caps */
+    val buttonAllCaps = boolSetting("buttonAllCaps", false)
+
+    // ZL1 Legacy Backport setting (named to avoid JVM signature clash with getDisableGestures)
+    val zl1DisableGestures = boolSetting("zl1_disableGestures", false)
+
+    // ZL1 Legacy Backport @JvmStatic accessors — callable as ControlSettings.xxx() from Java
+    @JvmStatic fun getMouseSpeed() = mouseCaptureSensitivity
+
+    @JvmStatic fun getDisableGestures() = zl1DisableGestures
 }

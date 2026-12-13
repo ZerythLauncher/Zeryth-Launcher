@@ -3269,4 +3269,14 @@
     <string name="settings_control_default_system_summary">Choose which control system launches Minecraft by default</string>
     <string name="settings_control_default_system_title">Default Control System</string>
     <string name="settings_control_default_system_zalith2">Zalith Launcher 2</string>
+    <string name="controls_add_control_button">Button</string>
+    <string name="customctrl_selectdefault">Select Default Control Layout</string>
+    <string name="global_save_and_exit">Save and Exit</string>
+    <string name="legacy_control_editor_absolute_mode">Absolute Mode (jump to touch)</string>
+    <string name="legacy_control_editor_display_game">Show in Game</string>
+    <string name="legacy_control_editor_display_menu">Show in Menu</string>
+    <string name="legacy_control_editor_forward_lock">Forward Lock (stay forward)</string>
+    <string name="legacy_control_editor_toggle">Toggle Button</string>
+    <string name="game_menu_option_mouse_cursor_on">Show Mouse Cursor</string>
+    <string name="game_menu_option_mouse_cursor_off">Hide Mouse Cursor</string>
 </resources>
