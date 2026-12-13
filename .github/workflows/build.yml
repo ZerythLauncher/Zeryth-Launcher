@@ -87,6 +87,17 @@ jobs:
           test -f "$ndk/source.properties"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
 
+      - name: Fetch Starling Rust engine libs (pinned v0.8.0)
+        run: |
+          curl -L --fail -o /tmp/starling.apk https://github.com/starling-client/starling/releases/download/v0.8.0/starling-0.8.0-arm64-v8a.apk
+          echo "aa20fe6a5fdf6f1eb861a13d9c173d017ea09feab9bb1010b24e3ed848672563  /tmp/starling.apk" | sha256sum -c -
+          mkdir -p ZalithLauncher/src/main/jniLibs/arm64-v8a ZalithLauncher/src/main/assets
+          for lib in libhorizon_android.so libstarling_java.so libstarling_javac.so libc++_shared.so; do
+            unzip -p /tmp/starling.apk lib/arm64-v8a/$lib > ZalithLauncher/src/main/jniLibs/arm64-v8a/$lib
+          done
+          unzip -p /tmp/starling.apk assets/prepare-kit.zip > ZalithLauncher/src/main/assets/prepare-kit.zip
+          unzip -p /tmp/starling.apk assets/StarlingVisuals.zip > ZalithLauncher/src/main/assets/StarlingVisuals.zip
+
       - name: Build APK for ${{ matrix.arch }}
         run: |
           chmod +x gradlew

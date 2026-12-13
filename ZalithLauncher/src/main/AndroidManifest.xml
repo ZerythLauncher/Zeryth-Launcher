@@ -151,6 +151,48 @@
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.Zeryth.Editor" />
 
+        <!-- Rust engine (Starling/Horizon): NativeActivity hosting libhorizon_android.so.
+             Vulkan 1.3 is gated at launch time in Kotlin, not via uses-feature, so the
+             rest of the launcher still installs on weaker devices. -->
+        <activity
+            android:name="io.github.juanluci.starling.GameActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:resizeableActivity="false"
+            android:theme="@style/Starling.Game"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender">
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="horizon_android" />
+            <meta-data
+                android:name="android.app.func_name"
+                android:value="starling_on_create" />
+        </activity>
+
+        <activity
+            android:name="io.github.juanluci.starling.LauncherActivity"
+            android:exported="false"
+            android:process=":launcher"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity
+            android:name="io.github.juanluci.starling.DiagnosticsActivity"
+            android:exported="false"
+            android:process=":diagnostics"
+            android:theme="@style/Starling.Game" />
+
+        <service
+            android:name="io.github.juanluci.starling.WorkService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <provider
+            android:name="io.github.juanluci.starling.UpdateProvider"
+            android:authorities="${packageName}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <activity
             android:name=".filemanager.ui.FileManagerActivity"
             android:process=":filemanager"

@@ -19,6 +19,9 @@
 package android.zeryth.launcher.ui.screens.content.download
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -130,6 +133,9 @@ private class GameDownloadViewModel: ViewModel() {
                     installOperation = GameInstallOperation.Success
                     refreshVersionNameCheck()
                     onStop()
+                    if (info.rustEngine) {
+                        launchRustEngine(context)
+                    }
                 },
                 onError = { th ->
                     installer = null
@@ -148,6 +154,35 @@ private class GameDownloadViewModel: ViewModel() {
             )
         }
         onStart()
+    }
+
+    /**
+     * Launch the Rust engine (Starling/Horizon native activity) after a
+     * Rust-selected install. The engine boots into its own launcher UI and
+     * manages its files/preparation from there (Phase 1 routing).
+     */
+    private fun launchRustEngine(context: Context) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+        val vulkanOk = context.packageManager.hasSystemFeature(
+            PackageManager.FEATURE_VULKAN_VERSION, 0x400003
+        )
+        if (!vulkanOk) {
+            Logger.warning("DownloadGame", "Rust engine requires Vulkan 1.3 on this device; not launching")
+            Toast.makeText(
+                context,
+                "Rust Engine requires Vulkan 1.3 on this device",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        runCatching {
+            context.startActivity(
+                Intent(context, io.github.juanluci.starling.GameActivity::class.java)
+            )
+        }.onFailure {
+            Logger.warning("DownloadGame", "Failed to launch Rust engine", it)
+        }
+        }
     }
 
     fun cancel() {
