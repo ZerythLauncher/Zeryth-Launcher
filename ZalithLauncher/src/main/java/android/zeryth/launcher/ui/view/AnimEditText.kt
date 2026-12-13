@@ -1,13 +1,12 @@
 package android.zeryth.launcher.ui.view
 
 import android.animation.AnimatorInflater
+import android.animation.ObjectAnimator
 import android.content.Context
 import android.graphics.drawable.Drawable
 import android.util.AttributeSet
 import androidx.appcompat.widget.AppCompatEditText
-import com.movtery.anim.animations.Animations
 import android.zeryth.launcher.R
-import android.zeryth.launcher.utils.anim.ViewAnimUtils.Companion.setViewAnim
 
 class AnimEditText @JvmOverloads constructor(
     context: Context,
@@ -37,6 +36,10 @@ class AnimEditText @JvmOverloads constructor(
     }
 
     private fun setErrorAnim() {
-        setViewAnim(this, Animations.Shake)
+        // Inline shake (ZL1 used its AnimPlayer library's Animations.Shake here).
+        ObjectAnimator.ofFloat(
+            this, "translationX",
+            0f, -12f, 12f, -8f, 8f, -4f, 4f, 0f
+        ).setDuration(400).start()
     }
 }
