@@ -8,11 +8,9 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.drawerlayout.widget.DrawerLayout;
 
 import android.zeryth.launcher.databinding.ActivityCustomControlsBinding;
-import android.zeryth.launcher.databinding.ViewControlMenuBinding;
 import android.zeryth.launcher.feature.background.BackgroundManager;
 import android.zeryth.launcher.feature.background.BackgroundType;
 import android.zeryth.launcher.ui.activity.BaseActivity;
-import android.zeryth.launcher.ui.subassembly.menu.ControlMenu;
 import android.zeryth.launcher.ui.subassembly.view.GameMenuViewWrapper;
 
 import net.kdt.pojavlaunch.customcontrols.ControlLayout;
@@ -57,10 +55,14 @@ public class CustomControlsActivity extends BaseActivity implements EditorExitab
 			@Override public void onDrawerStateChanged(int newState) {}
 		});
 
-		ViewControlMenuBinding controlMenuBinding = ViewControlMenuBinding.inflate(getLayoutInflater());
-		new ControlMenu(this, this, controlMenuBinding, controlLayout, true);
+		androidx.compose.ui.platform.ComposeView composeView = new androidx.compose.ui.platform.ComposeView(this);
+		composeView.setContent(() -> {
+			android.zeryth.launcher.ui.subassembly.menu.ControlMenuComposeKt.ControlMenuPanelThemed(
+					CustomControlsActivity.this, CustomControlsActivity.this, controlLayout, true);
+			return kotlin.Unit.INSTANCE;
+		});
 
-		drawerNavigationView.addView(controlMenuBinding.getRoot());
+		drawerNavigationView.addView(composeView);
 		controlLayout.setModifiable(true);
 		try {
 			if (mControlPath == null) controlLayout.loadLayout((String) null);
