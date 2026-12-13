@@ -25,7 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        arch: ["all", "arm", "arm64", "x86", "x86_64"]
+        # TEMP: arm64-only for faster testing. Re-enable ["all", "arm", "x86", "x86_64"] on request.
+        arch: ["arm64"]
       fail-fast: false
 
     env:

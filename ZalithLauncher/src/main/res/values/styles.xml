@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background_menu_element">#3299AB</color>
+
+    <!-- ZL1 editor activity theme: follows system day/night (ZL1 layouts are
+         styled with theme attrs + resources that have values-night variants,
+         matched to ZL2's Material3 dark scheme). -->
+    <style name="Theme.Zeryth.Editor" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/background_app</item>
+    </style>
+
+    <style name="RoundedCornersImageView">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">4%</item>
+    </style>
+
+    <style name="RoundImageView">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">50%</item>
+    </style>
+
+    <style name="CustomDialogStyle" parent="Theme.AppCompat.Light.Dialog">
+        <item name="android:windowBackground">@drawable/dialog_background</item>
+        <item name="android:scrollbarThumbHorizontal">@color/background_menu_element</item>
+        <item name="android:scrollbarThumbVertical">@color/background_menu_element</item>
+        <item name="colorSurface">@color/dialog_background</item>
+        <item name="colorOnSurface">@color/primary_text</item>
+        <item name="colorOutlineVariant">@color/text_background_fill</item>
+        <item name="colorPrimary">@color/background_menu_element</item>
+    </style>
+</resources>
