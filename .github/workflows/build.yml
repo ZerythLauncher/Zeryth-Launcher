@@ -25,8 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # TEMP: arm64-only for faster testing. Re-enable ["all", "arm", "x86", "x86_64"] on request.
-        arch: ["arm64"]
+        arch: ["all", "arm", "arm64", "x86", "x86_64"]
       fail-fast: false
 
     env:
@@ -87,16 +86,67 @@ jobs:
           test -f "$ndk/source.properties"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
 
-      - name: Fetch Starling Rust engine libs (pinned v0.8.0)
+      - name: Checkout Starling engine source (pinned v0.8.0)
+        uses: actions/checkout@v4
+        with:
+          repository: starling-client/starling
+          ref: v0.8.0
+          path: starling-src
+          persist-credentials: false
+
+      - name: Cache Starling Rust target
+        uses: actions/cache@v4
+        with:
+          path: starling-src/target
+          key: starling-v0.8.0-${{ matrix.arch }}-v1
+          restore-keys: |
+            starling-v0.8.0-${{ matrix.arch }}-
+
+      - name: Install pinned Android NDK for Starling (28.2.13676358)
+        run: |
+          sdkmanager "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Build Starling engine libs from source (pinned v0.8.0)
+        run: |
+          set -euo pipefail
+          case "${{ matrix.arch }}" in
+            all) ABIS="arm64-v8a armeabi-v7a x86 x86_64" ;;
+            arm) ABIS="armeabi-v7a" ;;
+            arm64) ABIS="arm64-v8a" ;;
+            x86) ABIS="x86" ;;
+            x86_64) ABIS="x86_64" ;;
+          esac
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for abi in $ABIS; do
+            (cd starling-src && cargo ndk -t "$abi" --platform 26 build --profile fast -p horizon-android)
+            case "$abi" in
+              arm64-v8a) triple=aarch64-linux-android; compiler=aarch64-linux-android; sysroot=aarch64-linux-android ;;
+              armeabi-v7a) triple=armv7-linux-androideabi; compiler=armv7a-linux-androideabi; sysroot=arm-linux-androideabi ;;
+              x86) triple=i686-linux-android; compiler=i686-linux-android; sysroot=i686-linux-android ;;
+              x86_64) triple=x86_64-linux-android; compiler=x86_64-linux-android; sysroot=x86_64-linux-android ;;
+            esac
+            mkdir -p "ZalithLauncher/src/main/jniLibs/$abi"
+            src_so=$(find starling-src/target -path "*/$triple/fast/libhorizon_android.so" | head -1)
+            cp "$src_so" "ZalithLauncher/src/main/jniLibs/$abi/libhorizon_android.so"
+            for spec in "libstarling_java.so:" "libstarling_javac.so:-DJAVAC"; do
+              name="${spec%%:*}"; flag="${spec#*:}"
+              "$NDK_BIN/${compiler}26-clang" -O2 -fPIE -pie -Wall -Werror $flag -Wl,-z,max-page-size=16384 -o "ZalithLauncher/src/main/jniLibs/$abi/$name" starling-src/packaging/android/native/java_launcher.c -ldl
+            done
+            cp "$NDK_BIN/../sysroot/usr/lib/$sysroot/libc++_shared.so" "ZalithLauncher/src/main/jniLibs/$abi/"
+          done
+
+      - name: Fetch Starling data assets (pinned v0.8.0 release, sha256-verified)
         run: |
           curl -L --fail -o /tmp/starling.apk https://github.com/starling-client/starling/releases/download/v0.8.0/starling-0.8.0-arm64-v8a.apk
           echo "aa20fe6a5fdf6f1eb861a13d9c173d017ea09feab9bb1010b24e3ed848672563  /tmp/starling.apk" | sha256sum -c -
-          mkdir -p ZalithLauncher/src/main/jniLibs/arm64-v8a ZalithLauncher/src/main/assets
-          for lib in libhorizon_android.so libstarling_java.so libstarling_javac.so libc++_shared.so; do
-            unzip -p /tmp/starling.apk lib/arm64-v8a/$lib > ZalithLauncher/src/main/jniLibs/arm64-v8a/$lib
+          mkdir -p ZalithLauncher/src/main/assets/diagnostic-fonts
+          for asset in prepare-kit.zip StarlingVisuals.zip lowbudget.zip; do
+            unzip -p /tmp/starling.apk assets/$asset > ZalithLauncher/src/main/assets/$asset
           done
-          unzip -p /tmp/starling.apk assets/prepare-kit.zip > ZalithLauncher/src/main/assets/prepare-kit.zip
-          unzip -p /tmp/starling.apk assets/StarlingVisuals.zip > ZalithLauncher/src/main/assets/StarlingVisuals.zip
+          unzip -o -q /tmp/starling.apk 'assets/diagnostic-fonts/*' -d /tmp/starling-assets
+          cp /tmp/starling-assets/assets/diagnostic-fonts/*.ttf ZalithLauncher/src/main/assets/diagnostic-fonts/
 
       - name: Build APK for ${{ matrix.arch }}
         run: |

@@ -172,15 +172,65 @@
 
         <activity
             android:name="io.github.juanluci.starling.LauncherActivity"
-            android:exported="false"
+            android:exported="true"
             android:process=":launcher"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+            android:taskAffinity="${packageName}.launcher"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.starling" />
+                <data android:pathPattern=".*\\..*\\.starling" />
+                <data android:pathPattern=".*\\..*\\..*\\.starling" />
+                <data android:pathPattern=".*\\.hmod" />
+                <data android:pathPattern=".*\\..*\\.hmod" />
+                <data android:pathPattern=".*\\..*\\..*\\.hmod" />
+                <data android:pathPattern=".*\\.hnmod" />
+                <data android:pathPattern=".*\\..*\\.hnmod" />
+                <data android:pathPattern=".*\\..*\\.hnmod" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name="io.github.juanluci.starling.DiagnosticsActivity"
-            android:exported="false"
+            android:exported="true"
             android:process=":diagnostics"
-            android:theme="@style/Starling.Game" />
+            android:theme="@style/Starling.Game"
+            android:hardwareAccelerated="false" />
+
+        <provider
+            android:name="io.github.juanluci.starling.GameFolderProvider"
+            android:authorities="${packageName}.documents"
+            android:exported="true"
+            android:process=":documents"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
 
         <service
             android:name="io.github.juanluci.starling.WorkService"
