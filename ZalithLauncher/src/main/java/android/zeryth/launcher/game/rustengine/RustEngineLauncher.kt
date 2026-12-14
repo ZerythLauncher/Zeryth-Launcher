@@ -89,6 +89,24 @@ object RustEngineLauncher {
                 args += session.absolutePath
             }
             File(privateDir, "sunrise-args.txt").writeText(args.joinToString("\n") + "\n")
+            // Per-instance native mod build: stage the engine's global choice
+            // (files/native/current) from this version's config. The shell's
+            // NativeMods.chosen still validates stamp/version/crash-count, so a
+            // stale selection falls back to the embedded library on its own.
+            val nativeModBuild = VersionConfig.parseConfig(versionDir).nativeModBuild
+            if (nativeModBuild.isNotBlank()) {
+                val nativeDir = File(privateDir, "native")
+                runCatching {
+                    nativeDir.mkdirs()
+                    File(nativeDir, "current").writeText(nativeModBuild)
+                    // An explicit selection resets the crash counter/set-aside notice.
+                    File(nativeDir, "starts").delete()
+                    File(nativeDir, "notice").delete()
+                    Logger.info(TAG, "Staged native mod build: $nativeModBuild")
+                }.onFailure {
+                    Logger.warning(TAG, "Could not stage native mod build $nativeModBuild", it)
+                }
+            }
             // Recorded for non-Activity callers (the engine's documents
             // provider runs in its own process and cannot see the intent
             // extra): StarlingActivity.sharedFolder falls back to this file.

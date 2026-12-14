@@ -3336,4 +3336,20 @@
     <string name="diagnostics_reset_gpu_driver">Reset GPU driver</string>
     <string name="diagnostics_gpu_driver_reset">Custom GPU driver off: the system driver plays next start.</string>
     <string name="diagnostics_gpu_driver_system">Already on the system GPU driver.</string>
+    <string name="versions_settings_native_mods">Native Mods</string>
+    <string name="native_mods_empty">No native mod builds yet. Compile one in the Rust engine\'s Mods page, or import a .smod file.</string>
+    <string name="native_mods_import">Import .smod</string>
+    <string name="native_mods_use_for_instance">Use for this instance</string>
+    <string name="native_mods_selected_for_instance">Selected for this instance</string>
+    <string name="native_mods_engine_default">Engine default (no per-instance selection)</string>
+    <string name="native_mods_active_engine">Engine active build</string>
+    <string name="native_mods_compatible">Compatible with this install</string>
+    <string name="native_mods_incompatible">Incompatible with this install</string>
+    <string name="native_mods_reset_counter">Reset crash counter</string>
+    <string name="native_mods_delete">Delete build</string>
+    <string name="native_mods_delete_confirm">Delete this native mod build? This cannot be undone.</string>
+    <string name="native_mods_permissions">Permissions</string>
+    <string name="native_mods_none_permission">None</string>
+    <string name="native_mods_built_for">Built for Zeryth %1$s</string>
+    <string name="native_mods_import_failed">Import failed</string>
 </resources>

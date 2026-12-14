@@ -66,6 +66,7 @@ import android.zeryth.launcher.ui.screens.TitledNavKey
 import android.zeryth.launcher.ui.screens.content.elements.CategoryIcon
 import android.zeryth.launcher.ui.screens.content.elements.CategoryItem
 import android.zeryth.launcher.ui.screens.content.versions.ModifyVersionScreen
+import android.zeryth.launcher.ui.screens.content.versions.NativeModsManagerScreen
 import android.zeryth.launcher.ui.screens.content.versions.ModsManagerScreen
 import android.zeryth.launcher.ui.screens.content.versions.ResourcePackManageScreen
 import android.zeryth.launcher.ui.screens.content.versions.SavesManagerScreen
@@ -161,6 +162,7 @@ private val settingItems = listOf(
     CategoryItem(NormalNavKey.Versions.Config, { CategoryIcon(R.drawable.ic_build_outlined, R.string.versions_settings_config) }, R.string.versions_settings_config),
     CategoryItem(NormalNavKey.Versions.ModifyVersion, { CategoryIcon(R.drawable.ic_edit_outlined, R.string.versions_modify_version) }, R.string.versions_modify_version),
     CategoryItem(NormalNavKey.Versions.ModsManager, { CategoryIcon(R.drawable.ic_extension_outlined, R.string.mods_manage) }, R.string.mods_manage, division = true),
+    CategoryItem(NormalNavKey.Versions.NativeModsManager, { CategoryIcon(R.drawable.ic_extension_outlined, R.string.versions_settings_native_mods) }, R.string.versions_settings_native_mods, division = true),
     CategoryItem(NormalNavKey.Versions.SavesManager, { CategoryIcon(R.drawable.ic_public, R.string.saves_manage) }, R.string.saves_manage),
     CategoryItem(NormalNavKey.Versions.ResourcePackManager, { CategoryIcon(R.drawable.ic_format_paint_outlined, R.string.resource_pack_manage) }, R.string.resource_pack_manage),
     CategoryItem(NormalNavKey.Versions.ShadersManager, { CategoryIcon(R.drawable.ic_lightbulb, R.string.shader_pack_manage) }, R.string.shader_pack_manage),
@@ -177,7 +179,8 @@ private fun TabMenu(
     modifier: Modifier = Modifier
 ) {
     // Rust-engine instances don't use the Java mod/pack tooling (content is
-    // managed inside the engine), so their entries are not offered at all.
+    // managed inside the engine), so their entries are not offered at all;
+    // instead they get the native mod build manager. Java instances vice versa.
     val items = if (isRustEngine) {
         settingItems.filterNot { item ->
             item.key is NormalNavKey.Versions.Config ||
@@ -187,7 +190,7 @@ private fun TabMenu(
                 item.key is NormalNavKey.Versions.ShadersManager
         }
     } else {
-        settingItems
+        settingItems.filterNot { it.key is NormalNavKey.Versions.NativeModsManager }
     }
     val ctx = rememberAnimatedContext(isVisible = isVisible)
 
@@ -327,6 +330,15 @@ private fun NavigationUI(
                             backStack.navigateOnce(NormalNavKey.Versions.ModifyVersion)
                         },
                         eventViewModel = eventViewModel,
+                        submitError = submitError
+                    )
+                }
+                entry<NormalNavKey.Versions.NativeModsManager> {
+                    NativeModsManagerScreen(
+                        mainScreenKey = mainScreenKey,
+                        versionsScreenKey = versionsScreenKey,
+                        version = version,
+                        backToMainScreen = backToMainScreen,
                         submitError = submitError
                     )
                 }
