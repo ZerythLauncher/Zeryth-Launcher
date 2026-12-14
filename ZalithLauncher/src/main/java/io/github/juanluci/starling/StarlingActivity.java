@@ -785,7 +785,7 @@ public class StarlingActivity extends NativeActivity {
         String routedHome = getIntent().getStringExtra("zeryth_rust_home");
         if (routedHome != null) again.putExtra("zeryth_rust_home", routedHome);
         if (message != null && !message.isEmpty()) {
-            again.putExtra(LauncherActivity.MESSAGE, message);
+            again.putExtra("io.github.juanluci.starling.MESSAGE", message);
         }
         again.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(again);

@@ -111,7 +111,10 @@ public final class LauncherActivity extends Activity {
             }
         }
         TextView text = new TextView(this);
-        text.setText("Opening the world with its mods…");
+        String message = getIntent() == null ? null
+                : getIntent().getStringExtra("io.github.juanluci.starling.MESSAGE");
+        text.setText(message != null && !message.isEmpty()
+                ? message : "Opening the world with its mods…");
         text.setTextColor(0xFFFFFFFF);
         text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         text.setGravity(Gravity.CENTER);
