@@ -188,27 +188,7 @@ jobs:
             "$NDK_BIN/llvm-strip" --strip-unneeded -o "$OUT/libsunrise_android.so" "$built"
             if [ -n "$STAGED" ]; then
               # The game's other libraries, by DT_NEEDED closure (build_apk.py rust_dylibs).
-              python3 - "$built" "$triple" "$OUT" "$NDK_BIN" <<'PY'
-              import os, re, subprocess, sys
-              built, triple, out, ndkbin = sys.argv[1:5]
-              readelf = os.path.join(ndkbin, "llvm-readelf")
-              strip = os.path.join(ndkbin, "llvm-strip")
-              base = os.path.dirname(os.path.dirname(os.path.abspath(built)))
-              folders = [os.path.join(base, "fast", "deps"), os.path.join(base, "emutls")]
-              found, pending = {}, [built]
-              while pending:
-                  needs = subprocess.check_output([readelf, "-d", pending.pop()], text=True)
-                  for name in re.findall(r"\(NEEDED\)\s+Shared library: \[(.+?)\]", needs):
-                      if name in found:
-                          continue
-                      src = next((os.path.join(f, name) for f in folders if os.path.isfile(os.path.join(f, name))), None)
-                      if src is None:
-                          continue
-                      subprocess.run([strip, "--strip-unneeded", "-o", os.path.join(out, name), src], check=True)
-                      found[name] = src
-                      pending.append(src)
-              print("engine dylibs:", ", ".join(sorted(found)))
-              PY
+              python3 .github/scripts/collect_engine_dylibs.py "$built" "$OUT" "$NDK_BIN"
             fi
             for spec in "libstarling_java.so:" "libstarling_javac.so:-DJAVAC"; do
               name="${spec%%:*}"; flag="${spec#*:}"
