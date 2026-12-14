@@ -7,6 +7,7 @@ import android.system.Os
 import android.zeryth.launcher.game.account.Account
 import android.zeryth.launcher.game.account.isLocalAccount
 import android.zeryth.launcher.game.account.isMicrosoftAccount
+import android.zeryth.launcher.game.version.installed.VersionConfig
 import android.zeryth.launcher.utils.logging.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,8 +22,13 @@ private const val TAG = "RustEngineLauncher"
  *
  * Engine contract (v0.8.0):
  * - The Java shell passes a game folder via `StarlingActivity.onStorage`;
- *   the engine uses it as cwd/HORIZON_HOME. We pass our game home through
- *   the `zeryth_rust_home` intent extra (read by the shell's sharedFolder).
+ *   the engine uses it as cwd/HORIZON_HOME and game dir. We pass the
+ *   version's own game dir (isolation/custom-path aware, mirroring
+ *   `Version.getGameDir()`) through the `zeryth_rust_home` intent extra, so
+ *   saves/resourcepacks/shaderpacks/screenshots/options.txt are shared
+ *   with the Java engine instead of living in a Starling-only folder.
+ *   `versions/`, `libraries/` and `assets/` are linked in from the game
+ *   home when the game dir differs, keeping the preparer's vanilla layout.
  * - Launch args come from `horizon-args.txt` in the *private* dir
  *   (filesDir): one argument per line, or `NAME=value` env lines.
  * - Account: `--session-file PATH` to a JSON
@@ -63,9 +69,12 @@ object RustEngineLauncher {
             return@withContext "Rust Engine requires Vulkan 1.3 on this device"
         }
         runCatching {
-            stageVanillaLayout(gameHome, versionDir, versionName, vanillaId)
+            val engineHome = resolveEngineHome(gameHome, versionDir)
+            stageVanillaLayout(gameHome, engineHome, versionDir, versionName, vanillaId)
 
             val privateDir = context.filesDir
+            // Native-mods folder the engine loads compiled libraries from.
+            File(privateDir, "native-libs").mkdirs()
             val args = mutableListOf("--name ${account?.username ?: "Steve"}")
             writeSessionFile(privateDir, account)?.let { session ->
                 args += "--session-file ${session.absolutePath}"
@@ -73,7 +82,7 @@ object RustEngineLauncher {
             File(privateDir, "horizon-args.txt").writeText(args.joinToString("\n") + "\n")
 
             val intent = Intent(context, io.github.juanluci.starling.GameActivity::class.java).apply {
-                putExtra(EXTRA_HOME, gameHome.absolutePath)
+                putExtra(EXTRA_HOME, engineHome.absolutePath)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
             context.startActivity(intent)
@@ -84,12 +93,34 @@ object RustEngineLauncher {
     }
 
     /**
+     * The version's game dir, mirroring `Version.getGameDir()`: version
+     * folder when isolated, custom path when set, else the game home.
+     * This is what makes saves/packs/shaders/screenshots shared with Java.
+     */
+    fun resolveEngineHome(gameHome: File, versionDir: File): File {
+        val config = VersionConfig.parseConfig(versionDir)
+        return when {
+            config.isIsolation() -> versionDir
+            config.customPath.isNotEmpty() -> File(config.customPath)
+            else -> gameHome
+        }
+    }
+
+    /**
      * The engine's preparer reads a vanilla launcher layout from the game
      * home: `versions/<id>/<id>.json` + `<id>.jar` (libraries/ and assets/
      * already live at the home root in our installs). Link the installed
      * (possibly renamed) version files into place; copy only as fallback.
+     * When the engine home differs (isolated/custom), link the whole
+     * versions/libraries/assets trees in as well (never copy: too large).
      */
-    private fun stageVanillaLayout(gameHome: File, versionDir: File, versionName: String, vanillaId: String) {
+    private fun stageVanillaLayout(
+        gameHome: File,
+        engineHome: File,
+        versionDir: File,
+        versionName: String,
+        vanillaId: String
+    ) {
         val targetDir = File(gameHome, "versions/$vanillaId")
         for (ext in listOf("json", "jar")) {
             val src = File(versionDir, "$versionName.$ext")
@@ -104,6 +135,26 @@ object RustEngineLauncher {
                 }
             }
             Logger.info(TAG, "Staged $dst")
+        }
+
+        if (engineHome.absolutePath != gameHome.absolutePath) {
+            for (name in listOf("versions", "libraries", "assets")) {
+                val src = File(gameHome, name)
+                val dst = File(engineHome, name)
+                if (!src.exists() || dst.exists()) continue
+                runCatching {
+                    Files.createSymbolicLink(dst.toPath(), src.toPath())
+                    Logger.info(TAG, "Linked $dst -> $src")
+                }.onFailure {
+                    Logger.warning(TAG, "Could not link $dst; engine preparation may re-download", it)
+                }
+            }
+        }
+
+        // Shared content folders (vanilla names): created here so both
+        // engines see the same saves/packs/shaders/screenshots immediately.
+        for (name in listOf("saves", "resourcepacks", "shaderpacks", "screenshots")) {
+            File(engineHome, name).mkdirs()
         }
     }
 
