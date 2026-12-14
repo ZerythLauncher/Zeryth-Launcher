@@ -174,7 +174,7 @@ jobs:
             if [ "${{ matrix.arch }}" = "arm64" ] && [ "$abi" = "arm64-v8a" ]; then
               # Multi-library build: one shared libemutls.so for every dylib (emutls_shared).
               STAGED=1
-              emu_dir="starling-src/target/$triple/emutls"
+              emu_dir="$PWD/starling-src/target/$triple/emutls"
               mkdir -p "$emu_dir"
               member=$("$NDK_BIN/llvm-ar" t "$emutls_a" | grep emutls | head -1)
               (cd "$emu_dir" && "$NDK_BIN/llvm-ar" x "$emutls_a" "$member")
