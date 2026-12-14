@@ -1,7 +1,5 @@
 package io.github.juanluci.starling;
 
-import android.zeryth.launcher.R;
-
 import android.content.Context;
 import android.database.Cursor;
 import android.database.MatrixCursor;
@@ -24,7 +22,7 @@ import java.util.Locale;
  * copy in and out, rename, delete. GameFolder holds the paths and the file operations; this is the
  * part that speaks to Android. MANAGE_DOCUMENTS in the manifest lets only the system bind it; an
  * app reaches a file or folder only after the player picks it there. Adapted from Horizon Android's
- * HorizonDocumentsProvider (THIRD_PARTY_NOTICES.md).
+ * SunriseDocumentsProvider (THIRD_PARTY_NOTICES.md).
  */
 public final class GameFolderProvider extends DocumentsProvider {
     private static final String[] ROOT_COLUMNS = {
@@ -142,8 +140,8 @@ public final class GameFolderProvider extends DocumentsProvider {
         String extension = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
         switch (extension) {
             case "zip":
-            case "hmod":
-            case "hshader":
+            case "smod":
+            case "sshader":
                 return "application/zip";
             case "json":
                 return "application/json";

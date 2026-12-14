@@ -3328,4 +3328,12 @@
     <string name="diagnostics_failed">Diagnostic operation failed: %1$s</string>
     <string name="diagnostics_no_report">Export a report first.</string>
     <string name="diagnostics_close">Close</string>
+    <string name="diagnostics_api">Graphics API for the next start</string>
+    <string name="diagnostics_api_auto">Auto</string>
+    <string name="diagnostics_api_vulkan">Vulkan</string>
+    <string name="diagnostics_api_opengl">OpenGL ES</string>
+    <string name="diagnostics_api_set">Starling starts with %1$s next time. If it still fails, try another one.</string>
+    <string name="diagnostics_reset_gpu_driver">Reset GPU driver</string>
+    <string name="diagnostics_gpu_driver_reset">Custom GPU driver off: the system driver plays next start.</string>
+    <string name="diagnostics_gpu_driver_system">Already on the system GPU driver.</string>
 </resources>

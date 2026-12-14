@@ -151,9 +151,9 @@
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.Zeryth.Editor" />
 
-        <!-- Rust engine (Starling/Horizon): NativeActivity hosting libhorizon_android.so.
-             Vulkan 1.3 is gated at launch time in Kotlin, not via uses-feature, so the
-             rest of the launcher still installs on weaker devices. -->
+        <!-- Rust engine (Starling/Sunrise): NativeActivity hosting libsunrise_android.so.
+             The engine's Auto backend falls back Vulkan -> OpenGL/GLES at launch, so no
+             uses-feature gate: the rest of the launcher still installs everywhere. -->
         <activity
             android:name="io.github.juanluci.starling.GameActivity"
             android:exported="true"
@@ -164,7 +164,7 @@
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender">
             <meta-data
                 android:name="android.app.lib_name"
-                android:value="horizon_android" />
+                android:value="sunrise_android" />
             <meta-data
                 android:name="android.app.func_name"
                 android:value="starling_on_create" />
@@ -186,6 +186,7 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/json" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -197,12 +198,16 @@
                 <data android:pathPattern=".*\\.starling" />
                 <data android:pathPattern=".*\\..*\\.starling" />
                 <data android:pathPattern=".*\\..*\\..*\\.starling" />
-                <data android:pathPattern=".*\\.hmod" />
-                <data android:pathPattern=".*\\..*\\.hmod" />
-                <data android:pathPattern=".*\\..*\\..*\\.hmod" />
+                <data android:pathPattern=".*\\.smod" />
+                <data android:pathPattern=".*\\..*\\.smod" />
+                <data android:pathPattern=".*\\..*\\..*\\.smod" />
                 <data android:pathPattern=".*\\.hnmod" />
                 <data android:pathPattern=".*\\..*\\.hnmod" />
                 <data android:pathPattern=".*\\..*\\.hnmod" />
+                <!-- A GPU driver package: a zip whose meta.json names the driver. -->
+                <data android:pathPattern=".*\\.adpkg" />
+                <data android:pathPattern=".*\\..*\\.adpkg" />
+                <data android:pathPattern=".*\\..*\\..*\\.adpkg" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -337,6 +342,8 @@
         </provider>
     </application>
     <queries>
+        <!-- SunriseImport: whether the standalone Sunrise app is installed (its worlds come over). -->
+        <package android:name="dev.sunrise.android"/>
         <package android:name="net.kdt.pojavlaunch.ffmpeg"/>
         <intent>
             <action android:name="android.intent.action.MAIN" />

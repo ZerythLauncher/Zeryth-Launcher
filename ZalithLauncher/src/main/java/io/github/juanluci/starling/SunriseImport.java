@@ -24,24 +24,24 @@ import java.util.zip.ZipOutputStream;
 /**
  * Horizon Android's worlds and resource packs brought into Starling, the two ports being one now.
  * Horizon Android shows its files to the system as a documents provider (its
- * HorizonDocumentsProvider: a root "horizon" holding each profile's "p0/worlds", "p0/packs"...),
+ * SunriseDocumentsProvider: a root "sunrise" holding each profile's "p0/worlds", "p0/packs"...),
  * so the system's folder picker, opened on it, gives Starling read access to what the player
  * picks: the whole folder, its Worlds or Resource Packs, or one world or pack. Each world goes
  * into the game's import inbox as a zip of its folder, each pack as it is (zipped when it is a
  * folder); the game installs them as it does a file opened with Starling
- * (crates/horizon-client/src/import.rs), a world under a name of its own beside the others.
+ * (crates/sunrise-client/src/import.rs), a world under a name of its own beside the others.
  */
-final class HorizonImport {
-    static final String PACKAGE = "dev.horizon.android";
+final class SunriseImport {
+    static final String PACKAGE = "dev.sunrise.android";
     static final String AUTHORITY = PACKAGE + ".documents";
     /** The provider's root document: its children are "p<profile>/<folder>" (document_store.rs). */
-    private static final String ROOT = "horizon";
+    private static final String ROOT = "sunrise";
     /** Why the process is held in the foreground while the copy runs (WorkService). */
-    private static final String REASON = "horizon-import";
+    private static final String REASON = "sunrise-import";
     /** What a world keeps that is the running game's, not the world's. */
     private static final String LOCK = "session.lock";
 
-    private HorizonImport() {}
+    private SunriseImport() {}
 
     /** Whether Horizon Android is on the phone (its package is declared in the manifest's queries). */
     static boolean installed(Context context) {
@@ -77,7 +77,7 @@ final class HorizonImport {
                     WorkService.hold(activity, REASON, "", false);
                 }
             }
-        }, "starling-horizon-import").start();
+        }, "starling-sunrise-import").start();
     }
 
     /** One document of the tree: its id, its name, and whether it is a folder. */
@@ -99,7 +99,7 @@ final class HorizonImport {
      */
     private static String bring(Activity activity, Uri tree) {
         if (!AUTHORITY.equals(tree.getAuthority())) {
-            return "That is not Horizon Android's folder: pick Horizon in the list of places";
+            return "That is not Horizon Android's folder: pick Sunrise in the list of places";
         }
         ContentResolver files = activity.getContentResolver();
         File inbox = new File(activity.getFilesDir(), "import-inbox");

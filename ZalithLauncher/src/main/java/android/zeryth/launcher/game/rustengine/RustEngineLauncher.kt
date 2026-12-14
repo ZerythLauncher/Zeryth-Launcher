@@ -18,7 +18,7 @@ import java.nio.file.Files
 private const val TAG = "RustEngineLauncher"
 
 /**
- * Bridges a Zeryth install to the Starling/Horizon Rust engine activity.
+ * Bridges a Zeryth install to the Starling/Sunrise Rust engine activity.
  *
  * Engine contract (v0.8.0):
  * - The Java shell passes a game folder via `StarlingActivity.onStorage`;
@@ -31,7 +31,7 @@ private const val TAG = "RustEngineLauncher"
  *   in the game dir when it differs (symlinks cannot be created on
  *   shared storage; the v0.8.0 preparer downloads official files into
  *   the private dir and does not read this layout).
- * - Launch args come from `horizon-args.txt` in the *private* dir
+ * - Launch args come from `sunrise-args.txt` in the *private* dir
  *   (filesDir): one argv token per line (`--name` and its value are
  *   separate lines; a line like `--name Steve` is a single unknown
  *   token and the engine exits with a usage error), or `NAME=value`
@@ -88,7 +88,11 @@ object RustEngineLauncher {
                 args += "--session-file"
                 args += session.absolutePath
             }
-            File(privateDir, "horizon-args.txt").writeText(args.joinToString("\n") + "\n")
+            File(privateDir, "sunrise-args.txt").writeText(args.joinToString("\n") + "\n")
+            // Recorded for non-Activity callers (the engine's documents
+            // provider runs in its own process and cannot see the intent
+            // extra): StarlingActivity.sharedFolder falls back to this file.
+            runCatching { File(privateDir, "zeryth-engine-home.txt").writeText(engineHome.absolutePath) }
 
             val intent = Intent(context, io.github.juanluci.starling.GameActivity::class.java).apply {
                 putExtra(EXTRA_HOME, engineHome.absolutePath)
