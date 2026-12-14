@@ -27,10 +27,15 @@ private const val TAG = "RustEngineLauncher"
  *   `Version.getGameDir()`) through the `zeryth_rust_home` intent extra, so
  *   saves/resourcepacks/shaderpacks/screenshots/options.txt are shared
  *   with the Java engine instead of living in a Starling-only folder.
- *   `versions/`, `libraries/` and `assets/` are linked in from the game
- *   home when the game dir differs, keeping the preparer's vanilla layout.
+ *   `versions/`, `libraries/` and `assets/` are created as real folders
+ *   in the game dir when it differs (symlinks cannot be created on
+ *   shared storage; the v0.8.0 preparer downloads official files into
+ *   the private dir and does not read this layout).
  * - Launch args come from `horizon-args.txt` in the *private* dir
- *   (filesDir): one argument per line, or `NAME=value` env lines.
+ *   (filesDir): one argv token per line (`--name` and its value are
+ *   separate lines; a line like `--name Steve` is a single unknown
+ *   token and the engine exits with a usage error), or `NAME=value`
+ *   env lines.
  * - Account: `--session-file PATH` to a JSON
  *   {name, uuid, access_token, user_type: "msa"|"ely", xuid?} that must be
  *   owner-only (0600) and fresh; `--name` alone plays offline.
@@ -76,9 +81,12 @@ object RustEngineLauncher {
             val privateDir = context.filesDir
             // Native-mods folder the engine loads compiled libraries from.
             File(privateDir, "native-libs").mkdirs()
-            val args = mutableListOf("--name ${account?.username ?: "Steve"}")
+            // One argv token per line: "--name Steve" on a single line is
+            // one unknown token to the engine, which then exits at once.
+            val args = mutableListOf("--name", account?.username ?: "Steve")
             writeSessionFile(privateDir, account)?.let { session ->
-                args += "--session-file ${session.absolutePath}"
+                args += "--session-file"
+                args += session.absolutePath
             }
             File(privateDir, "horizon-args.txt").writeText(args.joinToString("\n") + "\n")
 
@@ -108,12 +116,12 @@ object RustEngineLauncher {
     }
 
     /**
-     * The engine's preparer reads a vanilla launcher layout from the game
-     * home: `versions/<id>/<id>.json` + `<id>.jar` (libraries/ and assets/
-     * already live at the home root in our installs). Link the installed
-     * (possibly renamed) version files into place; copy only as fallback.
-     * When the engine home differs (isolated/custom), link the whole
-     * versions/libraries/assets trees in as well (never copy: too large).
+     * Alias the installed (possibly renamed) version files to the plain
+     * vanilla id at the game home: `versions/<id>/<id>.json` + `<id>.jar`
+     * (link, copy only as fallback — shared storage denies symlinks).
+     * When the engine home differs (isolated/custom), create real
+     * versions/libraries/assets folders there; the v0.8.0 preparer
+     * downloads official files into the private dir regardless.
      */
     private fun stageVanillaLayout(
         gameHome: File,
@@ -139,16 +147,14 @@ object RustEngineLauncher {
         }
 
         if (engineHome.absolutePath != gameHome.absolutePath) {
+            // Symlinking the trees from the game home cannot work on
+            // shared storage (FUSE denies symlink creation), and the
+            // v0.8.0 preparer does not read a game-home layout: it
+            // downloads the official files into the private dir. Create
+            // real folders so the game dir has the vanilla shape, and
+            // let the engine populate what it needs itself.
             for (name in listOf("versions", "libraries", "assets")) {
-                val src = File(gameHome, name)
-                val dst = File(engineHome, name)
-                if (!src.exists() || dst.exists()) continue
-                runCatching {
-                    Files.createSymbolicLink(dst.toPath(), src.toPath())
-                    Logger.info(TAG, "Linked $dst -> $src")
-                }.onFailure {
-                    Logger.warning(TAG, "Could not link $dst; engine preparation may re-download", it)
-                }
+                File(engineHome, name).mkdirs()
             }
         }
 
