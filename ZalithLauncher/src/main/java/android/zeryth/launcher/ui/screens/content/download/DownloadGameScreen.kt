@@ -44,6 +44,7 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.entryProvider
 import com.google.gson.JsonSyntaxException
 import android.zeryth.launcher.R
+import kotlinx.coroutines.launch
 import android.zeryth.launcher.game.download.game.GameDownloadInfo
 import android.zeryth.launcher.game.download.game.GameInstaller
 import android.zeryth.launcher.game.download.game.optifine.CantFetchingOptiFineUrlException
