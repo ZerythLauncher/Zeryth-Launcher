@@ -11,9 +11,16 @@ import android.zeryth.launcher.game.version.installed.VersionConfig
 import android.zeryth.launcher.utils.logging.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 
 private const val TAG = "RustEngineLauncher"
 
@@ -219,6 +226,114 @@ object RustEngineLauncher {
         val file = File(privateDir, "zeryth-session.json")
         file.writeText(session.toString())
         runCatching { Os.chmod(file.absolutePath, 384) } // 0600
+        // Also upsert the engine profile: the session file alone only sets the
+        // in-memory auth session for this run — the engine's Accounts screen
+        // lists sealed profiles (accounts.json + secrets/<key>.sealed), and
+        // only a profile there gets renewed by the engine in the background.
+        runCatching { writeEngineProfile(privateDir, account, userType) }
+            .onFailure { Logger.warning(TAG, "Could not write engine account profile", it) }
         return file
+    }
+
+    /**
+     * Upserts this account into the engine's profile store
+     * (filesDir/accounts/accounts.json + secrets/<key>.sealed), selecting it.
+     * The sealed payload replicates the shell's sealSecret format exactly:
+     * Android Keystore alias `starling-account`, AES-256-GCM, bytes
+     * `[ivLength][iv][ciphertext+tag]`, JSON
+     * {provider, refresh_token, minecraft_token, minecraft_expires_at, xuid?}
+     * (for Ely.by, refresh_token holds the authlib client token).
+     * Skipped when no renewable token is available (session file still works).
+     */
+    private fun writeEngineProfile(privateDir: File, account: Account, userType: String) {
+        val isEly = userType == "ely"
+        val profileRefreshToken = if (isEly) account.clientToken else account.refreshToken
+        if (profileRefreshToken.isBlank() || profileRefreshToken == "0") return
+        val uuid = account.profileId.replace("-", "").lowercase()
+        if (uuid.length != 32) return
+        val key = if (isEly) "ely$uuid" else uuid
+
+        val secrets = JSONObject().apply {
+            put("provider", if (isEly) "ely" else "microsoft")
+            put("refresh_token", profileRefreshToken)
+            put("minecraft_token", account.accessToken)
+            put("minecraft_expires_at", account.expiresAt / 1000L)
+            account.xUid?.takeIf { it.isNotBlank() && it != "0" }?.let { put("xuid", it) }
+        }
+        val sealed = sealSecret(secrets.toString().toByteArray(Charsets.UTF_8)) ?: return
+
+        val accountsDir = File(privateDir, "accounts")
+        val secretsDir = File(accountsDir, "secrets").apply { mkdirs() }
+        val sealedPart = File(secretsDir, "$key.sealed.part")
+        sealedPart.writeBytes(sealed)
+        if (!sealedPart.renameTo(File(secretsDir, "$key.sealed"))) {
+            sealedPart.copyTo(File(secretsDir, "$key.sealed"), overwrite = true)
+            sealedPart.delete()
+        }
+
+        val indexFile = File(accountsDir, "accounts.json")
+        val root = runCatching { JSONObject(indexFile.readText()) }
+            .getOrElse { JSONObject() }
+        val accounts = root.optJSONArray("accounts") ?: JSONArray()
+        var replaced = false
+        for (i in 0 until accounts.length()) {
+            val entry = accounts.optJSONObject(i) ?: continue
+            val entryUuid = entry.optString("uuid").replace("-", "").lowercase()
+            val entryProvider = entry.optString("provider", "microsoft")
+            if (entryUuid == uuid && (entryProvider == "ely") == isEly) {
+                entry.put("provider", if (isEly) "ely" else "microsoft")
+                entry.put("uuid", uuid)
+                entry.put("name", account.username)
+                replaced = true
+            }
+        }
+        if (!replaced) {
+            accounts.put(JSONObject().apply {
+                put("provider", if (isEly) "ely" else "microsoft")
+                put("uuid", uuid)
+                put("name", account.username)
+            })
+        }
+        root.put("accounts", accounts)
+        root.put("selected", key)
+        val indexPart = File(accountsDir, "accounts.json.part")
+        indexPart.writeText(root.toString() + "\n")
+        if (!indexPart.renameTo(indexFile)) {
+            indexPart.copyTo(indexFile, overwrite = true)
+            indexPart.delete()
+        }
+        Logger.info(TAG, "Synced engine account profile: ${account.username}")
+    }
+
+    /** Seals with the engine shell's Keystore key (get-or-create, same spec as StarlingActivity.secretKey). */
+    private fun sealSecret(data: ByteArray): ByteArray? = runCatching {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val key = store.getKey(SECRET_KEY_ALIAS, null) as? SecretKey ?: run {
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            generator.init(
+                KeyGenParameterSpec.Builder(
+                    SECRET_KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+            )
+            generator.generateKey()
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(data)
+        ByteArray(1 + iv.size + ciphertext.size).also { out ->
+            out[0] = iv.size.toByte()
+            System.arraycopy(iv, 0, out, 1, iv.size)
+            System.arraycopy(ciphertext, 0, out, 1 + iv.size, ciphertext.size)
+        }
+    }.getOrNull()
+
+    private companion object {
+        const val SECRET_KEY_ALIAS = "starling-account"
     }
 }

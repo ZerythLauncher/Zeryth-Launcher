@@ -55,7 +55,11 @@ internal object AccountFederation {
             val name = entry.optString("name")
             if (uuid.length != 32 || name.isBlank()) continue
             val key = if (provider == "ely") "ely$uuid" else uuid
-            val secretJson = openSecret(File(accountsDir, "$key.sealed")) ?: continue
+            // Sunrise keeps sealed secrets in accounts/secrets/; older
+            // Horizon builds kept them directly in accounts/. Try both.
+            val sealedFile = File(accountsDir, "secrets/$key.sealed")
+                .takeIf { it.isFile } ?: File(accountsDir, "$key.sealed")
+            val secretJson = openSecret(sealedFile) ?: continue
             val secret = runCatching { JSONObject(secretJson) }.getOrNull() ?: continue
             val accessToken = secret.optString("minecraft_token")
             val refreshToken = secret.optString("refresh_token")
