@@ -120,6 +120,7 @@ fun VersionSettingsScreen(
                     isVisible = isVisible,
                     backStack = key.backStack,
                     versionsScreenKey = key.currentKey,
+                    isRustEngine = key.version.isRustEngine(),
                     modifier = Modifier.fillMaxHeight()
                 )
 
@@ -172,8 +173,22 @@ private fun TabMenu(
     isVisible: Boolean,
     backStack: NavBackStack<TitledNavKey>,
     versionsScreenKey: TitledNavKey?,
+    isRustEngine: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    // Rust-engine instances don't use the Java mod/pack tooling (content is
+    // managed inside the engine), so their entries are not offered at all.
+    val items = if (isRustEngine) {
+        settingItems.filterNot { item ->
+            item.key is NormalNavKey.Versions.Config ||
+                item.key is NormalNavKey.Versions.ModifyVersion ||
+                item.key is NormalNavKey.Versions.ModsManager ||
+                item.key is NormalNavKey.Versions.ResourcePackManager ||
+                item.key is NormalNavKey.Versions.ShadersManager
+        }
+    } else {
+        settingItems
+    }
     val ctx = rememberAnimatedContext(isVisible = isVisible)
 
     val scrollState = rememberScrollState()
@@ -187,7 +202,7 @@ private fun TabMenu(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        settingItems.forEach { item ->
+        items.forEach { item ->
             if (item.division) {
                 HorizontalDivider(
                     modifier = Modifier
