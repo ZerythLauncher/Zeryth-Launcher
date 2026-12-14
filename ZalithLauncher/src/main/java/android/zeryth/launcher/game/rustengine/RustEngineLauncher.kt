@@ -65,9 +65,10 @@ object RustEngineLauncher {
         if (!RustEngineSupport.supports(vanillaId)) {
             return@withContext "Rust Engine is not available for Minecraft $vanillaId"
         }
-        if (!supportsVulkan(context)) {
-            return@withContext "Rust Engine requires Vulkan 1.3 on this device"
-        }
+        // No hard Vulkan gate: the engine's Auto backend order tries Vulkan
+        // first and falls back to OpenGL/GLES when no Vulkan adapter opens,
+        // so launching is always attempted and fails gracefully in-engine.
+        Logger.info(TAG, "Launching Rust engine (Vulkan 1.3 present: ${supportsVulkan(context)})")
         runCatching {
             val engineHome = resolveEngineHome(gameHome, versionDir)
             stageVanillaLayout(gameHome, engineHome, versionDir, versionName, vanillaId)
