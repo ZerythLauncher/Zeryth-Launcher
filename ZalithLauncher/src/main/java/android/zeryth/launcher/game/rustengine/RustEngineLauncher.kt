@@ -24,6 +24,9 @@ import android.security.keystore.KeyProperties
 
 private const val TAG = "RustEngineLauncher"
 
+/** Android Keystore alias the engine shell seals account secrets with (StarlingActivity.secretKey). */
+private const val SECRET_KEY_ALIAS = "starling-account"
+
 /**
  * Bridges a Zeryth install to the Starling/Sunrise Rust engine activity.
  *
@@ -332,8 +335,4 @@ object RustEngineLauncher {
             System.arraycopy(ciphertext, 0, out, 1 + iv.size, ciphertext.size)
         }
     }.getOrNull()
-
-    private companion object {
-        const val SECRET_KEY_ALIAS = "starling-account"
-    }
 }
