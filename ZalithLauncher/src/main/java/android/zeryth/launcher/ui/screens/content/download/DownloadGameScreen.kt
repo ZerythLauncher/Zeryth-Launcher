@@ -45,6 +45,16 @@ import androidx.navigation3.runtime.entryProvider
 import com.google.gson.JsonSyntaxException
 import android.zeryth.launcher.R
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import android.zeryth.launcher.coroutine.Task
+import android.zeryth.launcher.game.account.Account
+import android.zeryth.launcher.game.account.AccountsManager
+import android.zeryth.launcher.game.account.auth_server.AuthServerHelper
+import android.zeryth.launcher.game.account.isMicrosoftAccount
+import android.zeryth.launcher.game.account.isNoLoginRequired
+import android.zeryth.launcher.game.account.isReloginRequired
+import android.zeryth.launcher.game.account.microsoft.validateAccessToken
+import android.zeryth.launcher.game.account.refreshMicrosoft
 import android.zeryth.launcher.game.download.game.GameDownloadInfo
 import android.zeryth.launcher.game.download.game.GameInstaller
 import android.zeryth.launcher.game.download.game.optifine.CantFetchingOptiFineUrlException
@@ -164,6 +174,10 @@ private class GameDownloadViewModel: ViewModel() {
     private fun launchRustEngine(context: Context, info: GameDownloadInfo, versionName: String) {
         viewModelScope.launch {
             val account = android.zeryth.launcher.game.account.AccountsManager.currentAccountFlow.value
+            // Same refresh the Play path (GameLaunchFlow) does before handing
+            // the account to the engine, so the session file written by
+            // prepareAndLaunch carries a fresh token instead of a stale one.
+            if (!refreshRustAccount(context, account)) return@launch
             val error = android.zeryth.launcher.game.rustengine.RustEngineLauncher.prepareAndLaunch(
                 context = context,
                 gameHome = java.io.File(android.zeryth.launcher.game.path.getGameHome()),
@@ -176,6 +190,49 @@ private class GameDownloadViewModel: ViewModel() {
                 Logger.warning("DownloadGame", error)
                 Toast.makeText(context, error, Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    /**
+     * Refresh the current account exactly like the Play path
+     * (GameLaunchFlow's Rust branch) so the engine receives a fresh
+     * session. Returns false only when re-login is required: launching
+     * with a dead token would strand the player offline in-engine.
+     * Other failures are best-effort — log and launch with the existing
+     * credentials, the engine falls back to offline if rejected.
+     */
+    private suspend fun refreshRustAccount(context: Context, account: Account?): Boolean {
+        if (account == null || account.isNoLoginRequired()) return true
+        if (!AccountsManager.isLaunchCheckNeeded(account)) return true
+        try {
+            if (account.isMicrosoftAccount()) {
+                val expired = System.currentTimeMillis() > account.expiresAt - 5 * 60 * 1000
+                if (expired || !validateAccessToken(account)) {
+                    account.refreshMicrosoft(Task.runTask(task = {}))
+                }
+            } else {
+                val helper = AuthServerHelper(
+                    baseUrl = account.otherBaseUrl!!,
+                    serverName = account.accountType!!,
+                    email = account.otherAccount!!,
+                    password = account.otherPassword!!
+                )
+                if (!helper.validateOrRefresh(context, account)) {
+                    helper.passwordLogin(context, account)
+                }
+            }
+            AccountsManager.markSessionValidated(account)
+            AccountsManager.suspendSaveAccount(account)
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Logger.warning("DownloadGame", "Rust launch account refresh failed: ${e.message}")
+            if (e.isReloginRequired()) {
+                Toast.makeText(context, e.message ?: "Session expired, please sign in again", Toast.LENGTH_LONG).show()
+                return false
+            }
+            return true
         }
     }
 

@@ -167,8 +167,13 @@ object RustEngineLauncher {
 
     /**
      * Writes the engine session file for real accounts (Microsoft or Ely.by).
-     * Local/offline accounts and unknown auth servers play offline via --name.
-     * The engine refuses group/world-readable or stale session files.
+     * Local/offline accounts and unknown auth servers play offline via --name:
+     * for local accounts that still syncs identity, since both engines derive
+     * the vanilla offline UUID from the name (MD5 "OfflinePlayer:<name>").
+     * Other auth servers cannot sync a session — the engine's join only
+     * speaks the Microsoft and Ely.by endpoints. The engine refuses
+     * group/world-readable or stale (>120s) session files, and deletes the
+     * file after reading it, so it is rewritten on every launch.
      */
     private fun writeSessionFile(privateDir: File, account: Account?): File? {
         if (account == null || account.isLocalAccount()) return null

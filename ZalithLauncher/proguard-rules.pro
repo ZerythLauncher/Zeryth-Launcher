@@ -20,6 +20,12 @@
 -keep class org.lwjgl.glfw.CallbackBridge {
     *;
 }
+# Starling/Horizon Rust engine shell: the native engine calls these Java
+# methods by name via JNI (showTextMirror, setClipboardText, pickFile,
+# restart, capturePointer, ...). Without keeping the members R8 renames
+# them away and the corresponding engine actions (keyboard, clipboard,
+# pickers) silently die in release builds.
+-keep class io.github.juanluci.starling.** { *; }
 -keep class com.oracle.dalvik.VMLauncher {
     *;
 }
