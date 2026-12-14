@@ -50,8 +50,11 @@ public class LauncherActivity extends Activity {
                 }
             }
             runOnUiThread(() -> {
-                startActivity(new Intent(LauncherActivity.this, GameActivity.class)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                Intent game = new Intent(LauncherActivity.this, GameActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                String routedHome = getIntent().getStringExtra("zeryth_rust_home");
+                if (routedHome != null) game.putExtra("zeryth_rust_home", routedHome);
+                startActivity(game);
                 finish();
             });
         }, "starling-restart").start();

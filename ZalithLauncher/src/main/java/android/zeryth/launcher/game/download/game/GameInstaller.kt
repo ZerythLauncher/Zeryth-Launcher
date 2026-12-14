@@ -823,6 +823,7 @@ class GameInstaller(
                     //开启版本隔离
                     VersionConfig.createIsolation(targetClientDir).save()
                 }
+                markRustEngine(targetClientDir)
             }
 
             //清除临时游戏目录
@@ -964,6 +965,7 @@ class GameInstaller(
                     destinationGameFolder = targetGameFolder,
                     targetVersion = info.customVersionName
                 )
+                markRustEngine(targetClientDir ?: File(getVersionsHome(targetGameFolder.absolutePath), info.customVersionName))
 
                 //清除临时游戏目录
                 task.updateProgress(-1f)
@@ -973,6 +975,17 @@ class GameInstaller(
                 onComplete()
             }
         )
+    }
+
+    /** Persist the Rust Engine selection on the installed version's config. */
+    private fun markRustEngine(targetClientDir: File) {
+        runCatching {
+            val config = VersionConfig.parseConfig(targetClientDir)
+            config.rustEngine = info.rustEngine
+            config.save()
+        }.onFailure {
+            Logger.warning(TAG, "Failed to persist rustEngine flag", it)
+        }
     }
 
     private fun File.createDirAndLog(): File {

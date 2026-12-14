@@ -166,6 +166,11 @@ public class StarlingActivity extends NativeActivity {
      *  StarlingDev for Starling Dev (build_apk.py --dev) and StarlingPreview for Starling Preview
      *  (--preview), which keep out of the release's. */
     static String sharedFolder(Context context) {
+        // Zeryth integration: the hosting launcher passes its game home explicitly.
+        if (context instanceof android.app.Activity) {
+            String routed = ((android.app.Activity) context).getIntent().getStringExtra("zeryth_rust_home");
+            if (routed != null && !routed.isEmpty()) return routed;
+        }
         boolean allowed = Build.VERSION.SDK_INT >= 30
                 ? Environment.isExternalStorageManager()
                 : context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -777,6 +782,8 @@ public class StarlingActivity extends NativeActivity {
     public void restart(String message) {
         Intent again = new Intent(this, LauncherActivity.class);
         again.putExtra(LauncherActivity.AFTER, android.os.Process.myPid());
+        String routedHome = getIntent().getStringExtra("zeryth_rust_home");
+        if (routedHome != null) again.putExtra("zeryth_rust_home", routedHome);
         if (message != null && !message.isEmpty()) {
             again.putExtra(LauncherActivity.MESSAGE, message);
         }

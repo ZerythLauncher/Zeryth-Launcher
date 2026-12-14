@@ -19,8 +19,6 @@
 package android.zeryth.launcher.ui.screens.content.download
 
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -134,7 +132,7 @@ private class GameDownloadViewModel: ViewModel() {
                     refreshVersionNameCheck()
                     onStop()
                     if (info.rustEngine) {
-                        launchRustEngine(context)
+                        launchRustEngine(context, info, version)
                     }
                 },
                 onError = { th ->
@@ -158,29 +156,24 @@ private class GameDownloadViewModel: ViewModel() {
 
     /**
      * Launch the Rust engine (Starling/Horizon native activity) after a
-     * Rust-selected install. The engine boots into its own launcher UI and
-     * manages its files/preparation from there (Phase 1 routing).
+     * Rust-selected install. Stages the vanilla layout + session/args for
+     * the engine and starts it (Phase 2 routing); the version list refresh
+     * is async, so this resolves folders directly instead of via Version.
      */
-    private fun launchRustEngine(context: Context) {
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            val vulkanOk = context.packageManager.hasSystemFeature(
-                "android.hardware.vulkan.version", 0x400003
+    private fun launchRustEngine(context: Context, info: GameDownloadInfo, versionName: String) {
+        viewModelScope.launch {
+            val account = android.zeryth.launcher.game.account.AccountsManager.currentAccountFlow.value
+            val error = android.zeryth.launcher.game.rustengine.RustEngineLauncher.prepareAndLaunch(
+                context = context,
+                gameHome = java.io.File(android.zeryth.launcher.game.path.getGameHome()),
+                versionDir = java.io.File(android.zeryth.launcher.game.path.getVersionsHome(), versionName),
+                versionName = versionName,
+                vanillaId = info.gameVersion,
+                account = account
             )
-            if (!vulkanOk) {
-                Logger.warning("DownloadGame", "Rust engine requires Vulkan 1.3 on this device; not launching")
-                Toast.makeText(
-                    context,
-                    "Rust Engine requires Vulkan 1.3 on this device",
-                    Toast.LENGTH_LONG
-                ).show()
-            } else {
-                runCatching {
-                    context.startActivity(
-                        Intent(context, io.github.juanluci.starling.GameActivity::class.java)
-                    )
-                }.onFailure {
-                    Logger.warning("DownloadGame", "Failed to launch Rust engine", it)
-                }
+            if (error != null) {
+                Logger.warning("DownloadGame", error)
+                Toast.makeText(context, error, Toast.LENGTH_LONG).show()
             }
         }
     }

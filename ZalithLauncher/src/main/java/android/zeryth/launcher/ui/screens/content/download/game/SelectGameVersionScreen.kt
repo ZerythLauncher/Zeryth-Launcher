@@ -70,6 +70,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.rustengine.RustEngineSupport
 import android.zeryth.launcher.game.versioninfo.MinecraftVersion
 import android.zeryth.launcher.game.versioninfo.MinecraftVersions
 import android.zeryth.launcher.game.versioninfo.models.isType

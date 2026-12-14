@@ -70,6 +70,7 @@ import android.zeryth.launcher.game.addons.modloader.forgelike.neoforge.NeoForge
 import android.zeryth.launcher.game.addons.modloader.optifine.OptiFineVersion
 import android.zeryth.launcher.game.addons.modloader.optifine.OptiFineVersions
 import android.zeryth.launcher.game.download.game.GameDownloadInfo
+import android.zeryth.launcher.game.rustengine.RustEngineSupport
 import android.zeryth.launcher.game.version.installed.VersionsManager.isVersionExists
 import android.zeryth.launcher.game.versioninfo.MinecraftVersion
 import android.zeryth.launcher.ui.base.BaseScreen

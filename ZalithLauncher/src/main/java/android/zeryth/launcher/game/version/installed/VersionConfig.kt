@@ -113,6 +113,9 @@ class VersionConfig(
     var touchVibrateDuration: Int = 100
     @SerializedName("touchVibrateKind")
     var touchVibrateKind: VibrationHandler.VibrateKind? = null
+    /** 该版本使用 Rust 引擎（Starling/Horizon）运行而非 Java 引擎 */
+    @SerializedName("rustEngine")
+    var rustEngine: Boolean = false
 
     constructor(
         filePath: File,
@@ -135,6 +138,7 @@ class VersionConfig(
         ramAllocation: Int = -1,
         touchVibrateDuration: Int = 100,
         touchVibrateKind: VibrationHandler.VibrateKind? = null,
+        rustEngine: Boolean = false,
     ) : this(filePath) {
         this.isolationType = isolationType
         this.skipGameIntegrityCheck = skipGameIntegrityCheck
@@ -155,6 +159,7 @@ class VersionConfig(
         this.ramAllocation = ramAllocation
         this.touchVibrateDuration = touchVibrateDuration
         this.touchVibrateKind = touchVibrateKind
+        this.rustEngine = rustEngine
     }
 
     fun copy(): VersionConfig = VersionConfig(
@@ -178,6 +183,7 @@ class VersionConfig(
         ramAllocation,
         touchVibrateDuration,
         touchVibrateKind,
+        rustEngine,
     )
 
     /**
@@ -202,7 +208,8 @@ class VersionConfig(
                 getStringNotNull(serverIp) != getStringNotNull(other.serverIp) ||
                 ramAllocation != other.ramAllocation ||
                 touchVibrateDuration != other.touchVibrateDuration ||
-                touchVibrateKind != other.touchVibrateKind
+                touchVibrateKind != other.touchVibrateKind ||
+                rustEngine != other.rustEngine
     }
 
     fun save() {
