@@ -168,7 +168,7 @@ jobs:
             # Emulated TLS (build_apk.py emutls_runtime): the thread-local std leaves
             # __emutls_get_address to this archive; link it into every library.
             arch_prefix=$(echo "$sysroot" | cut -d- -f1)
-            emutls_a=$(ls "$ANDROID_NDK_HOME"/lib/clang/*/lib/linux/libclang_rt.builtins-${arch_prefix}-android.a | sort -V | tail -1)
+            emutls_a=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/*/lib/linux/libclang_rt.builtins-${arch_prefix}-android.a | sort -V | tail -1)
             FLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--build-id=sha1 -Z has-thread-local=yes -C link-arg=$emutls_a"
             STAGED=""
             if [ "${{ matrix.arch }}" = "arm64" ] && [ "$abi" = "arm64-v8a" ]; then
