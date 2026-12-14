@@ -68,11 +68,16 @@ object AccountsManager {
     private lateinit var database: AppDatabase
     private lateinit var accountDao: AccountDao
     private lateinit var authServerDao: AuthServerDao
+    private lateinit var appContext: Context
+
+    // Rust-engine account federation runs once per process (see importEngineAccounts).
+    private var engineAccountsImported = false
 
     /**
      * 初始化整个账号系统
      */
     fun initialize(context: Context) {
+        appContext = context.applicationContext
         database = AppDatabase.getInstance(context)
         accountDao = database.accountDao()
         authServerDao = database.authServerDao()
@@ -112,6 +117,109 @@ object AccountsManager {
         refreshCurrentAccountState()
 
         Logger.info(TAG, "Loaded ${_accounts.size} accounts")
+
+        if (!engineAccountsImported) {
+            engineAccountsImported = true
+            importEngineAccounts()
+        }
+    }
+
+    /**
+     * Account federation (one-way, additive): sign-ins done inside the Rust
+     * engine's own Accounts screen live in its sealed profile store
+     * (see [AccountFederation]); import them here so they also appear in the
+     * launcher's account manager. Launcher accounts are never deleted, the
+     * current selection is never changed, and an existing account's tokens are
+     * only replaced by the engine copy when it is at least as fresh — the
+     * engine renews its sealed copy in the background, so newer wins.
+     * Runs once per process after the first account load; the engine process
+     * ends with its activity, so the next launcher start picks up new sign-ins.
+     */
+    private suspend fun importEngineAccounts() {
+        try {
+            if (!::appContext.isInitialized) return
+            val engineAccounts = AccountFederation.readEngineAccounts(
+                java.io.File(appContext.filesDir, "accounts")
+            )
+            if (engineAccounts.isEmpty()) return
+            var changed = false
+            for (engine in engineAccounts) {
+                val dashed = AccountFederation.dashedUuid(engine.uuid)
+                val match = _accounts.find { acc ->
+                    acc.profileId.replace("-", "").equals(engine.uuid, ignoreCase = true) &&
+                        if (engine.provider == "ely") {
+                            acc.otherBaseUrl?.contains("ely.by") == true
+                        } else {
+                            acc.isMicrosoftAccount()
+                        }
+                }
+                if (match == null) {
+                    val account = if (engine.provider == "ely") {
+                        Account(
+                            username = engine.name,
+                            profileId = dashed,
+                            accessToken = engine.accessToken,
+                            clientToken = engine.refreshToken,
+                            expiresAt = engine.expiresAtMs,
+                            otherBaseUrl = "https://authserver.ely.by",
+                            otherAccount = engine.name,
+                            otherPassword = "",
+                            accountType = "Ely.by"
+                        )
+                    } else {
+                        Account(
+                            username = engine.name,
+                            profileId = dashed,
+                            accessToken = engine.accessToken,
+                            refreshToken = engine.refreshToken,
+                            expiresAt = engine.expiresAtMs,
+                            xUid = engine.xuid,
+                            accountType = AccountType.MICROSOFT.tag
+                        )
+                    }
+                    accountDao.saveAccount(account)
+                    changed = true
+                } else if (engine.expiresAtMs >= match.expiresAt) {
+                    var updated = false
+                    if (match.username != engine.name) {
+                        match.username = engine.name
+                        updated = true
+                    }
+                    if (match.accessToken != engine.accessToken) {
+                        match.accessToken = engine.accessToken
+                        updated = true
+                    }
+                    if (engine.provider == "ely") {
+                        if (match.clientToken != engine.refreshToken) {
+                            match.clientToken = engine.refreshToken
+                            updated = true
+                        }
+                    } else {
+                        if (match.refreshToken != engine.refreshToken) {
+                            match.refreshToken = engine.refreshToken
+                            updated = true
+                        }
+                        if (engine.xuid != null && match.xUid != engine.xuid) {
+                            match.xUid = engine.xuid
+                            updated = true
+                        }
+                    }
+                    if (updated) {
+                        match.expiresAt = engine.expiresAtMs
+                        accountDao.saveAccount(match)
+                        changed = true
+                    }
+                }
+            }
+            if (changed) {
+                Logger.info(TAG, "Imported engine accounts via federation")
+                suspendReloadAccounts()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Logger.warning(TAG, "Engine account import failed: ${e.message}")
+        }
     }
 
     /**
