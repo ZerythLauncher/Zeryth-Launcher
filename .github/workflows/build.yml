@@ -104,7 +104,9 @@ jobs:
 
       - name: Install pinned Android NDK for Starling (28.2.13676358)
         run: |
-          sdkmanager "ndk;28.2.13676358"
+          if [ ! -d "$ANDROID_HOME/ndk/28.2.13676358" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          fi
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Build Starling engine libs from source (pinned v0.8.0)
