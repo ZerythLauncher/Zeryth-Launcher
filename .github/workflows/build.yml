@@ -179,7 +179,10 @@ jobs:
               member=$("$NDK_BIN/llvm-ar" t "$emutls_a" | grep emutls | head -1)
               (cd "$emu_dir" && "$NDK_BIN/llvm-ar" x "$emutls_a" "$member")
               "$NDK_BIN/${compiler}26-clang" -shared -o "$emu_dir/libemutls.so" "$emu_dir/$member" -Wl,-soname,libemutls.so -Wl,-z,max-page-size=16384 -Wl,--build-id=sha1
-              FLAGS="$FLAGS -C link-arg=$emu_dir/libemutls.so -C prefer-dynamic"
+              # Shared libemutls FIRST (build_apk.py): the linker takes __emutls_get_address
+              # from it and pulls the rest from the archive, so every dylib shares one
+              # emulated-TLS runtime instead of embedding a conflicting copy of its own.
+              FLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--build-id=sha1 -Z has-thread-local=yes -C link-arg=$emu_dir/libemutls.so -C link-arg=$emutls_a -C prefer-dynamic"
             fi
             (cd starling-src && RUSTFLAGS="$FLAGS" cargo ndk -t "$abi" --platform 26 build -Zbuild-std=std,panic_unwind --profile fast -p sunrise-android)
             OUT="ZalithLauncher/src/main/jniLibs/$abi"
@@ -189,6 +192,7 @@ jobs:
             if [ -n "$STAGED" ]; then
               # The game's other libraries, by DT_NEEDED closure (build_apk.py rust_dylibs).
               python3 .github/scripts/collect_engine_dylibs.py "$built" "$OUT" "$NDK_BIN"
+              test -f "$OUT/libemutls.so" || { echo "error: libemutls.so not collected (link order?)"; exit 1; }
             fi
             for spec in "libstarling_java.so:" "libstarling_javac.so:-DJAVAC"; do
               name="${spec%%:*}"; flag="${spec#*:}"
