@@ -148,12 +148,13 @@ object RustEngineLauncher {
                     changed = true
                 }
                 val existingTheme = cfg.optJSONObject("theme")
+                // Untouched = no marker from us yet, and still on the
+                // engine's violet defaults (preset and/or accent).
                 val untouchedDefault = existingTheme == null ||
-                    (existingTheme.optString("preset", "obsidian-violet") == "obsidian-violet" &&
-                        existingTheme.optString("custom_accent_hex", "#9A7BFF")
-                            .equals("#9A7BFF", ignoreCase = true) &&
-                        existingTheme.optString("custom_bg_hex", "#13111C")
-                            .equals("#13111C", ignoreCase = true))
+                    (!existingTheme.optBoolean("_zeryth_theme_default", false) &&
+                        (existingTheme.optString("preset", "obsidian-violet") == "obsidian-violet" ||
+                            existingTheme.optString("custom_accent_hex", "#9A7BFF")
+                                .equals("#9A7BFF", ignoreCase = true)))
                 if (untouchedDefault) {
                     val theme = JSONObject()
                         .put("preset", "custom")
@@ -168,8 +169,12 @@ object RustEngineLauncher {
                         .put("gradient_end_hex", "#0B0B0B")
                         .put("gradient_mid_pos", 0.5)
                         .put("use_three_stops", false)
+                        .put("_zeryth_theme_default", true)
                     cfg.put("theme", theme)
                     changed = true
+                    Logger.info(TAG, "Staged default ZL2 theme (was: $existingTheme)")
+                } else {
+                    Logger.info(TAG, "Keeping existing engine theme: $existingTheme")
                 }
                 if (changed) {
                     RustContentStore.writeLauncherConfig(engineHome, cfg)
