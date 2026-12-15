@@ -32,11 +32,18 @@ Zeryth Launcher inherits all features from **Zalith Launcher 2**. This section l
 - [x] Built-In Mobile Glues and Kopper Zink Renderer (plus SimpleFPEWrapper)
 - [x] Built-In Video Player
 - [x] Zalith Launcher 1 Controls Support
+- [ ] Crash Doctor — plain-language crash/mod-failure diagnosis on next launch, with one-tap fixes (driver fallback, mod update/disable, memory-saving settings)
+- [ ] ZL2-only engine features — small patches shipped in our engine build (Back-to-Zeryth pause button, baked-in ZL2 default theme, live engine logs in Zeryth's log viewer)
+- [ ] Instance Playsets — shareable snapshots of a whole instance (mods, packs, options, touch, theme) with hash-verified restore from the registry
+- [ ] Mod Conflict Doctor — pre-launch analysis of the installed mod set (duplicate ids, namespace/keybind collisions, version/API mismatches) with suggested disables
+- [ ] Session Dashboard — last-session FPS graph, crash summary, failed-mod list, and one-tap bug-report bundles (ZL2 + engine logs, secrets redacted)
+- [ ] Registry Auto-Update — per-instance store mod updates when the registry index changes, with rollback backups
+- [ ] Cross-Engine Controls Studio — convert layouts between Zalith Controls and Sunrise touch presets, and auto-generate buttons from mod keybinds
+- [ ] Pack & Shader Previews — resource-pack texture previews and `.sshader` option editing inside Zeryth before enabling in-game
 - [ ] Built-In Screen Recorder
 - [ ] Customizable Main Screen Mode
 - [ ] Version Profile System
 - [ ] Zalith Launcher 1 Controls Editor
-- [ ] Crash Analyzer
 
 > More features will be added as development continues.
 
