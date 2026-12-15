@@ -7,6 +7,11 @@ on:
       variant:
         required: true
         type: string
+      build_engine_source:
+        required: false
+        type: boolean
+        default: false
+        description: Build Starling engine libs from source instead of extracting the SHA-256-verified official release libs
     secrets:
       KEY_PASSWORD:
         required: false
@@ -90,6 +95,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
 
       - name: Checkout Starling engine source (pinned v0.9.2, Sunrise)
+        if: ${{ inputs.build_engine_source }}
         uses: actions/checkout@v4
         with:
           repository: starling-client/starling
@@ -98,6 +104,7 @@ jobs:
           persist-credentials: false
 
       - name: Cache Starling Rust target
+        if: ${{ inputs.build_engine_source }}
         uses: actions/cache@v4
         with:
           path: starling-src/target
@@ -106,6 +113,7 @@ jobs:
             starling-v0.9.2-${{ matrix.arch }}-
 
       - name: Install pinned Android NDK for Starling (28.2.13676358)
+        if: ${{ inputs.build_engine_source }}
         run: |
           if [ ! -d "$ANDROID_HOME/ndk/28.2.13676358" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
@@ -115,6 +123,7 @@ jobs:
       # The fast profile's 16 codegen units of the game's crate took more than the runner's
       # 16 GB upstream too: swap on the large temporary disk, three jobs at a time.
       - name: Make room for the Starling fast build
+        if: ${{ inputs.build_engine_source }}
         run: |
           sudo swapoff -a || true
           where=/mnt; size=20G
@@ -131,7 +140,7 @@ jobs:
       # then android_native_sdk prepare turns the closure's crates into rlib+dylib so the
       # game builds -C prefer-dynamic, as the shipped APK's several libraries.
       - name: Stage Starling game (arm64 release path)
-        if: ${{ matrix.arch == 'arm64' }}
+        if: ${{ inputs.build_engine_source && matrix.arch == 'arm64' }}
         working-directory: starling-src
         run: |
           staged=$(python3 tools/prebuilt_game.py stage "$RUNNER_TEMP/staging" --widen | tail -1)
@@ -141,6 +150,7 @@ jobs:
           python3 tools/android_native_sdk.py prepare
 
       - name: Build Starling engine libs from source (pinned v0.9.2 Sunrise)
+        if: ${{ inputs.build_engine_source }}
         run: |
           set -euo pipefail
           case "${{ matrix.arch }}" in
@@ -213,10 +223,39 @@ jobs:
             fi
           done
 
-      - name: Fetch Starling data assets (pinned v0.9.2 release, sha256-verified)
+      # Default engine path (#2): the official v0.9.2 release APK is the same
+      # SHA-256-pinned artifact the data-assets step already trusted; its
+      # lib/arm64-v8a closure (libs sunrise_android + java loaders + emutls +
+      # hooks + adrenotools) replaces the from-source staged build. Set
+      # build_engine_source=true to compile from source instead (e.g. when
+      # patching the engine), which runs the gated steps above.
+      - name: Download pinned official Starling APK (sha256-verified)
         run: |
+          set -euo pipefail
           curl -L --fail -o /tmp/starling.apk https://github.com/starling-client/starling/releases/download/v0.9.2/starling-0.9.2-arm64-v8a.apk
           echo "00918539a2bbf4965812dcd2e72240cc08e6b42d4921a2a558215b0e0219fa01  /tmp/starling.apk" | sha256sum -c -
+
+      - name: Extract official Sunrise engine libs (pinned v0.9.2)
+        if: ${{ !inputs.build_engine_source }}
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.arch }}" != "arm64" ]; then
+            echo "::error::Official prebuilt engine libs are arm64-only; pass build_engine_source=true for arch ${{ matrix.arch }}"
+            exit 1
+          fi
+          OUT="ZalithLauncher/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$OUT"
+          unzip -o -q /tmp/starling.apk 'lib/arm64-v8a/*.so' -d "$OUT"
+          mv "$OUT/lib/arm64-v8a"/*.so "$OUT/"
+          rm -rf "$OUT/lib"
+          for lib in libsunrise_android.so libemutls.so libstarling_java.so libstarling_javac.so libmod_api.so libsunrise_core.so libc++_shared.so; do
+            test -f "$OUT/$lib" || { echo "::error::official engine libs incomplete: $lib missing"; exit 1; }
+          done
+          ls -la "$OUT"
+
+      - name: Fetch Starling data assets (pinned v0.9.2 release, sha256-verified)
+        run: |
+          test -f /tmp/starling.apk
           mkdir -p ZalithLauncher/src/main/assets/diagnostic-fonts
           for asset in prepare-kit.zip StarlingVisuals.zip lowbudget.zip; do
             unzip -p /tmp/starling.apk assets/$asset > ZalithLauncher/src/main/assets/$asset
