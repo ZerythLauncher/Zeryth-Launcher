@@ -157,6 +157,7 @@
         <activity
             android:name="io.github.juanluci.starling.GameActivity"
             android:exported="true"
+            android:process=":game"
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:resizeableActivity="false"
