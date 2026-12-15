@@ -63,6 +63,95 @@ private enum class RustSettingsCategory {
     OVERVIEW, VIDEO, LAUNCHER, THEME, CONTROLS, EXPERIMENTAL, DIAGNOSTICS
 }
 
+private data class SettingsSearchEntry(val titleRes: Int, val category: RustSettingsCategory)
+
+/** Every searchable option title across all sub-pages (header search). */
+private val SETTINGS_SEARCH_INDEX = listOf(
+    // Video
+    SettingsSearchEntry(R.string.rust_settings_resolution_scale, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_render_distance, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_simulation_distance, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_max_fps, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_graphics, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_particles, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_clouds, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_mipmap, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_gui_scale, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_fov, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_gamma, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_vsync, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_menu_blur, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_smooth_lighting, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_entity_shadows, RustSettingsCategory.VIDEO),
+    SettingsSearchEntry(R.string.rust_settings_vignette, RustSettingsCategory.VIDEO),
+    // Launcher
+    SettingsSearchEntry(R.string.rust_settings_renderer, RustSettingsCategory.LAUNCHER),
+    SettingsSearchEntry(R.string.rust_settings_orientation, RustSettingsCategory.LAUNCHER),
+    SettingsSearchEntry(R.string.rust_settings_profile, RustSettingsCategory.LAUNCHER),
+    SettingsSearchEntry(R.string.rust_settings_open_directly, RustSettingsCategory.LAUNCHER),
+    SettingsSearchEntry(R.string.rust_settings_input_host, RustSettingsCategory.LAUNCHER),
+    SettingsSearchEntry(R.string.rust_settings_ui_scale, RustSettingsCategory.LAUNCHER),
+    SettingsSearchEntry(R.string.rust_settings_keypad, RustSettingsCategory.LAUNCHER),
+    SettingsSearchEntry(R.string.rust_settings_record_performance, RustSettingsCategory.LAUNCHER),
+    SettingsSearchEntry(R.string.rust_settings_worker_limit, RustSettingsCategory.LAUNCHER),
+    SettingsSearchEntry(R.string.rust_settings_game_folders, RustSettingsCategory.LAUNCHER),
+    // Theme
+    SettingsSearchEntry(R.string.rust_settings_theme_title, RustSettingsCategory.THEME),
+    SettingsSearchEntry(R.string.rust_settings_theme_preset, RustSettingsCategory.THEME),
+    SettingsSearchEntry(R.string.rust_settings_theme_appearance, RustSettingsCategory.THEME),
+    SettingsSearchEntry(R.string.rust_theme_background_mode, RustSettingsCategory.THEME),
+    SettingsSearchEntry(R.string.rust_theme_accent, RustSettingsCategory.THEME),
+    SettingsSearchEntry(R.string.rust_theme_bg, RustSettingsCategory.THEME),
+    SettingsSearchEntry(R.string.rust_theme_surface, RustSettingsCategory.THEME),
+    SettingsSearchEntry(R.string.rust_theme_direction, RustSettingsCategory.THEME),
+    SettingsSearchEntry(R.string.rust_theme_start, RustSettingsCategory.THEME),
+    SettingsSearchEntry(R.string.rust_theme_mid, RustSettingsCategory.THEME),
+    SettingsSearchEntry(R.string.rust_theme_end, RustSettingsCategory.THEME),
+    SettingsSearchEntry(R.string.rust_theme_mid_pos, RustSettingsCategory.THEME),
+    SettingsSearchEntry(R.string.rust_theme_three_stops, RustSettingsCategory.THEME),
+    // Controls
+    SettingsSearchEntry(R.string.rust_settings_sensitivity, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_settings_touch_sensitivity, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_settings_split_controls, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_settings_hud_scale, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_settings_control_style, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_settings_joystick_zone, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_settings_left_handed, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_settings_inventory_controls, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_settings_control_hub, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_controls_toggle_crouch, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_controls_toggle_sprint, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_controls_toggle_attack, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_controls_toggle_use, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_controls_auto_jump, RustSettingsCategory.CONTROLS),
+    SettingsSearchEntry(R.string.rust_controls_invert_y, RustSettingsCategory.CONTROLS),
+    // Experimental
+    SettingsSearchEntry(R.string.rust_exp_super_perf, RustSettingsCategory.EXPERIMENTAL),
+    SettingsSearchEntry(R.string.rust_exp_battery_perf, RustSettingsCategory.EXPERIMENTAL),
+    SettingsSearchEntry(R.string.rust_exp_max_fps_mode, RustSettingsCategory.EXPERIMENTAL),
+    SettingsSearchEntry(R.string.rust_exp_fast_chunk_upload, RustSettingsCategory.EXPERIMENTAL),
+    SettingsSearchEntry(R.string.rust_settings_gpu_profile, RustSettingsCategory.EXPERIMENTAL),
+    SettingsSearchEntry(R.string.rust_exp_leaf_culling, RustSettingsCategory.EXPERIMENTAL),
+    SettingsSearchEntry(R.string.rust_exp_disable_launcher_anim, RustSettingsCategory.EXPERIMENTAL),
+    SettingsSearchEntry(R.string.rust_exp_disable_game_anim, RustSettingsCategory.EXPERIMENTAL),
+    // Diagnostics
+    SettingsSearchEntry(R.string.rust_diag_device, RustSettingsCategory.DIAGNOSTICS),
+    SettingsSearchEntry(R.string.rust_diag_vulkan, RustSettingsCategory.DIAGNOSTICS),
+    SettingsSearchEntry(R.string.rust_diag_open_folder, RustSettingsCategory.DIAGNOSTICS),
+    SettingsSearchEntry(R.string.rust_settings_world_files, RustSettingsCategory.DIAGNOSTICS),
+    SettingsSearchEntry(R.string.rust_diag_open_logs, RustSettingsCategory.DIAGNOSTICS)
+)
+
+private fun RustSettingsCategory.titleRes(): Int = when (this) {
+    RustSettingsCategory.OVERVIEW -> R.string.rust_settings_title
+    RustSettingsCategory.VIDEO -> R.string.rust_settings_video
+    RustSettingsCategory.LAUNCHER -> R.string.rust_settings_launcher
+    RustSettingsCategory.THEME -> R.string.rust_settings_theme_title
+    RustSettingsCategory.CONTROLS -> R.string.rust_settings_controls
+    RustSettingsCategory.EXPERIMENTAL -> R.string.rust_settings_experimental
+    RustSettingsCategory.DIAGNOSTICS -> R.string.rust_settings_diagnostics
+}
+
 /**
  * Engine settings for Rust instances, built with the exact same layout as
  * the Java version settings (see VersionConfigScreen): AnimatedColumn on the
@@ -223,12 +312,7 @@ fun RustSettingsScreen(
                             .weight(1f)
                             .padding(start = 4.dp),
                         value = settingsQuery,
-                        onValueChange = { query ->
-                            settingsQuery = query
-                            if (query.isNotBlank() && category != RustSettingsCategory.OVERVIEW) {
-                                category = RustSettingsCategory.OVERVIEW
-                            }
-                        },
+                        onValueChange = { query -> settingsQuery = query },
                         hint = {
                             Text(
                                 text = stringResource(R.string.generic_search),
@@ -248,7 +332,43 @@ fun RustSettingsScreen(
                         .animated(pageCtx, from = pageDirection),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    when (category) {
+                    if (settingsQuery.isNotBlank()) {
+                        val q = settingsQuery.trim().lowercase()
+                        val results = SETTINGS_SEARCH_INDEX
+                            .filter { entry ->
+                                context.getString(entry.titleRes).lowercase().contains(q)
+                            }
+                            .distinctBy { it.titleRes }
+                        if (results.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ScalingLabel(text = stringResource(R.string.generic_no_matching_items))
+                            }
+                        } else {
+                            results.forEach { entry ->
+                                SettingsCard(
+                                    position = CardPosition.Single,
+                                    title = stringResource(entry.titleRes),
+                                    summary = stringResource(entry.category.titleRes()),
+                                    onClick = {
+                                        category = entry.category
+                                        settingsQuery = ""
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            modifier = Modifier.size(34.dp),
+                                            painter = painterResource(R.drawable.ic_arrow_right_rounded),
+                                            contentDescription = null
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    } else when (category) {
                         RustSettingsCategory.OVERVIEW -> {
                             val cards = listOf(
                                 RustSettingsCategory.VIDEO to (R.string.rust_settings_video to R.string.rust_settings_video_desc),
