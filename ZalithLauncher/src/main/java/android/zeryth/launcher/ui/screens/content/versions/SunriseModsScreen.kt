@@ -52,6 +52,7 @@ import android.zeryth.launcher.ui.androidText
 import android.zeryth.launcher.ui.components.CardTitleLayout
 import android.zeryth.launcher.ui.components.IconTextButton
 import android.zeryth.launcher.ui.components.PullToRefreshLayout
+import android.zeryth.launcher.ui.components.ScalingActionButton
 import android.zeryth.launcher.ui.components.ScalingLabel
 import android.zeryth.launcher.ui.components.SimpleTextInputField
 import android.zeryth.launcher.ui.components.animated
@@ -294,24 +295,6 @@ fun SunriseModsScreen(
                             )
                         }
                     }
-                    FlowRow(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        if (registry != null) {
-                            Text(
-                                modifier = Modifier.padding(start = 4.dp),
-                                text = stringResource(R.string.rust_mods_available, filteredProjects.size),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        if (installingId != null) {
-                            Text(
-                                modifier = Modifier.padding(start = 8.dp),
-                                text = stringResource(R.string.rust_mods_downloading),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
                 }
 
                 PullToRefreshLayout(
@@ -417,14 +400,14 @@ fun SunriseModsScreen(
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
                                 ) {
-                                    OutlinedButton(
+                                    ScalingActionButton(
                                         modifier = Modifier.padding(end = 12.dp),
                                         enabled = page > 0,
                                         onClick = { page-- }
                                     ) {
                                         Text(text = stringResource(R.string.generic_previous_page))
                                     }
-                                    OutlinedButton(
+                                    ScalingActionButton(
                                         enabled = page < pageCount - 1,
                                         onClick = { page++ }
                                     ) {

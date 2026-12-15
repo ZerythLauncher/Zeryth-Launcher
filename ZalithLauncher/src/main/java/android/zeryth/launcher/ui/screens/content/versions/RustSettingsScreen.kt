@@ -1,8 +1,10 @@
 package android.zeryth.launcher.ui.screens.content.versions
 
 import android.os.Build
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +39,8 @@ import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.ui.base.BaseScreen
 import android.zeryth.launcher.ui.components.CardTitleLayout
+import android.zeryth.launcher.ui.components.ScalingLabel
+import android.zeryth.launcher.ui.components.SimpleTextInputField
 import android.zeryth.launcher.ui.components.animated
 import android.zeryth.launcher.ui.components.rememberAnimatedContext
 import android.zeryth.launcher.ui.screens.NestedNavKey
@@ -92,6 +96,7 @@ fun RustSettingsScreen(
     val scope = rememberCoroutineScope()
     val gameHome = remember(version) { version.getGameDir() }
     var category by remember { mutableStateOf(RustSettingsCategory.OVERVIEW) }
+    var settingsQuery by remember { mutableStateOf("") }
     var options by remember { mutableStateOf(RustContentStore.readOptions(gameHome)) }
     val launcherConfig = remember { RustContentStore.readLauncherConfig(gameHome) }
     var configTick by remember { mutableIntStateOf(0) }
@@ -152,7 +157,7 @@ fun RustSettingsScreen(
                 CardTitleLayout(
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    FlowRow(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 8.dp)
@@ -166,19 +171,24 @@ fun RustSettingsScreen(
                                 Text(text = stringResource(R.string.rust_settings_back))
                             }
                         }
-                        Text(
-                            text = stringResource(
-                                when (category) {
-                                    RustSettingsCategory.OVERVIEW -> R.string.rust_settings_title
-                                    RustSettingsCategory.VIDEO -> R.string.rust_settings_video
-                                    RustSettingsCategory.LAUNCHER -> R.string.rust_settings_launcher
-                                    RustSettingsCategory.CONTROLS -> R.string.rust_settings_controls
-                                    RustSettingsCategory.EXPERIMENTAL -> R.string.rust_settings_experimental
-                                    RustSettingsCategory.DIAGNOSTICS -> R.string.rust_settings_diagnostics
-                                    RustSettingsCategory.ACCOUNT -> R.string.rust_settings_account
+                        SimpleTextInputField(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 4.dp),
+                            value = settingsQuery,
+                            onValueChange = { query ->
+                                settingsQuery = query
+                                if (query.isNotBlank() && category != RustSettingsCategory.OVERVIEW) {
+                                    category = RustSettingsCategory.OVERVIEW
                                 }
-                            ),
-                            style = MaterialTheme.typography.titleMedium
+                            },
+                            hint = {
+                                Text(
+                                    text = stringResource(R.string.generic_search),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            singleLine = true
                         )
                     }
                 }
@@ -200,21 +210,38 @@ fun RustSettingsScreen(
                                 RustSettingsCategory.DIAGNOSTICS to (R.string.rust_settings_diagnostics to R.string.rust_settings_diagnostics_desc),
                                 RustSettingsCategory.ACCOUNT to (R.string.rust_settings_account to R.string.rust_settings_account_desc)
                             )
-                            SettingsCardColumn {
-                                cards.forEachIndexed { index, (cat, texts) ->
-                                    SettingsCard(
-                                        position = cardPosition(index, cards.size),
-                                        title = stringResource(texts.first),
-                                        summary = stringResource(texts.second),
-                                        onClick = { category = cat },
-                                        trailingIcon = {
-                                            Icon(
-                                                modifier = Modifier.size(34.dp),
-                                                painter = painterResource(R.drawable.ic_arrow_right_rounded),
-                                                contentDescription = null
-                                            )
-                                        }
-                                    )
+                            val visibleCards = cards.filter { (_, texts) ->
+                                val q = settingsQuery.trim().lowercase()
+                                q.isEmpty() ||
+                                    context.getString(texts.first).lowercase().contains(q) ||
+                                    context.getString(texts.second).lowercase().contains(q)
+                            }
+                            if (visibleCards.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 24.dp),
+                                    contentAlignment = androidx.compose.ui.Alignment.Center
+                                ) {
+                                    ScalingLabel(text = stringResource(R.string.generic_no_matching_items))
+                                }
+                            } else {
+                                SettingsCardColumn {
+                                    visibleCards.forEachIndexed { index, (cat, texts) ->
+                                        SettingsCard(
+                                            position = cardPosition(index, visibleCards.size),
+                                            title = stringResource(texts.first),
+                                            summary = stringResource(texts.second),
+                                            onClick = { category = cat },
+                                            trailingIcon = {
+                                                Icon(
+                                                    modifier = Modifier.size(34.dp),
+                                                    painter = painterResource(R.drawable.ic_arrow_right_rounded),
+                                                    contentDescription = null
+                                                )
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
