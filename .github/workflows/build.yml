@@ -175,7 +175,7 @@ jobs:
         if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
         uses: dtolnay/rust-toolchain@1.99.1
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
           components: rust-src
 
       - name: Build Starling engine libs from source (pinned v0.9.2 Sunrise)
