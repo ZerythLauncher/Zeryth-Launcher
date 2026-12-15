@@ -1,17 +1,18 @@
 package android.zeryth.launcher.ui.screens.content.versions
 
-import android.provider.OpenableColumns
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -23,21 +24,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
+import android.zeryth.launcher.coroutine.TaskSystem
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.ui.base.BaseScreen
-import android.zeryth.launcher.ui.androidText
-import android.zeryth.launcher.ui.components.AnimatedColumn
+import android.zeryth.launcher.ui.components.CardTitleLayout
+import android.zeryth.launcher.ui.components.IconTextButton
+import android.zeryth.launcher.ui.components.PullToRefreshLayout
+import android.zeryth.launcher.ui.components.ScalingLabel
 import android.zeryth.launcher.ui.components.animated
 import android.zeryth.launcher.ui.components.rememberAnimatedContext
 import android.zeryth.launcher.ui.screens.NestedNavKey
 import android.zeryth.launcher.ui.screens.NormalNavKey
 import android.zeryth.launcher.ui.screens.TitledNavKey
-import android.zeryth.launcher.ui.screens.content.versions.layouts.RustEmptyPill
+import android.zeryth.launcher.ui.screens.content.elements.ImportMultipleFileButton
+import android.zeryth.launcher.ui.screens.content.elements.rememberMultipleUriImportTaskBuilder
+import android.zeryth.launcher.ui.screens.content.versions.layouts.RustManagerItemRow
 import android.zeryth.launcher.ui.screens.content.versions.layouts.VersionChunkBackground
 import android.zeryth.launcher.utils.logging.Logger
 import android.zeryth.launcher.viewmodel.ErrorViewModel
@@ -63,6 +71,7 @@ private data class NativeBuild(
  * choice is staged at launch by RustEngineLauncher (version.config `nativeModBuild`).
  * The shell's NativeMods.chosen remains the loading authority (install stamp, app
  * version, crash counter), so selection here never forces an incompatible build.
+ * Layout follows the Java managers' scaffold (see ResourcePackManageScreen).
  */
 @Composable
 fun NativeModsManagerScreen(
@@ -93,39 +102,6 @@ fun NativeModsManagerScreen(
         config.save()
     }
 
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val imported = withContext(Dispatchers.IO) {
-                runCatching {
-                    val inbox = File(context.filesDir, "import-inbox").apply { mkdirs() }
-                    val name = context.contentResolver.query(uri, null, null, null, null)
-                        ?.use { cursor ->
-                            val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            if (cursor.moveToFirst() && col >= 0) cursor.getString(col) else null
-                        }?.let { File(it).name } ?: "imported.smod"
-                    val part = File(inbox, "$name.part")
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        part.outputStream().use { output -> input.copyTo(output) }
-                    } ?: return@runCatching false
-                    part.renameTo(File(inbox, name))
-                }.getOrDefault(false)
-            }
-            if (imported) {
-                reloadCounter++
-            } else {
-                submitError(
-                    ErrorViewModel.ThrowableMessage(
-                        title = androidText(R.string.native_mods_import_failed),
-                        message = androidText(R.string.native_mods_import_failed)
-                    )
-                )
-            }
-        }
-    }
-
     BaseScreen(
         levels1 = listOf(
             Pair(NestedNavKey.VersionSettings::class.java, mainScreenKey)
@@ -146,157 +122,140 @@ fun NativeModsManagerScreen(
             runCatching { File(nativeDir, "current").readText().trim() }.getOrDefault("")
         }
 
-        val containerCtx = rememberAnimatedContext(isVisible = isVisible)
+        val ctx = rememberAnimatedContext(isVisible = isVisible)
+
         VersionChunkBackground(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(all = 12.dp)
-                .animated(containerCtx),
-            paddingValues = PaddingValues(4.dp)
+                .animated(ctx),
+            paddingValues = PaddingValues()
         ) {
-        AnimatedColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(all = 4.dp),
-            isVisible = isVisible
-        ) {
-            AnimatedItem { ctx ->
-                VersionChunkBackground(
-                    modifier = Modifier.animated(ctx),
-                    paddingValues = PaddingValues(all = 8.dp)
+            Column(modifier = Modifier.fillMaxSize()) {
+                CardTitleLayout(
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 4.dp)
+                            .padding(horizontal = 8.dp)
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .padding(top = 4.dp, bottom = 8.dp),
-                            text = stringResource(R.string.versions_settings_native_mods),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        FlowRow(modifier = Modifier.padding(horizontal = 8.dp)) {
-                            OutlinedButton(
-                                modifier = Modifier.padding(end = 12.dp),
-                                onClick = { setSelected("") }
-                            ) {
-                                Text(text = stringResource(R.string.native_mods_engine_default))
-                            }
-                            OutlinedButton(
-                                onClick = { importLauncher.launch(arrayOf("*/*")) }
-                            ) {
-                                Text(text = stringResource(R.string.native_mods_import))
-                            }
+                        OutlinedButton(
+                            modifier = Modifier.padding(end = 8.dp),
+                            onClick = { setSelected("") }
+                        ) {
+                            Text(text = stringResource(R.string.native_mods_engine_default))
                         }
-                        if (builds.isEmpty()) {
-                            RustEmptyPill(text = stringResource(R.string.native_mods_empty))
+                        val inbox = remember { File(context.filesDir, "import-inbox").apply { mkdirs() } }
+                        val taskBuilder = rememberMultipleUriImportTaskBuilder(
+                            id = "RustNativeMods.Import",
+                            targetDir = inbox,
+                            checkExtension = listOf("smod"),
+                            submitError = submitError,
+                            onImported = { reloadCounter++ }
+                        )
+                        ImportMultipleFileButton(
+                            extension = "smod",
+                            progressUris = { uris ->
+                                TaskSystem.submitTask(taskBuilder(uris))
+                            }
+                        )
+                        IconButton(onClick = { reloadCounter++ }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_refresh),
+                                contentDescription = stringResource(R.string.generic_refresh)
+                            )
                         }
                     }
                 }
-            }
 
-            builds.forEach { build ->
-                AnimatedItem { ctx ->
-                    VersionChunkBackground(
-                        modifier = Modifier.animated(ctx),
-                        paddingValues = PaddingValues(all = 8.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp)
+                PullToRefreshLayout(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    isRefreshing = false,
+                    enabled = true,
+                    onRefresh = { reloadCounter++ },
+                ) {
+                    if (builds.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            ScalingLabel(
+                                modifier = Modifier.align(Alignment.Center),
+                                text = stringResource(R.string.native_mods_empty)
+                            )
+                        }
+                    } else {
+                        val scrollState = rememberLazyListState()
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            state = scrollState
                         ) {
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                text = build.mods.joinToString(", ").ifBlank { build.key },
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                text = build.key,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                text = stringResource(
-                                    if (build.compatible) R.string.native_mods_compatible
-                                    else R.string.native_mods_incompatible
-                                ),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            if (!build.builtFor.isNullOrBlank()) {
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    text = stringResource(R.string.native_mods_built_for, build.builtFor),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                text = stringResource(R.string.native_mods_permissions) +
-                                    ": " + (build.permissions.joinToString(", ")
-                                    .ifBlank { context.getString(R.string.native_mods_none_permission) }),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            if (build.key == engineCurrent) {
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    text = stringResource(R.string.native_mods_active_engine),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            FlowRow(
-                                modifier = Modifier.padding(
-                                    start = 8.dp, top = 8.dp, end = 8.dp, bottom = 4.dp
-                                )
-                            ) {
+                            items(items = builds, key = { it.key }) { build ->
                                 val isSelected = selectedKey == build.key
-                                OutlinedButton(
-                                    modifier = Modifier.padding(end = 12.dp),
-                                    enabled = !isSelected,
-                                    onClick = { setSelected(build.key) }
-                                ) {
-                                    Text(
-                                        text = stringResource(
-                                            if (isSelected) R.string.native_mods_selected_for_instance
-                                            else R.string.native_mods_use_for_instance
+                                RustManagerItemRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    title = build.mods.joinToString(", ").ifBlank { build.key },
+                                    subtitle = build.key + "\n" +
+                                        stringResource(
+                                            if (build.compatible) R.string.native_mods_compatible
+                                            else R.string.native_mods_incompatible
+                                        ) +
+                                        (build.builtFor?.let { " · " + stringResource(R.string.native_mods_built_for, it) } ?: "") +
+                                        if (build.key == engineCurrent) {
+                                            "\n" + stringResource(R.string.native_mods_active_engine)
+                                        } else {
+                                            ""
+                                        },
+                                    selected = isSelected,
+                                    trailing = {
+                                        IconTextButton(
+                                            onClick = { setSelected(build.key) },
+                                            painter = painterResource(R.drawable.ic_check),
+                                            text = stringResource(
+                                                if (isSelected) R.string.native_mods_selected_for_instance
+                                                else R.string.native_mods_use_for_instance
+                                            ),
+                                            enabled = !isSelected
                                         )
-                                    )
-                                }
-                                OutlinedButton(
-                                    modifier = Modifier.padding(end = 12.dp),
-                                    onClick = {
-                                        scope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                runCatching {
-                                                    File(nativeDir, "starts").delete()
-                                                    File(nativeDir, "notice").delete()
-                                                }.onFailure { e ->
-                                                    Logger.warning(TAG, "Reset crash counter failed", e)
+                                        IconButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            File(nativeDir, "starts").delete()
+                                                            File(nativeDir, "notice").delete()
+                                                        }.onFailure { e ->
+                                                            Logger.warning(TAG, "Reset crash counter failed", e)
+                                                        }
+                                                    }
+                                                    reloadCounter++
                                                 }
                                             }
-                                            reloadCounter++
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_refresh),
+                                                contentDescription = stringResource(R.string.native_mods_reset_counter)
+                                            )
+                                        }
+                                        IconButton(onClick = { pendingDelete = build }) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_delete_outlined),
+                                                contentDescription = stringResource(R.string.generic_delete)
+                                            )
                                         }
                                     }
-                                ) {
-                                    Text(text = stringResource(R.string.native_mods_reset_counter))
-                                }
-                                OutlinedButton(
-                                    onClick = { pendingDelete = build }
-                                ) {
-                                    Text(text = stringResource(R.string.native_mods_delete))
-                                }
+                                )
                             }
                         }
                     }
                 }
             }
         }
-
-        } // VersionChunkBackground container
 
         pendingDelete?.let { build ->
             AlertDialog(

@@ -44,7 +44,8 @@ object RustContentStore {
         val name: String,
         val version: String,
         val nativeSource: Boolean,
-        val enabled: Boolean
+        val enabled: Boolean,
+        val iconBytes: ByteArray? = null
     )
 
     data class RegistryFile(val version: String, val url: String, val size: Long, val sha256: String)
@@ -129,6 +130,15 @@ object RustContentStore {
         )
     }
 
+    /** `icon.png` inside a `.smod`/`.hmod` package (capped), for manager rows. */
+    fun readPackIconBytes(entry: File): ByteArray? = runCatching {
+        ZipFile(entry).use { zip ->
+            val icon = zip.getEntry("icon.png") ?: zip.getEntry("pack.png") ?: return@use null
+            val bytes = zip.getInputStream(icon).readBytes()
+            bytes.takeIf { it.size in 1..512 * 1024 }
+        }
+    }.getOrNull()
+
     fun listInstalledMods(gameHome: File): List<InstalledRustMod> {
         val states = modListStates(gameHome)
         fun collect(dir: File, nativeSources: Boolean): List<InstalledRustMod> {
@@ -142,7 +152,7 @@ object RustContentStore {
                     val native = parsed.second
                     val isNative = nativeSources || native
                     val enabled = states[id] ?: isNative
-                    InstalledRustMod(file, id, name, version, isNative, enabled)
+                    InstalledRustMod(file, id, name, version, isNative, enabled, readPackIconBytes(file))
                 } ?: emptyList()
         }
         return collect(File(gameHome, MODS_DIR), false) +

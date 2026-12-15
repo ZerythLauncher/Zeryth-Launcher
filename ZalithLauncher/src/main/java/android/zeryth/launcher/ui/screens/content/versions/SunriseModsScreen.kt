@@ -4,24 +4,27 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,24 +36,33 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
+import android.zeryth.launcher.coroutine.TaskSystem
 import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.ui.base.BaseScreen
 import android.zeryth.launcher.ui.androidText
-import android.zeryth.launcher.ui.components.AnimatedColumn
+import android.zeryth.launcher.ui.components.CardTitleLayout
+import android.zeryth.launcher.ui.components.IconTextButton
+import android.zeryth.launcher.ui.components.PullToRefreshLayout
+import android.zeryth.launcher.ui.components.ScalingLabel
+import android.zeryth.launcher.ui.components.SimpleTextInputField
 import android.zeryth.launcher.ui.components.animated
 import android.zeryth.launcher.ui.components.rememberAnimatedContext
 import android.zeryth.launcher.ui.screens.NestedNavKey
 import android.zeryth.launcher.ui.screens.NormalNavKey
 import android.zeryth.launcher.ui.screens.TitledNavKey
-import android.zeryth.launcher.ui.screens.content.versions.layouts.RustEmptyPill
-import android.zeryth.launcher.ui.screens.content.versions.layouts.RustWarningBanner
+import android.zeryth.launcher.ui.screens.content.elements.ImportMultipleFileButton
+import android.zeryth.launcher.ui.screens.content.elements.rememberMultipleUriImportTaskBuilder
+import android.zeryth.launcher.ui.screens.content.versions.elements.WarningItem
+import android.zeryth.launcher.ui.screens.content.versions.layouts.RustManagerItemRow
 import android.zeryth.launcher.ui.screens.content.versions.layouts.VersionChunkBackground
 import android.zeryth.launcher.utils.logging.Logger
 import android.zeryth.launcher.viewmodel.ErrorViewModel
@@ -64,11 +76,14 @@ import java.security.MessageDigest
 private const val TAG = "SunriseModsManager"
 
 /**
- * Sunrise/Starling launcher "Mods" page inside Zeryth's version manager:
- * installed `.smod`/`.hmod` packages in `sunrise-mods/` (+ native sources in
- * `sunrise-native-mods/`) with `sunrise-mods.txt` toggles, import by file or
- * HTTPS link, and the Sunrise registry browser (v2 index; installs verified
- * by size/SHA-256 and refused when revoked).
+ * Sunrise/Starling launcher "Mods" store page on the exact Java-manager
+ * scaffold (see ResourcePackManageScreen/ModsManagerScreen): rounded
+ * container, CardTitleLayout header (SimpleTextInputField search,
+ * ImportMultipleFileButton import, download-from-link, folder, refresh),
+ * PullToRefresh + LazyColumn of item rows, WarningItem for registry errors,
+ * ScalingLabel empty states. Installed `.smod`/`.hmod` toggles live in
+ * `sunrise-mods.txt`; registry installs are size/SHA-256 verified and
+ * refused when revoked.
  */
 @Composable
 fun SunriseModsScreen(
@@ -88,6 +103,7 @@ fun SunriseModsScreen(
     val scope = rememberCoroutineScope()
     val gameHome = remember(version) { version.getGameDir() }
     var reloadCounter by remember { mutableIntStateOf(0) }
+    var registryReload by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var page by remember { mutableIntStateOf(0) }
     var registry by remember { mutableStateOf<RustContentStore.RegistryIndex?>(null) }
@@ -107,36 +123,7 @@ fun SunriseModsScreen(
         )
     }
 
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val name = context.contentResolver.query(uri, null, null, null, null)
-                        ?.use { cursor ->
-                            val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            if (cursor.moveToFirst() && col >= 0) cursor.getString(col) else null
-                        }?.let { File(it).name } ?: "imported.smod"
-                    val dest = RustContentStore.destForName(gameHome, name)
-                    dest.parentFile?.mkdirs()
-                    val part = File(dest.parentFile, "$name.part")
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        part.outputStream().use { output -> input.copyTo(output) }
-                    } ?: error("Could not read the selected file")
-                    if (!part.renameTo(dest)) {
-                        part.copyTo(dest, overwrite = true)
-                        part.delete()
-                    }
-                    dest
-                }
-            }
-            result.onSuccess { reloadCounter++ }.onFailure { submitFailure(it) }
-        }
-    }
-
-    LaunchedEffect(Unit) {
+    LaunchedEffect(registryReload) {
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
                 val cacheDir = File(context.filesDir, "mod-browser").apply { mkdirs() }
@@ -150,8 +137,10 @@ fun SunriseModsScreen(
                 RustContentStore.parseRegistryIndex(bytes)
             }
         }
-        loaded.onSuccess { registry = it }
-            .onFailure { registryError = it.message }
+        loaded.onSuccess {
+            registry = it
+            registryError = null
+        }.onFailure { registryError = it.message }
     }
 
     fun installFromLink(url: String) {
@@ -227,341 +216,303 @@ fun SunriseModsScreen(
         val pageProjects = filteredProjects.drop(page * pageSize).take(pageSize)
         val queryIsLink = searchQuery.trim().startsWith("https://")
 
-        val containerCtx = rememberAnimatedContext(isVisible = isVisible)
+        val ctx = rememberAnimatedContext(isVisible = isVisible)
+
         VersionChunkBackground(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(all = 12.dp)
-                .animated(containerCtx),
-            paddingValues = PaddingValues(4.dp)
+                .animated(ctx),
+            paddingValues = PaddingValues()
         ) {
-        AnimatedColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(all = 4.dp),
-            isVisible = isVisible
-        ) {
-            AnimatedItem { ctx ->
-                VersionChunkBackground(
-                    modifier = Modifier.animated(ctx),
-                    paddingValues = PaddingValues(all = 8.dp)
+            Column(modifier = Modifier.fillMaxSize()) {
+                CardTitleLayout(
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 4.dp)
+                            .padding(horizontal = 8.dp)
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
+                        SimpleTextInputField(
                             modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .padding(top = 4.dp, bottom = 8.dp),
-                            text = stringResource(R.string.rust_mods_title),
-                            style = MaterialTheme.typography.labelLarge
+                                .weight(1f)
+                                .padding(start = 4.dp),
+                            value = searchQuery,
+                            onValueChange = {
+                                searchQuery = it
+                                page = 0
+                            },
+                            hint = {
+                                Text(
+                                    text = stringResource(R.string.rust_mods_search_hint),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
+                            singleLine = true
                         )
-                        FlowRow(modifier = Modifier.padding(horizontal = 8.dp)) {
-                            OutlinedTextField(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(end = 12.dp, bottom = 8.dp),
-                                value = searchQuery,
-                                onValueChange = {
-                                    searchQuery = it
-                                    page = 0
-                                },
-                                placeholder = {
-                                    Text(text = stringResource(R.string.rust_mods_search_hint))
-                                },
-                                singleLine = true
+                        if (queryIsLink) {
+                            IconTextButton(
+                                onClick = { installFromLink(searchQuery.trim()) },
+                                painter = painterResource(R.drawable.ic_download_2_filled),
+                                text = stringResource(R.string.rust_mods_install_from_link),
+                                enabled = installingId == null
                             )
                         }
-                        FlowRow(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                            listOf(
-                                "mods" to R.string.rust_store_filter_mods,
-                                "packs" to R.string.rust_store_filter_packs,
-                                "shaders" to R.string.rust_store_filter_shaders,
-                                "all" to R.string.rust_store_filter_all
-                            ).forEach { (value, labelRes) ->
-                                OutlinedButton(
-                                    modifier = Modifier.padding(end = 8.dp),
-                                    enabled = kindFilter != value,
-                                    onClick = {
-                                        kindFilter = value
-                                        page = 0
-                                    }
-                                ) {
-                                    Text(text = stringResource(labelRes))
-                                }
+                        val modsDir = File(gameHome, RustContentStore.MODS_DIR)
+                        val taskBuilder = rememberMultipleUriImportTaskBuilder(
+                            id = "RustMods.Import",
+                            targetDir = modsDir,
+                            checkExtension = listOf("smod", "hmod", "jar"),
+                            submitError = submitError,
+                            onImported = { reloadCounter++ }
+                        )
+                        ImportMultipleFileButton(
+                            extension = "smod",
+                            progressUris = { uris ->
+                                TaskSystem.submitTask(taskBuilder(uris))
                             }
-                        }
-                        FlowRow(modifier = Modifier.padding(horizontal = 8.dp)) {
-                            if (queryIsLink) {
-                                OutlinedButton(
-                                    modifier = Modifier.padding(end = 12.dp),
-                                    enabled = installingId == null,
-                                    onClick = { installFromLink(searchQuery.trim()) }
-                                ) {
-                                    Text(text = stringResource(R.string.rust_mods_install_from_link))
-                                }
-                            }
-                            OutlinedButton(
-                                modifier = Modifier.padding(end = 12.dp),
-                                onClick = {
-                                    eventViewModel.sendEvent(
-                                        EventViewModel.Event.OpenFileManager(
-                                            rootPath = gameHome.absolutePath,
-                                            currentPath = File(gameHome, RustContentStore.MODS_DIR).absolutePath
-                                        )
+                        )
+                        IconButton(
+                            onClick = {
+                                eventViewModel.sendEvent(
+                                    EventViewModel.Event.OpenFileManager(
+                                        rootPath = gameHome.absolutePath,
+                                        currentPath = modsDir.absolutePath
                                     )
+                                )
+                            }
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_folder_outlined),
+                                contentDescription = stringResource(R.string.rust_mods_open_folder)
+                            )
+                        }
+                        IconButton(onClick = {
+                            registryReload++
+                            reloadCounter++
+                        }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_refresh),
+                                contentDescription = stringResource(R.string.generic_refresh)
+                            )
+                        }
+                    }
+                    FlowRow(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        listOf(
+                            "mods" to R.string.rust_store_filter_mods,
+                            "packs" to R.string.rust_store_filter_packs,
+                            "shaders" to R.string.rust_store_filter_shaders,
+                            "all" to R.string.rust_store_filter_all
+                        ).forEach { (value, labelRes) ->
+                            OutlinedButton(
+                                modifier = Modifier.padding(end = 8.dp),
+                                enabled = kindFilter != value,
+                                onClick = {
+                                    kindFilter = value
+                                    page = 0
                                 }
                             ) {
-                                Text(text = stringResource(R.string.rust_mods_open_folder))
-                            }
-                            OutlinedButton(
-                                onClick = { importLauncher.launch(arrayOf("*/*")) }
-                            ) {
-                                Text(text = stringResource(R.string.rust_mods_import))
+                                Text(text = stringResource(labelRes))
                             }
                         }
-                        registry?.let { idx ->
+                        if (registry != null) {
                             Text(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                text = stringResource(
-                                    R.string.rust_mods_available,
-                                    filteredProjects.size
-                                ),
+                                modifier = Modifier.padding(start = 4.dp),
+                                text = stringResource(R.string.rust_mods_available, filteredProjects.size),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                         if (installingId != null) {
                             Text(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(start = 8.dp),
                                 text = stringResource(R.string.rust_mods_downloading),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                     }
                 }
-            }
 
-            AnimatedItem { ctx ->
-                VersionChunkBackground(
-                    modifier = Modifier.animated(ctx),
-                    paddingValues = PaddingValues(all = 8.dp)
+                PullToRefreshLayout(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    isRefreshing = false,
+                    enabled = true,
+                    onRefresh = {
+                        registryReload++
+                        reloadCounter++
+                    },
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp)
+                    val scrollState = rememberLazyListState()
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        state = scrollState
                     ) {
-                        Text(
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .padding(top = 4.dp, bottom = 8.dp),
-                            text = stringResource(R.string.rust_mods_installed),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        if (installed.isEmpty()) {
-                            RustEmptyPill(text = stringResource(R.string.rust_mods_empty))
-                        }
-                    }
-                }
-            }
-
-            installed.forEach { mod ->
-                AnimatedItem { ctx ->
-                    VersionChunkBackground(
-                        modifier = Modifier.animated(ctx),
-                        paddingValues = PaddingValues(all = 8.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                        ) {
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                text = mod.name,
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                text = mod.file.name +
-                                    if (mod.version.isNotBlank()) " · v" + mod.version else "",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                text = stringResource(
-                                    if (mod.nativeSource) R.string.rust_mods_native_source
-                                    else R.string.rust_mods_content
-                                ),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            FlowRow(
-                                modifier = Modifier.padding(
-                                    start = 8.dp, top = 8.dp, end = 8.dp, bottom = 4.dp
-                                )
-                            ) {
-                                Switch(
-                                    checked = mod.enabled,
-                                    onCheckedChange = { checked ->
-                                        scope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                runCatching {
-                                                    RustContentStore.writeModEnabled(gameHome, mod.id, checked)
-                                                }.onFailure { submitFailure(it) }
-                                            }
-                                            reloadCounter++
-                                        }
-                                    }
-                                )
-                                OutlinedButton(
-                                    modifier = Modifier.padding(start = 12.dp),
-                                    onClick = { pendingDelete = mod }
+                        if (registryError != null) {
+                            item(key = "warning_registry") {
+                                WarningItem(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    onClick = { registryReload++ }
                                 ) {
-                                    Text(text = stringResource(R.string.generic_delete))
+                                    Text(
+                                        text = registryError ?: "",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
                                 }
                             }
                         }
-                    }
-                }
-            }
 
-            if (registryError != null) {
-                AnimatedItem { ctx ->
-                    RustWarningBanner(
-                        modifier = Modifier.animated(ctx),
-                        text = registryError ?: ""
-                    )
-                }
-            }
-
-            if (registry != null && pageProjects.isEmpty()) {
-                AnimatedItem { ctx ->
-                    VersionChunkBackground(
-                        modifier = Modifier.animated(ctx),
-                        paddingValues = PaddingValues(all = 8.dp)
-                    ) {
-                        RustEmptyPill(text = stringResource(R.string.rust_mods_no_results))
-                    }
-                }
-            }
-
-            if (pageProjects.isNotEmpty()) {
-                AnimatedItem { ctx ->
-                    VersionChunkBackground(
-                        modifier = Modifier.animated(ctx),
-                        paddingValues = PaddingValues(all = 8.dp)
-                    ) {
-                        Text(
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .padding(top = 4.dp, bottom = 8.dp),
-                            text = stringResource(R.string.rust_mods_browse),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-            }
-
-            pageProjects.forEach { project ->
-                val fileName = project.latest?.url?.substringAfterLast('/') ?: ""
-                val dest = RustContentStore.destForKind(gameHome, project.kind, fileName)
-                val isInstalled = dest.isFile
-                val installedVersion = installed.firstOrNull { it.id == project.id }?.version
-                val updateAvailable = isInstalled && !installedVersion.isNullOrBlank() &&
-                    project.latest != null && installedVersion != project.latest.version
-                AnimatedItem { ctx ->
-                    VersionChunkBackground(
-                        modifier = Modifier.animated(ctx),
-                        paddingValues = PaddingValues(all = 8.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                        ) {
-                            project.icon?.let { iconUrl ->
-                                RegistryImage(
-                                    url = iconUrl,
+                        item(key = "installed_title") {
+                            Text(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                text = stringResource(R.string.rust_mods_installed),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        if (installed.isEmpty()) {
+                            item(key = "installed_empty") {
+                                Box(
                                     modifier = Modifier
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                        .size(56.dp)
-                                )
-                            }
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                text = project.name,
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            if (project.summary.isNotBlank()) {
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    text = project.summary,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                text = project.id +
-                                    if (project.kind == "native-mod") " · " +
-                                        stringResource(R.string.rust_mods_native_source) else "",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            FlowRow(
-                                modifier = Modifier.padding(
-                                    start = 8.dp, top = 8.dp, end = 8.dp, bottom = 4.dp
-                                )
-                            ) {
-                                OutlinedButton(
-                                    modifier = Modifier.padding(end = 12.dp),
-                                    enabled = (!isInstalled || updateAvailable) &&
-                                        installingId != project.id + "@" + (project.latest?.version ?: ""),
-                                    onClick = { installProject(project) }
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
+                                    ScalingLabel(text = stringResource(R.string.rust_mods_empty))
+                                }
+                            }
+                        } else {
+                            items(items = installed, key = { "installed_" + it.file.absolutePath }) { mod ->
+                                RustManagerItemRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    title = mod.name,
+                                    subtitle = mod.file.name +
+                                        if (mod.version.isNotBlank()) " · v" + mod.version else "",
+                                    iconBytes = mod.iconBytes,
+                                    trailing = {
+                                        Switch(
+                                            checked = mod.enabled,
+                                            onCheckedChange = { checked ->
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            RustContentStore.writeModEnabled(gameHome, mod.id, checked)
+                                                        }.onFailure { submitFailure(it) }
+                                                    }
+                                                    reloadCounter++
+                                                }
+                                            }
+                                        )
+                                        IconButton(onClick = { pendingDelete = mod }) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_delete_outlined),
+                                                contentDescription = stringResource(R.string.generic_delete)
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        item(key = "browse_title") {
+                            Text(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                text = stringResource(R.string.rust_mods_browse),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        if (registry != null && pageProjects.isEmpty()) {
+                            item(key = "browse_empty") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ScalingLabel(text = stringResource(R.string.rust_mods_no_results))
+                                }
+                            }
+                        }
+                        items(items = pageProjects, key = { "project_" + it.id }) { project ->
+                            val fileName = project.latest?.url?.substringAfterLast('/') ?: ""
+                            val dest = RustContentStore.destForKind(gameHome, project.kind, fileName)
+                            val isInstalled = dest.isFile
+                            val installedVersion = installed.firstOrNull { it.id == project.id }?.version
+                            val updateAvailable = isInstalled && !installedVersion.isNullOrBlank() &&
+                                project.latest != null && installedVersion != project.latest.version
+                            val iconBytes = project.icon?.let { rememberRegistryBytes(it) }
+                            RustManagerItemRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                title = project.name,
+                                subtitle = listOfNotNull(
+                                    project.summary.takeIf { it.isNotBlank() },
+                                    project.id +
+                                        if (project.kind == "native-mod") " · " +
+                                            stringResource(R.string.rust_mods_native_source) else ""
+                                ).joinToString("\n"),
+                                iconBytes = iconBytes,
+                                trailing = {
+                                    IconTextButton(
+                                        onClick = { installProject(project) },
+                                        painter = painterResource(
+                                            if (isInstalled && !updateAvailable) R.drawable.ic_check
+                                            else R.drawable.ic_download_2_filled
+                                        ),
                                         text = stringResource(
                                             when {
                                                 updateAvailable -> R.string.rust_mods_update
                                                 isInstalled -> R.string.rust_mods_installed_mark
                                                 else -> R.string.generic_download
                                             }
-                                        )
+                                        ),
+                                        enabled = (!isInstalled || updateAvailable) &&
+                                            installingId != project.id + "@" + (project.latest?.version ?: "")
                                     )
+                                    IconButton(onClick = { detailProject = project }) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_info_outlined),
+                                            contentDescription = stringResource(R.string.rust_mods_details)
+                                        )
+                                    }
                                 }
-                                OutlinedButton(onClick = { detailProject = project }) {
-                                    Text(text = stringResource(R.string.rust_mods_details))
-                                }
-                            }
+                            )
                         }
-                    }
-                }
-            }
-
-            if (filteredProjects.isNotEmpty()) {
-                AnimatedItem { ctx ->
-                    VersionChunkBackground(
-                        modifier = Modifier.animated(ctx),
-                        paddingValues = PaddingValues(all = 8.dp)
-                    ) {
-                        FlowRow(modifier = Modifier.padding(horizontal = 8.dp)) {
-                            OutlinedButton(
-                                modifier = Modifier.padding(end = 12.dp),
-                                enabled = page > 0,
-                                onClick = { page-- }
-                            ) {
-                                Text(text = stringResource(R.string.generic_previous_page))
-                            }
-                            OutlinedButton(
-                                enabled = page < pageCount - 1,
-                                onClick = { page++ }
-                            ) {
-                                Text(text = stringResource(R.string.generic_next_page))
+                        if (filteredProjects.isNotEmpty()) {
+                            item(key = "pagination") {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        modifier = Modifier.padding(end = 12.dp),
+                                        enabled = page > 0,
+                                        onClick = { page-- }
+                                    ) {
+                                        Text(text = stringResource(R.string.generic_previous_page))
+                                    }
+                                    OutlinedButton(
+                                        enabled = page < pageCount - 1,
+                                        onClick = { page++ }
+                                    ) {
+                                        Text(text = stringResource(R.string.generic_next_page))
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
-
-        } // VersionChunkBackground container
 
         detailProject?.let { project ->
             AlertDialog(
@@ -723,30 +674,40 @@ fun SunriseModsScreen(
     }
 }
 
-/** Registry icon/screenshot, disk-cached under `mod-browser/icons/` (best-effort). */
+/** Cached registry image bytes (`mod-browser/icons/`), best-effort. */
 @Composable
-private fun RegistryImage(url: String, modifier: Modifier = Modifier) {
+private fun rememberRegistryBytes(url: String): ByteArray? {
     val context = LocalContext.current
-    var bitmap by remember(url) { mutableStateOf<Bitmap?>(null) }
+    var bytes by remember(url) { mutableStateOf<ByteArray?>(null) }
     LaunchedEffect(url) {
-        bitmap = withContext(Dispatchers.IO) {
+        bytes = withContext(Dispatchers.IO) {
             runCatching {
                 val dir = File(context.filesDir, "mod-browser/icons").apply { mkdirs() }
                 val key = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
                     .joinToString("") { "%02x".format(it) }
                 val cache = File(dir, "$key.img")
-                val bytes = if (cache.isFile) cache.readBytes() else {
-                    RustContentStore.fetchBytes(url, 4L * 1024 * 1024).also { cache.writeBytes(it) }
-                }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= 256 && bounds.outHeight / (sample * 2) >= 256) {
-                    sample *= 2
-                }
-                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                if (cache.isFile) cache.readBytes()
+                else RustContentStore.fetchBytes(url, 4L * 1024 * 1024).also { cache.writeBytes(it) }
             }.getOrNull()
+        }
+    }
+    return bytes
+}
+
+/** Registry icon/screenshot bitmap, disk-cached (best-effort). */
+@Composable
+private fun RegistryImage(url: String, modifier: Modifier = Modifier) {
+    val bytes = rememberRegistryBytes(url)
+    val bitmap: Bitmap? = remember(bytes) {
+        bytes?.let { b ->
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(b, 0, b.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 256 && bounds.outHeight / (sample * 2) >= 256) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeByteArray(b, 0, b.size, opts)
         }
     }
     bitmap?.let { bmp ->

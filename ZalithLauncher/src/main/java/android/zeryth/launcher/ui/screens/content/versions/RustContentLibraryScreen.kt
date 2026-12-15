@@ -3,18 +3,22 @@ package android.zeryth.launcher.ui.screens.content.versions
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,8 +29,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
@@ -34,13 +40,17 @@ import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.ui.base.BaseScreen
 import android.zeryth.launcher.ui.androidText
-import android.zeryth.launcher.ui.components.AnimatedColumn
+import android.zeryth.launcher.ui.components.CardTitleLayout
+import android.zeryth.launcher.ui.components.IconTextButton
+import android.zeryth.launcher.ui.components.PullToRefreshLayout
+import android.zeryth.launcher.ui.components.ScalingLabel
+import android.zeryth.launcher.ui.components.SimpleTextInputField
 import android.zeryth.launcher.ui.components.animated
 import android.zeryth.launcher.ui.components.rememberAnimatedContext
 import android.zeryth.launcher.ui.screens.NestedNavKey
 import android.zeryth.launcher.ui.screens.NormalNavKey
 import android.zeryth.launcher.ui.screens.TitledNavKey
-import android.zeryth.launcher.ui.screens.content.versions.layouts.RustEmptyPill
+import android.zeryth.launcher.ui.screens.content.versions.layouts.RustManagerItemRow
 import android.zeryth.launcher.ui.screens.content.versions.layouts.VersionChunkBackground
 import android.zeryth.launcher.utils.logging.Logger
 import android.zeryth.launcher.viewmodel.ErrorViewModel
@@ -59,14 +69,18 @@ private data class LibraryEntry(
     val kind: LibraryKind,
     val label: String,
     val modId: String? = null,
-    val modEnabled: Boolean = false
+    val modEnabled: Boolean = false,
+    val iconBytes: ByteArray? = null
 )
 
 /**
- * The Sunrise launcher's "Installed" page (Content Library) inside Zeryth's
- * version manager: every installed mod, resource pack and shader pack of the
- * instance in one searchable list, with the engine's own enable toggles
- * (`sunrise-mods.txt` for mods) and extension-routed imports.
+ * The Sunrise launcher's "Installed" page (Content Library), built on the
+ * exact same elements as the Java managers (see ResourcePackManageScreen):
+ * VersionChunkBackground container, CardTitleLayout header with
+ * SimpleTextInputField, PullToRefreshLayout + LazyColumn rows, ScalingLabel
+ * empty state. Unified search/filter/sort over the instance's mods, packs
+ * and shaders; mod toggles write `sunrise-mods.txt`; imports route by file
+ * extension.
  */
 @Composable
 fun RustContentLibraryScreen(
@@ -139,7 +153,7 @@ fun RustContentLibraryScreen(
         val entries = remember(reloadCounter) {
             val list = mutableListOf<LibraryEntry>()
             RustContentStore.listInstalledMods(gameHome).forEach { mod ->
-                list += LibraryEntry(mod.file, LibraryKind.MOD, mod.name, mod.id, mod.enabled)
+                list += LibraryEntry(mod.file, LibraryKind.MOD, mod.name, mod.id, mod.enabled, mod.iconBytes)
             }
             File(gameHome, "resourcepacks").listFiles()
                 ?.filter { it.isFile && it.extension.equals("zip", true) }
@@ -162,184 +176,175 @@ fun RustContentLibraryScreen(
         val packCount = entries.count { it.kind == LibraryKind.PACK }
         val shaderCount = entries.count { it.kind == LibraryKind.SHADER }
 
-        val containerCtx = rememberAnimatedContext(isVisible = isVisible)
+        val ctx = rememberAnimatedContext(isVisible = isVisible)
+
         VersionChunkBackground(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(all = 12.dp)
-                .animated(containerCtx),
-            paddingValues = PaddingValues(4.dp)
+                .animated(ctx),
+            paddingValues = PaddingValues()
         ) {
-        AnimatedColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(all = 4.dp),
-            isVisible = isVisible
-        ) {
-            AnimatedItem { ctx ->
-                VersionChunkBackground(
-                    modifier = Modifier.animated(ctx),
-                    paddingValues = PaddingValues(all = 8.dp)
+            Column(modifier = Modifier.fillMaxSize()) {
+                CardTitleLayout(
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 4.dp)
+                            .padding(horizontal = 8.dp)
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
+                        IconButton(onClick = { sortBySize = !sortBySize }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_sort),
+                                contentDescription = stringResource(
+                                    if (sortBySize) R.string.rust_library_sort_size
+                                    else R.string.rust_library_sort_name
+                                )
+                            )
+                        }
+                        SimpleTextInputField(
                             modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .padding(top = 4.dp, bottom = 8.dp),
-                            text = stringResource(R.string.rust_library_title),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        OutlinedTextField(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                .weight(1f)
+                                .padding(start = 4.dp),
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = {
-                                Text(text = stringResource(R.string.rust_library_search_hint))
+                            hint = {
+                                Text(
+                                    text = stringResource(R.string.rust_library_search_hint),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
                             },
                             singleLine = true
                         )
-                        FlowRow(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                            OutlinedButton(
-                                modifier = Modifier.padding(end = 8.dp),
-                                enabled = filter != null,
-                                onClick = { filter = null }
-                            ) {
-                                Text(text = stringResource(R.string.rust_library_all, entries.size))
-                            }
-                            OutlinedButton(
-                                modifier = Modifier.padding(end = 8.dp),
-                                enabled = filter != LibraryKind.MOD,
-                                onClick = { filter = LibraryKind.MOD }
-                            ) {
-                                Text(text = stringResource(R.string.rust_library_mods, modCount))
-                            }
-                            OutlinedButton(
-                                modifier = Modifier.padding(end = 8.dp),
-                                enabled = filter != LibraryKind.PACK,
-                                onClick = { filter = LibraryKind.PACK }
-                            ) {
-                                Text(text = stringResource(R.string.rust_library_packs, packCount))
-                            }
-                            OutlinedButton(
-                                modifier = Modifier.padding(end = 8.dp),
-                                enabled = filter != LibraryKind.SHADER,
-                                onClick = { filter = LibraryKind.SHADER }
-                            ) {
-                                Text(text = stringResource(R.string.rust_library_shaders, shaderCount))
-                            }
-                        }
-                        FlowRow(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                            OutlinedButton(
-                                modifier = Modifier.padding(end = 8.dp),
-                                onClick = { sortBySize = !sortBySize }
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (sortBySize) R.string.rust_library_sort_size
-                                        else R.string.rust_library_sort_name
+                        IconTextButton(
+                            onClick = { importLauncher.launch(arrayOf("*/*")) },
+                            painter = painterResource(R.drawable.ic_add),
+                            text = stringResource(R.string.rust_library_import_mod)
+                        )
+                        IconButton(
+                            onClick = {
+                                eventViewModel.sendEvent(
+                                    EventViewModel.Event.OpenFileManager(
+                                        rootPath = gameHome.absolutePath,
+                                        currentPath = gameHome.absolutePath
                                     )
                                 )
                             }
-                            OutlinedButton(
-                                modifier = Modifier.padding(end = 8.dp),
-                                onClick = { importLauncher.launch(arrayOf("*/*")) }
-                            ) {
-                                Text(text = stringResource(R.string.rust_library_import_mod))
-                            }
-                            OutlinedButton(
-                                modifier = Modifier.padding(end = 8.dp),
-                                onClick = { importLauncher.launch(arrayOf("*/*")) }
-                            ) {
-                                Text(text = stringResource(R.string.rust_library_import_pack))
-                            }
-                            OutlinedButton(
-                                modifier = Modifier.padding(end = 8.dp),
-                                onClick = {
-                                    eventViewModel.sendEvent(
-                                        EventViewModel.Event.OpenFileManager(
-                                            rootPath = gameHome.absolutePath,
-                                            currentPath = gameHome.absolutePath
-                                        )
-                                    )
-                                }
-                            ) {
-                                Text(text = stringResource(R.string.rust_library_file_manager))
-                            }
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_folder_outlined),
+                                contentDescription = stringResource(R.string.rust_library_file_manager)
+                            )
                         }
-                        if (entries.isEmpty()) {
-                            RustEmptyPill(text = stringResource(R.string.rust_library_empty_title))
-                            Text(
-                                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-                                text = stringResource(R.string.rust_library_empty_body),
-                                style = MaterialTheme.typography.bodySmall
+                        IconButton(onClick = { reloadCounter++ }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_refresh),
+                                contentDescription = stringResource(R.string.generic_refresh)
                             )
                         }
                     }
-                }
-            }
-
-            filtered.forEach { entry ->
-                AnimatedItem { ctx ->
-                    VersionChunkBackground(
-                        modifier = Modifier.animated(ctx),
-                        paddingValues = PaddingValues(all = 8.dp)
+                    FlowRow(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                        OutlinedButton(
+                            modifier = Modifier.padding(end = 8.dp),
+                            enabled = filter != null,
+                            onClick = { filter = null }
                         ) {
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                text = entry.label,
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                text = entry.file.name,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            FlowRow(
-                                modifier = Modifier.padding(
-                                    start = 8.dp, top = 8.dp, end = 8.dp, bottom = 4.dp
+                            Text(text = stringResource(R.string.rust_library_all, entries.size))
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.padding(end = 8.dp),
+                            enabled = filter != LibraryKind.MOD,
+                            onClick = { filter = LibraryKind.MOD }
+                        ) {
+                            Text(text = stringResource(R.string.rust_library_mods, modCount))
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.padding(end = 8.dp),
+                            enabled = filter != LibraryKind.PACK,
+                            onClick = { filter = LibraryKind.PACK }
+                        ) {
+                            Text(text = stringResource(R.string.rust_library_packs, packCount))
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.padding(end = 8.dp),
+                            enabled = filter != LibraryKind.SHADER,
+                            onClick = { filter = LibraryKind.SHADER }
+                        ) {
+                            Text(text = stringResource(R.string.rust_library_shaders, shaderCount))
+                        }
+                    }
+                }
+
+                PullToRefreshLayout(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    isRefreshing = false,
+                    enabled = true,
+                    onRefresh = { reloadCounter++ },
+                ) {
+                    if (filtered.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            ScalingLabel(
+                                modifier = Modifier.align(Alignment.Center),
+                                text = stringResource(
+                                    if (entries.isEmpty()) R.string.rust_library_empty_title
+                                    else R.string.generic_no_matching_items
                                 )
-                            ) {
-                                if (entry.kind == LibraryKind.MOD && entry.modId != null) {
-                                    Switch(
-                                        checked = entry.modEnabled,
-                                        onCheckedChange = { checked ->
-                                            scope.launch {
-                                                withContext(Dispatchers.IO) {
-                                                    runCatching {
-                                                        RustContentStore.writeModEnabled(
-                                                            gameHome, entry.modId, checked
-                                                        )
-                                                    }.onFailure { submitFailure(it) }
+                            )
+                        }
+                    } else {
+                        val scrollState = rememberLazyListState()
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            state = scrollState
+                        ) {
+                            items(items = filtered, key = { it.file.absolutePath }) { entry ->
+                                RustManagerItemRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    title = entry.label,
+                                    subtitle = entry.file.name,
+                                    iconBytes = entry.iconBytes,
+                                    trailing = {
+                                        if (entry.kind == LibraryKind.MOD && entry.modId != null) {
+                                            Switch(
+                                                checked = entry.modEnabled,
+                                                onCheckedChange = { checked ->
+                                                    scope.launch {
+                                                        withContext(Dispatchers.IO) {
+                                                            runCatching {
+                                                                RustContentStore.writeModEnabled(
+                                                                    gameHome, entry.modId, checked
+                                                                )
+                                                            }.onFailure { submitFailure(it) }
+                                                        }
+                                                        reloadCounter++
+                                                    }
                                                 }
-                                                reloadCounter++
-                                            }
+                                            )
                                         }
-                                    )
-                                }
-                                OutlinedButton(
-                                    modifier = Modifier.padding(start = 12.dp),
-                                    onClick = { pendingDelete = entry }
-                                ) {
-                                    Text(text = stringResource(R.string.generic_delete))
-                                }
+                                        IconButton(onClick = { pendingDelete = entry }) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_delete_outlined),
+                                                contentDescription = stringResource(R.string.generic_delete)
+                                            )
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
                 }
             }
         }
-
-        } // VersionChunkBackground container
 
         pendingDelete?.let { entry ->
             AlertDialog(

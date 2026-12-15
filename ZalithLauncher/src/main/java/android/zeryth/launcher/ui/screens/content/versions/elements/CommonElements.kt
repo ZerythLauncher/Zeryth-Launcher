@@ -18,11 +18,23 @@
 
 package android.zeryth.launcher.ui.screens.content.versions.elements
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +42,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
@@ -54,6 +70,9 @@ import android.zeryth.launcher.ui.buildAppendedText
 import android.zeryth.launcher.ui.components.SimpleAlertDialog
 import android.zeryth.launcher.ui.components.SimpleEditDialog
 import android.zeryth.launcher.ui.components.SimpleTaskDialog
+import android.zeryth.launcher.ui.theme.itemColor
+import android.zeryth.launcher.ui.theme.onItemColor
+import android.zeryth.launcher.utils.animation.getAnimateTween
 import android.zeryth.launcher.ui.screens.content.elements.isFilenameInvalid
 import android.zeryth.launcher.utils.string.getMessageOrToString
 import android.zeryth.launcher.viewmodel.ErrorViewModel
@@ -507,4 +526,63 @@ fun ByteArrayIcon(
         contentScale = ContentScale.Fit,
         colorFilter = colorFilter
     )
+}
+
+/**
+ * 在列表中穿插的警告文本项 (moved from ModsManagerScreen so the Rust-engine
+ * managers reuse the exact same element).
+ */
+@Composable
+fun WarningItem(
+    modifier: Modifier = Modifier,
+    itemColor: Color = itemColor(),
+    itemContentColor: Color = onItemColor(),
+    shape: Shape = MaterialTheme.shapes.large,
+    onClick: () -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val scale = remember { Animatable(initialValue = 0.95f) }
+    LaunchedEffect(Unit) {
+        scale.animateTo(targetValue = 1f, animationSpec = getAnimateTween())
+    }
+
+    Surface(
+        modifier = modifier.graphicsLayer(scaleY = scale.value, scaleX = scale.value),
+        onClick = onClick,
+        shape = shape,
+        color = itemColor,
+        contentColor = itemContentColor,
+    ) {
+        Row(
+            modifier = Modifier.padding(all = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(all = 8.dp),
+                    painter = painterResource(R.drawable.ic_warning_filled),
+                    contentDescription = stringResource(R.string.generic_warning),
+                    tint = MaterialTheme.colorScheme.tertiary
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                content = content
+            )
+
+            Icon(
+                modifier = Modifier.size(34.dp),
+                painter = painterResource(R.drawable.ic_arrow_right_rounded),
+                contentDescription = stringResource(R.string.versions_modify_select_mc)
+            )
+        }
+    }
 }

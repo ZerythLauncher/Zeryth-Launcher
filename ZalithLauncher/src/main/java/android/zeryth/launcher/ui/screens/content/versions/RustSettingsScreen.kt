@@ -35,6 +35,7 @@ import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.ui.base.BaseScreen
 import android.zeryth.launcher.ui.components.AnimatedColumn
+import android.zeryth.launcher.ui.components.CardTitleLayout
 import android.zeryth.launcher.ui.components.animated
 import android.zeryth.launcher.ui.components.rememberAnimatedContext
 import android.zeryth.launcher.ui.screens.NestedNavKey
@@ -131,29 +132,50 @@ fun RustSettingsScreen(
                 .fillMaxSize()
                 .padding(all = 12.dp)
                 .animated(containerCtx),
-            paddingValues = PaddingValues(4.dp)
+            paddingValues = PaddingValues()
         ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            CardTitleLayout(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                        .padding(top = 4.dp, bottom = 8.dp)
+                ) {
+                    if (category != RustSettingsCategory.OVERVIEW) {
+                        OutlinedButton(
+                            modifier = Modifier.padding(end = 12.dp),
+                            onClick = { category = RustSettingsCategory.OVERVIEW }
+                        ) {
+                            Text(text = stringResource(R.string.rust_settings_back))
+                        }
+                    }
+                    Text(
+                        text = stringResource(
+                            when (category) {
+                                RustSettingsCategory.OVERVIEW -> R.string.rust_settings_title
+                                RustSettingsCategory.VIDEO -> R.string.rust_settings_video
+                                RustSettingsCategory.LAUNCHER -> R.string.rust_settings_launcher
+                                RustSettingsCategory.CONTROLS -> R.string.rust_settings_controls
+                                RustSettingsCategory.EXPERIMENTAL -> R.string.rust_settings_experimental
+                                RustSettingsCategory.DIAGNOSTICS -> R.string.rust_settings_diagnostics
+                                RustSettingsCategory.ACCOUNT -> R.string.rust_settings_account
+                            }
+                        ),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+            }
         AnimatedColumn(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(all = 4.dp),
             isVisible = isVisible
         ) {
-            if (category != RustSettingsCategory.OVERVIEW) {
-                AnimatedItem { ctx ->
-                    VersionChunkBackground(
-                        modifier = Modifier.animated(ctx),
-                        paddingValues = PaddingValues(all = 8.dp)
-                    ) {
-                        FlowRow(modifier = Modifier.padding(horizontal = 8.dp)) {
-                            OutlinedButton(onClick = { category = RustSettingsCategory.OVERVIEW }) {
-                                Text(text = stringResource(R.string.rust_settings_back))
-                            }
-                        }
-                    }
-                }
-            }
 
             when (category) {
                 RustSettingsCategory.OVERVIEW -> {
@@ -753,7 +775,8 @@ fun RustSettingsScreen(
                 }
             }
         }
-        } // VersionChunkBackground container
+        }
+        } // Column + VersionChunkBackground container
     }
 }
 
