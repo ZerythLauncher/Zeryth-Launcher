@@ -137,7 +137,26 @@ object RustEngineLauncher {
                 // Default only when the engine has never written a config:
                 // afterwards the user's Engine Settings toggle owns it.
                 if (!File(engineHome, RustContentStore.LAUNCHER_CONFIG_FILE).isFile) {
-                    val cfg = JSONObject().put("open_directly", true)
+                    // Default theming: ZL2's monochrome dark palette (Urban
+                    // Ash dark: bg #141313, surface #201F1F, primary #C7C6C6)
+                    // as a Starling custom theme. Editable afterwards in
+                    // Engine Settings > Theme.
+                    val theme = JSONObject()
+                        .put("preset", "custom")
+                        .put("appearance", "dark")
+                        .put("background_mode", "solid")
+                        .put("custom_bg_hex", "#141313")
+                        .put("custom_surface_hex", "#201F1F")
+                        .put("custom_accent_hex", "#C7C6C6")
+                        .put("gradient_direction", "vertical")
+                        .put("gradient_start_hex", "#1C1B1B")
+                        .put("gradient_mid_hex", "#141313")
+                        .put("gradient_end_hex", "#0B0B0B")
+                        .put("gradient_mid_pos", 0.5)
+                        .put("use_three_stops", false)
+                    val cfg = JSONObject()
+                        .put("open_directly", true)
+                        .put("theme", theme)
                     RustContentStore.writeLauncherConfig(engineHome, cfg)
                 }
                 File(privateDir, "launcher-open").delete()
