@@ -1,6 +1,12 @@
 package android.zeryth.launcher.ui.screens.content.versions
 
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -8,6 +14,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -26,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -47,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.MessageDigest
 
 private const val TAG = "SunriseModsManager"
 
@@ -81,6 +90,8 @@ fun SunriseModsScreen(
     var registryError by remember { mutableStateOf<String?>(null) }
     var installingId by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<RustContentStore.InstalledRustMod?>(null) }
+    var kindFilter by remember { mutableStateOf("mods") }
+    var detailProject by remember { mutableStateOf<RustContentStore.RegistryProject?>(null) }
 
     fun submitFailure(e: Throwable) {
         Logger.warning(TAG, "Mod operation failed", e)
@@ -156,15 +167,18 @@ fun SunriseModsScreen(
         }
     }
 
-    fun installProject(project: RustContentStore.RegistryProject) {
-        val file = project.latest ?: return
+    fun installProject(
+        project: RustContentStore.RegistryProject,
+        fileOverride: RustContentStore.RegistryFile? = null
+    ) {
+        val file = fileOverride ?: project.latest ?: return
         if (installingId != null) return
-        installingId = project.id
+        installingId = project.id + "@" + file.version
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val idx = registry ?: error("Registry not loaded")
-                    if (RustContentStore.isRevoked(idx, project)) {
+                    if (RustContentStore.isRevoked(idx, file)) {
                         error("This version was taken down by the registry")
                     }
                     val fileName = file.url.substringAfterLast('/')
@@ -187,11 +201,18 @@ fun SunriseModsScreen(
         val installed = remember(reloadCounter) {
             RustContentStore.listInstalledMods(gameHome)
         }
-        val filteredProjects = remember(registry, searchQuery) {
+        val filteredProjects = remember(registry, searchQuery, kindFilter) {
             val all = registry?.projects ?: emptyList()
             val q = searchQuery.trim().lowercase()
-            val modsOnly = all.filter { it.kind == "mod" || it.kind == "native-mod" }
-            if (q.isEmpty()) modsOnly else modsOnly.filter {
+            val byKind = all.filter { p ->
+                when (kindFilter) {
+                    "packs" -> p.kind == "resourcepack"
+                    "shaders" -> p.kind == "shader" || p.kind == "shaderpack"
+                    "all" -> p.kind in setOf("mod", "native-mod", "resourcepack", "shader", "shaderpack")
+                    else -> p.kind == "mod" || p.kind == "native-mod"
+                }
+            }
+            if (q.isEmpty()) byKind else byKind.filter {
                 it.name.lowercase().contains(q) || it.id.lowercase().contains(q) ||
                     it.summary.lowercase().contains(q)
             }
@@ -242,6 +263,25 @@ fun SunriseModsScreen(
                                 singleLine = true
                             )
                         }
+                        FlowRow(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            listOf(
+                                "mods" to R.string.rust_store_filter_mods,
+                                "packs" to R.string.rust_store_filter_packs,
+                                "shaders" to R.string.rust_store_filter_shaders,
+                                "all" to R.string.rust_store_filter_all
+                            ).forEach { (value, labelRes) ->
+                                OutlinedButton(
+                                    modifier = Modifier.padding(end = 8.dp),
+                                    enabled = kindFilter != value,
+                                    onClick = {
+                                        kindFilter = value
+                                        page = 0
+                                    }
+                                ) {
+                                    Text(text = stringResource(labelRes))
+                                }
+                            }
+                        }
                         FlowRow(modifier = Modifier.padding(horizontal = 8.dp)) {
                             if (queryIsLink) {
                                 OutlinedButton(
@@ -276,7 +316,7 @@ fun SunriseModsScreen(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                 text = stringResource(
                                     R.string.rust_mods_available,
-                                    idx.projects.count { it.kind == "mod" || it.kind == "native-mod" }
+                                    filteredProjects.size
                                 ),
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -414,6 +454,9 @@ fun SunriseModsScreen(
                 val fileName = project.latest?.url?.substringAfterLast('/') ?: ""
                 val dest = RustContentStore.destForKind(gameHome, project.kind, fileName)
                 val isInstalled = dest.isFile
+                val installedVersion = installed.firstOrNull { it.id == project.id }?.version
+                val updateAvailable = isInstalled && !installedVersion.isNullOrBlank() &&
+                    project.latest != null && installedVersion != project.latest.version
                 AnimatedItem { ctx ->
                     VersionChunkBackground(
                         modifier = Modifier.animated(ctx),
@@ -422,6 +465,14 @@ fun SunriseModsScreen(
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
                         ) {
+                            project.icon?.let { iconUrl ->
+                                RegistryImage(
+                                    url = iconUrl,
+                                    modifier = Modifier
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .size(56.dp)
+                                )
+                            }
                             Text(
                                 modifier = Modifier.padding(horizontal = 8.dp),
                                 text = project.name,
@@ -447,15 +498,23 @@ fun SunriseModsScreen(
                                 )
                             ) {
                                 OutlinedButton(
-                                    enabled = !isInstalled && installingId != project.id,
+                                    modifier = Modifier.padding(end = 12.dp),
+                                    enabled = (!isInstalled || updateAvailable) &&
+                                        installingId != project.id + "@" + (project.latest?.version ?: ""),
                                     onClick = { installProject(project) }
                                 ) {
                                     Text(
                                         text = stringResource(
-                                            if (isInstalled) R.string.rust_mods_installed_mark
-                                            else R.string.generic_download
+                                            when {
+                                                updateAvailable -> R.string.rust_mods_update
+                                                isInstalled -> R.string.rust_mods_installed_mark
+                                                else -> R.string.generic_download
+                                            }
                                         )
                                     )
+                                }
+                                OutlinedButton(onClick = { detailProject = project }) {
+                                    Text(text = stringResource(R.string.rust_mods_details))
                                 }
                             }
                         }
@@ -487,6 +546,132 @@ fun SunriseModsScreen(
                     }
                 }
             }
+        }
+
+        detailProject?.let { project ->
+            AlertDialog(
+                onDismissRequest = { detailProject = null },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        project.icon?.let { iconUrl ->
+                            RegistryImage(
+                                url = iconUrl,
+                                modifier = Modifier.size(72.dp)
+                            )
+                        }
+                        Text(
+                            text = project.name,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = project.id + " · " + project.kind +
+                                (project.latest?.let { " · v" + it.version } ?: ""),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        val body = project.description.ifBlank { project.summary }
+                        if (body.isNotBlank()) {
+                            Text(
+                                modifier = Modifier.padding(top = 8.dp),
+                                text = body,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        if (project.authors.isNotEmpty()) {
+                            Text(
+                                modifier = Modifier.padding(top = 8.dp),
+                                text = stringResource(R.string.rust_mods_authors) + ": " +
+                                    project.authors.joinToString(", "),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (project.license.isNotBlank()) {
+                            Text(
+                                text = stringResource(R.string.rust_mods_license) + ": " + project.license,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (project.source.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(project.source))
+                                        )
+                                    }
+                                }
+                            ) {
+                                Text(text = stringResource(R.string.rust_mods_source))
+                            }
+                        }
+                        if (project.screenshots.isNotEmpty()) {
+                            Text(
+                                modifier = Modifier.padding(top = 8.dp),
+                                text = stringResource(R.string.rust_mods_screenshots),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            FlowRow(modifier = Modifier.padding(top = 4.dp)) {
+                                project.screenshots.take(6).forEach { shot ->
+                                    RegistryImage(
+                                        url = shot,
+                                        modifier = Modifier
+                                            .padding(end = 8.dp, bottom = 8.dp)
+                                            .size(120.dp)
+                                            .clickable {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(shot))
+                                                    )
+                                                }
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            modifier = Modifier.padding(top = 8.dp),
+                            text = stringResource(R.string.rust_mods_versions),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        project.versions.forEach { file ->
+                            val revoked = registry?.let { RustContentStore.isRevoked(it, file) } ?: false
+                            val dest = RustContentStore.destForKind(
+                                gameHome, project.kind, file.url.substringAfterLast('/')
+                            )
+                            val versionInstalled = dest.isFile
+                            FlowRow(
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            ) {
+                                Text(
+                                    modifier = Modifier.padding(end = 12.dp),
+                                    text = "v" + file.version + " · " + formatBytes(file.size) +
+                                        if (revoked) " · " + stringResource(R.string.rust_mods_revoked) else "",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                OutlinedButton(
+                                    enabled = !revoked && installingId != project.id + "@" + file.version,
+                                    onClick = { installProject(project, file) }
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (versionInstalled) R.string.rust_mods_installed_mark
+                                            else R.string.generic_download
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { detailProject = null }) {
+                        Text(text = stringResource(R.string.generic_close))
+                    }
+                }
+            )
         }
 
         pendingDelete?.let { mod ->
@@ -521,4 +706,46 @@ fun SunriseModsScreen(
             )
         }
     }
+}
+
+/** Registry icon/screenshot, disk-cached under `mod-browser/icons/` (best-effort). */
+@Composable
+private fun RegistryImage(url: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var bitmap by remember(url) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(url) {
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val dir = File(context.filesDir, "mod-browser/icons").apply { mkdirs() }
+                val key = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
+                    .joinToString("") { "%02x".format(it) }
+                val cache = File(dir, "$key.img")
+                val bytes = if (cache.isFile) cache.readBytes() else {
+                    RustContentStore.fetchBytes(url, 4L * 1024 * 1024).also { cache.writeBytes(it) }
+                }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= 256 && bounds.outHeight / (sample * 2) >= 256) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            }.getOrNull()
+        }
+    }
+    bitmap?.let { bmp ->
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = null,
+            modifier = modifier
+        )
+    }
+}
+
+private fun formatBytes(size: Long): String = when {
+    size < 1024 -> "$size B"
+    size < 1024 * 1024 -> "%.1f KB".format(size / 1024.0)
+    size < 1024 * 1024 * 1024 -> "%.1f MB".format(size / (1024.0 * 1024.0))
+    else -> "%.2f GB".format(size / (1024.0 * 1024.0 * 1024.0))
 }

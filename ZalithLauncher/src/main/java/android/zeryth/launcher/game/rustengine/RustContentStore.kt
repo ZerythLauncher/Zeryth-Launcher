@@ -55,7 +55,13 @@ object RustContentStore {
         val name: String,
         val summary: String,
         val icon: String?,
-        val latest: RegistryFile?
+        val latest: RegistryFile?,
+        val versions: List<RegistryFile> = emptyList(),
+        val description: String = "",
+        val authors: List<String> = emptyList(),
+        val license: String = "",
+        val source: String = "",
+        val screenshots: List<String> = emptyList()
     )
 
     data class RegistryIndex(
@@ -352,7 +358,7 @@ object RustContentStore {
             val slot = p.optString("mod").ifBlank { p.optString("id") }
             if (slot.isBlank() || !slots.add(slot)) continue
             val kind = p.optString("kind")
-            var latest: RegistryFile? = null
+            val versions = mutableListOf<RegistryFile>()
             val releases = p.optJSONArray("releases") ?: JSONArray()
             for (j in 0 until releases.length()) {
                 val r = releases.optJSONObject(j) ?: continue
@@ -361,21 +367,41 @@ object RustContentStore {
                 val sha = f.optString("sha256").lowercase()
                 val size = f.optLong("size", 0L)
                 if (!url.startsWith("https://") || sha.length != 64 || size <= 0L) continue
-                val candidate = RegistryFile(r.optString("version"), url, size, sha)
-                if (latest == null || compareVersions(candidate.version, latest.version) > 0) {
-                    latest = candidate
+                versions += RegistryFile(r.optString("version"), url, size, sha)
+            }
+            if (versions.isEmpty()) continue
+            val sorted = versions.sortedWith { a, b -> compareVersions(b.version, a.version) }
+            fun absolutize(path: String): String =
+                if (path.startsWith("http")) path
+                else "https://sunrise-org.github.io/sunrise-mods/v2/$path"
+            fun texts(key: String): List<String> {
+                val a = p.optJSONArray(key) ?: return emptyList()
+                return (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }
+            }
+            val screenshots = mutableListOf<String>()
+            p.optJSONArray("screenshots")?.let { shots ->
+                for (i in 0 until shots.length()) {
+                    val path = shots.optJSONObject(i)?.optString("path")
+                        ?: shots.optString(i).takeIf { it.isNotBlank() }
+                        ?: continue
+                    screenshots += absolutize(path)
                 }
             }
-            if (latest == null) continue
-            val iconName = p.optString("icon")
+            val source = listOf(p.optString("source"), p.optString("homepage"))
+                .firstOrNull { it.startsWith("https://") } ?: ""
             projects += RegistryProject(
                 id = slot,
                 kind = kind,
                 name = p.optString("name").ifBlank { slot },
                 summary = p.optString("summary"),
-                icon = iconName.takeIf { it.startsWith("https://") || it.isNotBlank() }
-                    ?.let { if (it.startsWith("http")) it else "https://sunrise-org.github.io/sunrise-mods/v2/$it" },
-                latest = latest
+                icon = p.optString("icon").takeIf { it.isNotBlank() }?.let { absolutize(it) },
+                latest = sorted.firstOrNull(),
+                versions = sorted,
+                description = p.optString("description"),
+                authors = texts("authors"),
+                license = p.optString("license"),
+                source = source,
+                screenshots = screenshots
             )
         }
         val revokedShas = mutableSetOf<String>()
@@ -403,6 +429,9 @@ object RustContentStore {
 
     fun isRevoked(index: RegistryIndex, project: RegistryProject): Boolean =
         project.latest?.sha256?.lowercase() in index.revokedShas
+
+    fun isRevoked(index: RegistryIndex, file: RegistryFile): Boolean =
+        file.sha256.lowercase() in index.revokedShas
 
     /**
      * Downloads [url] to [dest] (via a `.part` sibling), verifying size and
