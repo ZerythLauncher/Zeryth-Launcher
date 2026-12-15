@@ -131,7 +131,9 @@ object RustContentStore {
                 ?.filter { it.isFile && it.extension.lowercase() in setOf("smod", "hmod", "jar") }
                 ?.sortedBy { it.name.lowercase() }
                 ?.map { file ->
-                    val ((id, name, version), native, _) = parseModManifest(file)
+                    val parsed = parseModManifest(file)
+                    val (id, name, version) = parsed.first
+                    val native = parsed.second
                     val isNative = nativeSources || native
                     val enabled = states[id] ?: isNative
                     InstalledRustMod(file, id, name, version, isNative, enabled)

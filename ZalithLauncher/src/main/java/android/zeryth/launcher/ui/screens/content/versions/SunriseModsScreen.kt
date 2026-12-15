@@ -412,9 +412,7 @@ fun SunriseModsScreen(
 
             pageProjects.forEach { project ->
                 val fileName = project.latest?.url?.substringAfterLast('/') ?: ""
-                val dest = remember(project.id, reloadCounter) {
-                    RustContentStore.destForKind(gameHome, project.kind, fileName)
-                }
+                val dest = RustContentStore.destForKind(gameHome, project.kind, fileName)
                 val isInstalled = dest.isFile
                 AnimatedItem { ctx ->
                     VersionChunkBackground(
