@@ -134,13 +134,13 @@ object RustEngineLauncher {
             // `open_directly` is set or the `launcher-play` marker exists.
             // Zeryth's version manager now hosts every launcher area.
             runCatching {
-                val cfg = RustContentStore.readLauncherConfig(engineHome)
-                if (!cfg.optBoolean("open_directly", false)) {
-                    cfg.put("open_directly", true)
+                // Default only when the engine has never written a config:
+                // afterwards the user's Engine Settings toggle owns it.
+                if (!File(engineHome, RustContentStore.LAUNCHER_CONFIG_FILE).isFile) {
+                    val cfg = JSONObject().put("open_directly", true)
                     RustContentStore.writeLauncherConfig(engineHome, cfg)
                 }
                 File(privateDir, "launcher-open").delete()
-                File(privateDir, "launcher-play").writeBytes(ByteArray(0))
             }.onFailure {
                 Logger.warning(TAG, "Could not stage direct-to-game launch", it)
             }

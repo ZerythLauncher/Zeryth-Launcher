@@ -32,6 +32,8 @@ object RustContentStore {
     const val NATIVE_MODS_DIR = "sunrise-native-mods"
     const val MOD_LIST_FILE = "sunrise-mods.txt"
     const val OPTIONS_FILE = "options.txt"
+    const val GRAPHICS_FILE = "sunrise-graphics.txt"
+    const val TOUCH_FILE = "sunrise-touch.json"
     const val LAUNCHER_CONFIG_FILE = "android-launcher.json"
     const val WARDROBE_DIR = "wardrobe"
     const val APPEARANCE_FILE = "sunrise-appearance.json"
@@ -177,6 +179,42 @@ object RustContentStore {
         File(gameHome, OPTIONS_FILE).writeText(
             options.entries.joinToString("\n") { "${it.key}:${it.value}" } + "\n"
         )
+    }
+
+    /** `sunrise-graphics.txt`, same `key:value` lines as options.txt. */
+    fun readGraphics(gameHome: File): LinkedHashMap<String, String> {
+        val file = File(gameHome, GRAPHICS_FILE)
+        val map = LinkedHashMap<String, String>()
+        if (file.isFile) {
+            runCatching { file.readLines() }.getOrDefault(emptyList()).forEach { line ->
+                val at = line.indexOf(':')
+                if (at > 0) map[line.substring(0, at).trim()] = line.substring(at + 1).trim()
+            }
+        }
+        return map
+    }
+
+    fun writeGraphics(gameHome: File, graphics: Map<String, String>) {
+        File(gameHome, GRAPHICS_FILE).writeText(
+            graphics.entries.joinToString("\n") { "${it.key}:${it.value}" } + "\n"
+        )
+    }
+
+    /** `sunrise-touch.json` (android_controls Settings), unknown keys preserved. */
+    fun readTouchConfig(gameHome: File): JSONObject {
+        val file = File(gameHome, TOUCH_FILE)
+        if (!file.isFile) return JSONObject()
+        return runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+    }
+
+    fun writeTouchConfig(gameHome: File, config: JSONObject) {
+        val file = File(gameHome, TOUCH_FILE)
+        val part = File(gameHome, "$TOUCH_FILE.tmp")
+        part.writeText(config.toString(2))
+        if (!part.renameTo(file)) {
+            part.copyTo(file, overwrite = true)
+            part.delete()
+        }
     }
 
     // ------------------------------------------------------ launcher config

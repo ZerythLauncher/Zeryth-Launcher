@@ -30,9 +30,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
-import android.zeryth.launcher.game.account.AccountsManager
-import android.zeryth.launcher.game.account.isLocalAccount
-import android.zeryth.launcher.game.account.isMicrosoftAccount
 import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.rustengine.RustEngineLauncher
 import android.zeryth.launcher.game.version.installed.Version
@@ -54,6 +51,7 @@ import android.zeryth.launcher.ui.screens.content.settings.layouts.ListSettingsC
 import android.zeryth.launcher.ui.screens.content.settings.layouts.SettingsCard
 import android.zeryth.launcher.ui.screens.content.settings.layouts.SettingsCardColumn
 import android.zeryth.launcher.ui.screens.content.settings.layouts.SwitchSettingsCard
+import android.zeryth.launcher.ui.screens.content.settings.layouts.TextInputSettingsCard
 import android.zeryth.launcher.viewmodel.EventViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,7 +60,7 @@ import org.json.JSONObject
 import java.io.File
 
 private enum class RustSettingsCategory {
-    OVERVIEW, VIDEO, LAUNCHER, CONTROLS, EXPERIMENTAL, DIAGNOSTICS, ACCOUNT
+    OVERVIEW, VIDEO, LAUNCHER, THEME, CONTROLS, EXPERIMENTAL, DIAGNOSTICS
 }
 
 /**
@@ -94,9 +92,11 @@ fun RustSettingsScreen(
     var settingsQuery by remember { mutableStateOf("") }
     var pageVisible by remember { mutableStateOf(true) }
     var options by remember { mutableStateOf(RustContentStore.readOptions(gameHome)) }
+    var graphics by remember { mutableStateOf(RustContentStore.readGraphics(gameHome)) }
     val launcherConfig = remember { RustContentStore.readLauncherConfig(gameHome) }
+    val touchConfig = remember { RustContentStore.readTouchConfig(gameHome) }
     var configTick by remember { mutableIntStateOf(0) }
-    val currentAccount by AccountsManager.currentAccountFlow.collectAsStateWithLifecycle()
+    var touchTick by remember { mutableIntStateOf(0) }
 
     fun putOption(key: String, value: String) {
         val updated = LinkedHashMap(options).apply { put(key, value) }
@@ -104,6 +104,29 @@ fun RustSettingsScreen(
         scope.launch {
             withContext(Dispatchers.IO) {
                 runCatching { RustContentStore.writeOptions(gameHome, updated) }
+            }
+        }
+    }
+
+    fun putGraphics(key: String, value: String) {
+        val updated = LinkedHashMap(graphics).apply { put(key, value) }
+        graphics = updated
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { RustContentStore.writeGraphics(gameHome, updated) }
+            }
+        }
+    }
+
+    fun putTouch(block: JSONObject.() -> Unit) {
+        touchConfig.block()
+        touchTick++
+        val snapshot = touchConfig.toString()
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    RustContentStore.writeTouchConfig(gameHome, JSONObject(snapshot))
+                }
             }
         }
     }
@@ -132,6 +155,12 @@ fun RustSettingsScreen(
         if (launcherConfig.has(key)) launcherConfig.optBoolean(key, default) else default
     fun cfgString(key: String, default: String): String =
         launcherConfig.optString(key, default).ifBlank { default }
+    fun touchBool(key: String, default: Boolean): Boolean =
+        if (touchConfig.has(key)) touchConfig.optBoolean(key, default) else default
+    fun touchDouble(key: String, default: Double): Double =
+        if (touchConfig.has(key)) touchConfig.optDouble(key, default) else default
+    fun touchString(key: String, default: String): String =
+        touchConfig.optString(key, default).ifBlank { default }
 
     BaseScreen(
         levels1 = listOf(
@@ -140,6 +169,7 @@ fun RustSettingsScreen(
         Triple(NormalNavKey.Versions.RustSettings, versionsScreenKey, false)
     ) { isVisible ->
         val tick = configTick
+        val touchTickRef = touchTick
 
         // ZL2 sub-page transition: replay the animated context on every
         // category switch (forward slides in from the right, back to the
@@ -174,7 +204,13 @@ fun RustSettingsScreen(
                 ) {
                     if (category != RustSettingsCategory.OVERVIEW) {
                         IconButton(
-                            onClick = { category = RustSettingsCategory.OVERVIEW }
+                            onClick = {
+                                category = if (category == RustSettingsCategory.THEME) {
+                                    RustSettingsCategory.LAUNCHER
+                                } else {
+                                    RustSettingsCategory.OVERVIEW
+                                }
+                            }
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_arrow_left_rounded),
@@ -219,8 +255,7 @@ fun RustSettingsScreen(
                                 RustSettingsCategory.LAUNCHER to (R.string.rust_settings_launcher to R.string.rust_settings_launcher_desc),
                                 RustSettingsCategory.CONTROLS to (R.string.rust_settings_controls to R.string.rust_settings_controls_desc),
                                 RustSettingsCategory.EXPERIMENTAL to (R.string.rust_settings_experimental to R.string.rust_settings_experimental_desc),
-                                RustSettingsCategory.DIAGNOSTICS to (R.string.rust_settings_diagnostics to R.string.rust_settings_diagnostics_desc),
-                                RustSettingsCategory.ACCOUNT to (R.string.rust_settings_account to R.string.rust_settings_account_desc)
+                                RustSettingsCategory.DIAGNOSTICS to (R.string.rust_settings_diagnostics to R.string.rust_settings_diagnostics_desc)
                             )
                             val visibleCards = cards.filter { (_, texts) ->
                                 val q = settingsQuery.trim().lowercase()
@@ -273,6 +308,14 @@ fun RustSettingsScreen(
                                     position = CardPosition.Middle,
                                     valueRange = 2f..32f,
                                     onValueChange = { putOption("simulationDistance", it.toString()) }
+                                )
+                                IntSliderSettingsCard(
+                                    value = (graphics["resolutionScale"]?.toIntOrNull() ?: 100).coerceIn(25, 200),
+                                    title = stringResource(R.string.rust_settings_resolution_scale),
+                                    position = CardPosition.Middle,
+                                    valueRange = 25f..200f,
+                                    suffix = "%",
+                                    onValueChange = { putGraphics("resolutionScale", it.toString()) }
                                 )
                                 ListSettingsCard(
                                     items = listOf("60", "120", "260"),
@@ -364,6 +407,14 @@ fun RustSettingsScreen(
                                     position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
+                                    checked = optInt("menuBackgroundBlurriness", 0) > 0,
+                                    onCheckedChange = {
+                                        putOption("menuBackgroundBlurriness", if (it) "4" else "0")
+                                    },
+                                    title = stringResource(R.string.rust_settings_menu_blur),
+                                    position = CardPosition.Middle
+                                )
+                                SwitchSettingsCard(
                                     checked = optBool("ao", true),
                                     onCheckedChange = { putOption("ao", it.toString()) },
                                     title = stringResource(R.string.rust_settings_smooth_lighting),
@@ -415,11 +466,49 @@ fun RustSettingsScreen(
                                     getItemId = { it },
                                     onValueChange = { v -> putConfig { put("orientation", v) } }
                                 )
-                                SettingsCard(
-                                    position = CardPosition.Middle,
+                                val profileItems = remember(gameHome, tick) {
+                                    val dirs = File(gameHome, "profiles").listFiles()
+                                        ?.count { it.isDirectory && it.name.startsWith("profile-") } ?: 0
+                                    val cur = launcherConfig.optInt("profile", 0)
+                                    (0..maxOf(dirs, cur + 1)).map { it.toString() }
+                                }
+                                ListSettingsCard(
+                                    items = profileItems,
+                                    currentId = launcherConfig.optInt("profile", 0).toString(),
+                                    defaultId = "0",
                                     title = stringResource(R.string.rust_settings_profile),
-                                    summary = launcherConfig.optInt("profile", 0).toString(),
-                                    onClick = {}
+                                    position = CardPosition.Middle,
+                                    getItemText = { p ->
+                                        stringResource(R.string.rust_settings_profile) + " " +
+                                            ((p.toIntOrNull() ?: 0) + 1)
+                                    },
+                                    getItemId = { it },
+                                    onValueChange = { v ->
+                                        putConfig { put("profile", v.toIntOrNull() ?: 0) }
+                                    }
+                                )
+                                SwitchSettingsCard(
+                                    checked = cfgBool("open_directly", false),
+                                    onCheckedChange = { v -> putConfig { put("open_directly", v) } },
+                                    title = stringResource(R.string.rust_settings_open_directly),
+                                    position = CardPosition.Middle
+                                )
+                                ListSettingsCard(
+                                    items = listOf("auto", "touch", "keyboard-mouse", "controller"),
+                                    currentId = cfgString("input_host", "auto"),
+                                    defaultId = "auto",
+                                    title = stringResource(R.string.rust_settings_input_host),
+                                    position = CardPosition.Middle,
+                                    getItemText = { h ->
+                                        when (h) {
+                                            "touch" -> "Touch & Android keyboard"
+                                            "keyboard-mouse" -> "Keyboard & mouse"
+                                            "controller" -> "Controller"
+                                            else -> "Automatic"
+                                        }
+                                    },
+                                    getItemId = { it },
+                                    onValueChange = { v -> putConfig { put("input_host", v) } }
                                 )
                                 val uiScale = launcherConfig.optInt("ui_scale_percent", 0)
                                 IntSliderSettingsCard(
@@ -431,6 +520,21 @@ fun RustSettingsScreen(
                                     onValueChange = { v -> putConfig { put("ui_scale_percent", v) } }
                                 )
                                 val theme = launcherConfig.optJSONObject("theme") ?: JSONObject()
+                                SettingsCard(
+                                    position = CardPosition.Middle,
+                                    title = stringResource(R.string.rust_settings_theme_title),
+                                    summary = theme.optString("preset", "obsidian-violet")
+                                        .replace('-', ' ')
+                                        .replaceFirstChar { it.uppercase() },
+                                    onClick = { category = RustSettingsCategory.THEME },
+                                    trailingIcon = {
+                                        Icon(
+                                            modifier = Modifier.size(34.dp),
+                                            painter = painterResource(R.drawable.ic_arrow_right_rounded),
+                                            contentDescription = null
+                                        )
+                                    }
+                                )
                                 ListSettingsCard(
                                     items = listOf(
                                         "obsidian-violet", "cyber-cyan", "emerald-forest",
@@ -479,6 +583,25 @@ fun RustSettingsScreen(
                                     title = stringResource(R.string.rust_settings_record_performance),
                                     position = CardPosition.Middle
                                 )
+                                SettingsCard(
+                                    position = CardPosition.Middle,
+                                    title = stringResource(R.string.rust_settings_game_folders),
+                                    onClick = {
+                                        eventViewModel.sendEvent(
+                                            EventViewModel.Event.OpenFileManager(
+                                                rootPath = gameHome.absolutePath,
+                                                currentPath = gameHome.absolutePath
+                                            )
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            modifier = Modifier.size(34.dp),
+                                            painter = painterResource(R.drawable.ic_arrow_right_rounded),
+                                            contentDescription = null
+                                        )
+                                    }
+                                )
                                 val workers = launcherConfig.optInt("worker_limit", 0)
                                 IntSliderSettingsCard(
                                     value = workers.coerceIn(0, 16),
@@ -487,6 +610,188 @@ fun RustSettingsScreen(
                                     valueRange = 0f..16f,
                                     valueText = { if (it.toInt() == 0) "Auto" else it.toInt().toString() },
                                     onValueChange = { v -> putConfig { put("worker_limit", v) } }
+                                )
+                            }
+                        }
+
+                        RustSettingsCategory.THEME -> {
+                            val theme = launcherConfig.optJSONObject("theme") ?: JSONObject()
+                            SettingsCardColumn {
+                                ListSettingsCard(
+                                    items = listOf(
+                                        "obsidian-violet", "cyber-cyan", "emerald-forest",
+                                        "crimson-ember", "solar-gold", "sakura-rose",
+                                        "daylight-frost", "custom"
+                                    ),
+                                    currentId = theme.optString("preset", "obsidian-violet"),
+                                    defaultId = "obsidian-violet",
+                                    title = stringResource(R.string.rust_settings_theme_preset),
+                                    position = CardPosition.Top,
+                                    getItemText = { it.replace('-', ' ').replaceFirstChar { c -> c.uppercase() } },
+                                    getItemId = { it },
+                                    onValueChange = { v ->
+                                        putConfig {
+                                            val t = optJSONObject("theme") ?: JSONObject()
+                                            t.put("preset", v)
+                                            put("theme", t)
+                                        }
+                                    }
+                                )
+                                ListSettingsCard(
+                                    items = listOf("dark", "light"),
+                                    currentId = theme.optString("appearance", "dark"),
+                                    defaultId = "dark",
+                                    title = stringResource(R.string.rust_settings_theme_appearance),
+                                    position = CardPosition.Middle,
+                                    getItemText = { it.replaceFirstChar { c -> c.uppercase() } + " Mode" },
+                                    getItemId = { it },
+                                    onValueChange = { v ->
+                                        putConfig {
+                                            val t = optJSONObject("theme") ?: JSONObject()
+                                            t.put("appearance", v)
+                                            put("theme", t)
+                                        }
+                                    }
+                                )
+                                ListSettingsCard(
+                                    items = listOf("solid", "gradient"),
+                                    currentId = theme.optString("background_mode", "solid"),
+                                    defaultId = "solid",
+                                    title = stringResource(R.string.rust_theme_background_mode),
+                                    position = CardPosition.Middle,
+                                    getItemText = { m ->
+                                        if (m == "gradient") "Multi-Stop Gradient" else "Solid Color"
+                                    },
+                                    getItemId = { it },
+                                    onValueChange = { v ->
+                                        putConfig {
+                                            val t = optJSONObject("theme") ?: JSONObject()
+                                            t.put("background_mode", v)
+                                            put("theme", t)
+                                        }
+                                    }
+                                )
+                                fun hexError(v: String) =
+                                    !v.matches(Regex("#?[0-9a-fA-F]{6}"))
+                                TextInputSettingsCard(
+                                    value = theme.optString("custom_accent_hex", ""),
+                                    title = stringResource(R.string.rust_theme_accent),
+                                    position = CardPosition.Middle,
+                                    isError = hexError(theme.optString("custom_accent_hex", "")),
+                                    onValueChange = { v ->
+                                        putConfig {
+                                            val t = optJSONObject("theme") ?: JSONObject()
+                                            t.put("custom_accent_hex", v)
+                                            put("theme", t)
+                                        }
+                                    }
+                                )
+                                TextInputSettingsCard(
+                                    value = theme.optString("custom_bg_hex", ""),
+                                    title = stringResource(R.string.rust_theme_bg),
+                                    position = CardPosition.Middle,
+                                    isError = hexError(theme.optString("custom_bg_hex", "")),
+                                    onValueChange = { v ->
+                                        putConfig {
+                                            val t = optJSONObject("theme") ?: JSONObject()
+                                            t.put("custom_bg_hex", v)
+                                            put("theme", t)
+                                        }
+                                    }
+                                )
+                                TextInputSettingsCard(
+                                    value = theme.optString("custom_surface_hex", ""),
+                                    title = stringResource(R.string.rust_theme_surface),
+                                    position = CardPosition.Middle,
+                                    isError = hexError(theme.optString("custom_surface_hex", "")),
+                                    onValueChange = { v ->
+                                        putConfig {
+                                            val t = optJSONObject("theme") ?: JSONObject()
+                                            t.put("custom_surface_hex", v)
+                                            put("theme", t)
+                                        }
+                                    }
+                                )
+                                ListSettingsCard(
+                                    items = listOf("vertical", "horizontal", "diagonal-down", "diagonal-up"),
+                                    currentId = theme.optString("gradient_direction", "vertical"),
+                                    defaultId = "vertical",
+                                    title = stringResource(R.string.rust_theme_direction),
+                                    position = CardPosition.Middle,
+                                    getItemText = { it.replace('-', ' ').replaceFirstChar { c -> c.uppercase() } },
+                                    getItemId = { it },
+                                    onValueChange = { v ->
+                                        putConfig {
+                                            val t = optJSONObject("theme") ?: JSONObject()
+                                            t.put("gradient_direction", v)
+                                            put("theme", t)
+                                        }
+                                    }
+                                )
+                                TextInputSettingsCard(
+                                    value = theme.optString("gradient_start_hex", ""),
+                                    title = stringResource(R.string.rust_theme_start),
+                                    position = CardPosition.Middle,
+                                    isError = hexError(theme.optString("gradient_start_hex", "")),
+                                    onValueChange = { v ->
+                                        putConfig {
+                                            val t = optJSONObject("theme") ?: JSONObject()
+                                            t.put("gradient_start_hex", v)
+                                            put("theme", t)
+                                        }
+                                    }
+                                )
+                                TextInputSettingsCard(
+                                    value = theme.optString("gradient_mid_hex", ""),
+                                    title = stringResource(R.string.rust_theme_mid),
+                                    position = CardPosition.Middle,
+                                    isError = hexError(theme.optString("gradient_mid_hex", "")),
+                                    onValueChange = { v ->
+                                        putConfig {
+                                            val t = optJSONObject("theme") ?: JSONObject()
+                                            t.put("gradient_mid_hex", v)
+                                            put("theme", t)
+                                        }
+                                    }
+                                )
+                                TextInputSettingsCard(
+                                    value = theme.optString("gradient_end_hex", ""),
+                                    title = stringResource(R.string.rust_theme_end),
+                                    position = CardPosition.Middle,
+                                    isError = hexError(theme.optString("gradient_end_hex", "")),
+                                    onValueChange = { v ->
+                                        putConfig {
+                                            val t = optJSONObject("theme") ?: JSONObject()
+                                            t.put("gradient_end_hex", v)
+                                            put("theme", t)
+                                        }
+                                    }
+                                )
+                                IntSliderSettingsCard(
+                                    value = (theme.optDouble("gradient_mid_pos", 0.5) * 100).toInt().coerceIn(0, 100),
+                                    title = stringResource(R.string.rust_theme_mid_pos),
+                                    position = CardPosition.Middle,
+                                    valueRange = 0f..100f,
+                                    suffix = "%",
+                                    onValueChange = { v ->
+                                        putConfig {
+                                            val t = optJSONObject("theme") ?: JSONObject()
+                                            t.put("gradient_mid_pos", v / 100.0)
+                                            put("theme", t)
+                                        }
+                                    }
+                                )
+                                SwitchSettingsCard(
+                                    checked = theme.optBoolean("use_three_stops", false),
+                                    onCheckedChange = { v ->
+                                        putConfig {
+                                            val t = optJSONObject("theme") ?: JSONObject()
+                                            t.put("use_three_stops", v)
+                                            put("theme", t)
+                                        }
+                                    },
+                                    title = stringResource(R.string.rust_theme_three_stops),
+                                    position = CardPosition.Bottom
                                 )
                             }
                         }
@@ -502,6 +807,85 @@ fun RustSettingsScreen(
                                     valueText = { "${it.toInt()}%" },
                                     onValueChange = { putOption("mouseSensitivity", "%.2f".format(it / 100f)) }
                                 )
+                                IntSliderSettingsCard(
+                                    value = (touchDouble("sensitivity", 1.0) * 100).toInt().coerceIn(0, 200),
+                                    title = stringResource(R.string.rust_settings_touch_sensitivity),
+                                    position = CardPosition.Middle,
+                                    valueRange = 0f..200f,
+                                    suffix = "%",
+                                    onValueChange = { v -> putTouch { put("sensitivity", v / 100.0) } }
+                                )
+                                SwitchSettingsCard(
+                                    checked = touchBool("split_controls", false),
+                                    onCheckedChange = { v -> putTouch { put("split_controls", v) } },
+                                    title = stringResource(R.string.rust_settings_split_controls),
+                                    position = CardPosition.Middle
+                                )
+                                IntSliderSettingsCard(
+                                    value = (touchDouble("button_scale", 1.0) * 100).toInt().coerceIn(50, 200),
+                                    title = stringResource(R.string.rust_settings_hud_scale),
+                                    position = CardPosition.Middle,
+                                    valueRange = 50f..200f,
+                                    suffix = "%",
+                                    onValueChange = { v -> putTouch { put("button_scale", v / 100.0) } }
+                                )
+                                ListSettingsCard(
+                                    items = listOf("mcpe", "goy-control"),
+                                    currentId = touchString("control_style", "mcpe"),
+                                    defaultId = "mcpe",
+                                    title = stringResource(R.string.rust_settings_control_style),
+                                    position = CardPosition.Middle,
+                                    getItemText = { s -> if (s == "goy-control") "GoyControl" else "MCPE (Default)" },
+                                    getItemId = { it },
+                                    onValueChange = { v -> putTouch { put("control_style", v) } }
+                                )
+                                ListSettingsCard(
+                                    items = listOf(
+                                        "follow-finger", "mid-bottom-left",
+                                        "right-side-anywhere", "absolute-fixed"
+                                    ),
+                                    currentId = touchConfig.optJSONObject("joystick_style")
+                                        ?.optString("move_area")
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: "follow-finger",
+                                    defaultId = "follow-finger",
+                                    title = stringResource(R.string.rust_settings_joystick_zone),
+                                    position = CardPosition.Middle,
+                                    getItemText = { z ->
+                                        when (z) {
+                                            "mid-bottom-left" -> "Mid-Bottom Left"
+                                            "right-side-anywhere" -> "Right Side"
+                                            "absolute-fixed" -> "Fixed"
+                                            else -> "Follow Finger"
+                                        }
+                                    },
+                                    getItemId = { it },
+                                    onValueChange = { v ->
+                                        putTouch {
+                                            val js = optJSONObject("joystick_style") ?: JSONObject()
+                                            js.put("move_area", v)
+                                            put("joystick_style", js)
+                                        }
+                                    }
+                                )
+                                SwitchSettingsCard(
+                                    checked = touchBool("left_handed", false),
+                                    onCheckedChange = { v -> putTouch { put("left_handed", v) } },
+                                    title = stringResource(R.string.rust_settings_left_handed),
+                                    position = CardPosition.Middle
+                                )
+                                SwitchSettingsCard(
+                                    checked = touchBool("inventory_controls", false),
+                                    onCheckedChange = { v -> putTouch { put("inventory_controls", v) } },
+                                    title = stringResource(R.string.rust_settings_inventory_controls),
+                                    position = CardPosition.Middle
+                                )
+                                SwitchSettingsCard(
+                                    checked = touchBool("show_control_hub", true),
+                                    onCheckedChange = { v -> putTouch { put("show_control_hub", v) } },
+                                    title = stringResource(R.string.rust_settings_control_hub),
+                                    position = CardPosition.Middle
+                                )
                                 SwitchSettingsCard(
                                     checked = optBool("toggleCrouch", false),
                                     onCheckedChange = { putOption("toggleCrouch", it.toString()) },
@@ -509,8 +893,8 @@ fun RustSettingsScreen(
                                     position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
-                                    checked = optBool("toggleSprint", false),
-                                    onCheckedChange = { putOption("toggleSprint", it.toString()) },
+                                    checked = touchBool("toggle_sprint", false),
+                                    onCheckedChange = { v -> putTouch { put("toggle_sprint", v) } },
                                     title = stringResource(R.string.rust_controls_toggle_sprint),
                                     position = CardPosition.Middle
                                 )
@@ -543,6 +927,12 @@ fun RustSettingsScreen(
 
                         RustSettingsCategory.EXPERIMENTAL -> {
                             SettingsCardColumn {
+                                SwitchSettingsCard(
+                                    checked = cfgBool("gpu_profile", false),
+                                    onCheckedChange = { v -> putConfig { put("gpu_profile", v) } },
+                                    title = stringResource(R.string.rust_settings_gpu_profile),
+                                    position = CardPosition.Middle
+                                )
                                 SwitchSettingsCard(
                                     checked = cfgBool("experimental_leaf_culling", false),
                                     onCheckedChange = { v -> putConfig { put("experimental_leaf_culling", v) } },
@@ -631,6 +1021,27 @@ fun RustSettingsScreen(
                                     }
                                 )
                                 SettingsCard(
+                                    position = CardPosition.Middle,
+                                    title = stringResource(R.string.rust_settings_world_files),
+                                    summary = File(gameHome, "saves").absolutePath,
+                                    onClick = {
+                                        val saves = File(gameHome, "saves").apply { mkdirs() }
+                                        eventViewModel.sendEvent(
+                                            EventViewModel.Event.OpenFileManager(
+                                                rootPath = gameHome.absolutePath,
+                                                currentPath = saves.absolutePath
+                                            )
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            modifier = Modifier.size(34.dp),
+                                            painter = painterResource(R.drawable.ic_arrow_right_rounded),
+                                            contentDescription = null
+                                        )
+                                    }
+                                )
+                                SettingsCard(
                                     position = CardPosition.Bottom,
                                     title = stringResource(R.string.rust_diag_open_logs),
                                     onClick = {
@@ -653,56 +1064,6 @@ fun RustSettingsScreen(
                             }
                         }
 
-                        RustSettingsCategory.ACCOUNT -> {
-                            val account = currentAccount
-                            val engineProfile = remember(account?.username, tick) {
-                                runCatching {
-                                    val index = File(context.filesDir, "accounts/accounts.json")
-                                    if (!index.isFile) {
-                                        null
-                                    } else {
-                                        val json = JSONObject(index.readText())
-                                        val arr = json.optJSONArray("accounts") ?: return@runCatching null
-                                        val selected = json.optString("selected")
-                                        var found: String? = null
-                                        for (i in 0 until arr.length()) {
-                                            val e = arr.optJSONObject(i) ?: continue
-                                            val name = e.optString("name")
-                                            val provider = e.optString("provider")
-                                            val uuid = e.optString("uuid")
-                                            val key = if (provider == "ely") "ely$uuid" else uuid
-                                            if (name == account?.username || key == selected) {
-                                                found = "$name ($provider)"
-                                            }
-                                        }
-                                        found
-                                    }
-                                }.getOrNull()
-                            }
-                            SettingsCardColumn {
-                                SettingsCard(
-                                    position = CardPosition.Top,
-                                    title = stringResource(R.string.rust_account_current),
-                                    summary = (account?.username ?: "Steve") +
-                                        if (account != null && account.isMicrosoftAccount()) " (Microsoft)"
-                                        else if (account != null && !account.isLocalAccount()) " (Ely)"
-                                        else " (Offline)",
-                                    onClick = {}
-                                )
-                                SettingsCard(
-                                    position = CardPosition.Middle,
-                                    title = stringResource(R.string.rust_account_engine_profile),
-                                    summary = engineProfile
-                                        ?: stringResource(R.string.rust_account_engine_none),
-                                    onClick = {}
-                                )
-                                SettingsCard(
-                                    position = CardPosition.Bottom,
-                                    title = stringResource(R.string.rust_account_manage_note),
-                                    onClick = {}
-                                )
-                            }
-                        }
                     }
                 }
             }
