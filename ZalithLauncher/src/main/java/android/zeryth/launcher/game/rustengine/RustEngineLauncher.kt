@@ -134,13 +134,27 @@ object RustEngineLauncher {
             // `open_directly` is set or the `launcher-play` marker exists.
             // Zeryth's version manager now hosts every launcher area.
             runCatching {
-                // Default only when the engine has never written a config:
-                // afterwards the user's Engine Settings toggle owns it.
-                if (!File(engineHome, RustContentStore.LAUNCHER_CONFIG_FILE).isFile) {
-                    // Default theming: ZL2's monochrome dark palette (Urban
-                    // Ash dark: bg #141313, surface #201F1F, primary #C7C6C6)
-                    // as a Starling custom theme. Editable afterwards in
-                    // Engine Settings > Theme.
+                // Defaults only until the user makes their own choices:
+                // open_directly defaults on fresh configs; the ZL2
+                // monochrome theme (Urban Ash dark: bg #141313, surface
+                // #201F1F, primary #C7C6C6) applies while the theme is
+                // still the engine's untouched violet default. Both stay
+                // editable in Engine Settings afterwards.
+                val configFile = File(engineHome, RustContentStore.LAUNCHER_CONFIG_FILE)
+                val cfg = RustContentStore.readLauncherConfig(engineHome)
+                var changed = false
+                if (!configFile.isFile) {
+                    cfg.put("open_directly", true)
+                    changed = true
+                }
+                val existingTheme = cfg.optJSONObject("theme")
+                val untouchedDefault = existingTheme == null ||
+                    (existingTheme.optString("preset", "obsidian-violet") == "obsidian-violet" &&
+                        existingTheme.optString("custom_accent_hex", "#9A7BFF")
+                            .equals("#9A7BFF", ignoreCase = true) &&
+                        existingTheme.optString("custom_bg_hex", "#13111C")
+                            .equals("#13111C", ignoreCase = true))
+                if (untouchedDefault) {
                     val theme = JSONObject()
                         .put("preset", "custom")
                         .put("appearance", "dark")
@@ -154,9 +168,10 @@ object RustEngineLauncher {
                         .put("gradient_end_hex", "#0B0B0B")
                         .put("gradient_mid_pos", 0.5)
                         .put("use_three_stops", false)
-                    val cfg = JSONObject()
-                        .put("open_directly", true)
-                        .put("theme", theme)
+                    cfg.put("theme", theme)
+                    changed = true
+                }
+                if (changed) {
                     RustContentStore.writeLauncherConfig(engineHome, cfg)
                 }
                 File(privateDir, "launcher-open").delete()
