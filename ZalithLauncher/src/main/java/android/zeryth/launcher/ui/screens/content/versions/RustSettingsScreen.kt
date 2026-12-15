@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +36,7 @@ import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.ui.base.BaseScreen
 import android.zeryth.launcher.ui.components.AnimatedColumn
 import android.zeryth.launcher.ui.components.animated
+import android.zeryth.launcher.ui.components.rememberAnimatedContext
 import android.zeryth.launcher.ui.screens.NestedNavKey
 import android.zeryth.launcher.ui.screens.NormalNavKey
 import android.zeryth.launcher.ui.screens.TitledNavKey
@@ -123,11 +125,19 @@ fun RustSettingsScreen(
         // Reference so config edits recompose.
         val tick = configTick
 
+        val containerCtx = rememberAnimatedContext(isVisible = isVisible)
+        VersionChunkBackground(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(all = 12.dp)
+                .animated(containerCtx),
+            paddingValues = PaddingValues(4.dp)
+        ) {
         AnimatedColumn(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(all = 12.dp),
+                .padding(all = 4.dp),
             isVisible = isVisible
         ) {
             if (category != RustSettingsCategory.OVERVIEW) {
@@ -743,6 +753,7 @@ fun RustSettingsScreen(
                 }
             }
         }
+        } // VersionChunkBackground container
     }
 }
 

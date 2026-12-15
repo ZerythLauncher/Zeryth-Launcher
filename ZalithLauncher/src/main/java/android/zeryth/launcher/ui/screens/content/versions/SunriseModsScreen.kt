@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,9 +45,12 @@ import android.zeryth.launcher.ui.base.BaseScreen
 import android.zeryth.launcher.ui.androidText
 import android.zeryth.launcher.ui.components.AnimatedColumn
 import android.zeryth.launcher.ui.components.animated
+import android.zeryth.launcher.ui.components.rememberAnimatedContext
 import android.zeryth.launcher.ui.screens.NestedNavKey
 import android.zeryth.launcher.ui.screens.NormalNavKey
 import android.zeryth.launcher.ui.screens.TitledNavKey
+import android.zeryth.launcher.ui.screens.content.versions.layouts.RustEmptyPill
+import android.zeryth.launcher.ui.screens.content.versions.layouts.RustWarningBanner
 import android.zeryth.launcher.ui.screens.content.versions.layouts.VersionChunkBackground
 import android.zeryth.launcher.utils.logging.Logger
 import android.zeryth.launcher.viewmodel.ErrorViewModel
@@ -223,11 +227,19 @@ fun SunriseModsScreen(
         val pageProjects = filteredProjects.drop(page * pageSize).take(pageSize)
         val queryIsLink = searchQuery.trim().startsWith("https://")
 
+        val containerCtx = rememberAnimatedContext(isVisible = isVisible)
+        VersionChunkBackground(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(all = 12.dp)
+                .animated(containerCtx),
+            paddingValues = PaddingValues(4.dp)
+        ) {
         AnimatedColumn(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(all = 12.dp),
+                .padding(all = 4.dp),
             isVisible = isVisible
         ) {
             AnimatedItem { ctx ->
@@ -350,11 +362,7 @@ fun SunriseModsScreen(
                             style = MaterialTheme.typography.labelLarge
                         )
                         if (installed.isEmpty()) {
-                            Text(
-                                modifier = Modifier.padding(all = 8.dp),
-                                text = stringResource(R.string.rust_mods_empty),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                            RustEmptyPill(text = stringResource(R.string.rust_mods_empty))
                         }
                     }
                 }
@@ -420,15 +428,20 @@ fun SunriseModsScreen(
 
             if (registryError != null) {
                 AnimatedItem { ctx ->
+                    RustWarningBanner(
+                        modifier = Modifier.animated(ctx),
+                        text = registryError ?: ""
+                    )
+                }
+            }
+
+            if (registry != null && pageProjects.isEmpty()) {
+                AnimatedItem { ctx ->
                     VersionChunkBackground(
                         modifier = Modifier.animated(ctx),
                         paddingValues = PaddingValues(all = 8.dp)
                     ) {
-                        Text(
-                            modifier = Modifier.padding(all = 8.dp),
-                            text = registryError ?: "",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        RustEmptyPill(text = stringResource(R.string.rust_mods_no_results))
                     }
                 }
             }
@@ -547,6 +560,8 @@ fun SunriseModsScreen(
                 }
             }
         }
+
+        } // VersionChunkBackground container
 
         detailProject?.let { project ->
             AlertDialog(

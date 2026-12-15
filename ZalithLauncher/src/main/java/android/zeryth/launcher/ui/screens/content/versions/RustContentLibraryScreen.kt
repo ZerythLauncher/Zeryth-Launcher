@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -35,9 +36,11 @@ import android.zeryth.launcher.ui.base.BaseScreen
 import android.zeryth.launcher.ui.androidText
 import android.zeryth.launcher.ui.components.AnimatedColumn
 import android.zeryth.launcher.ui.components.animated
+import android.zeryth.launcher.ui.components.rememberAnimatedContext
 import android.zeryth.launcher.ui.screens.NestedNavKey
 import android.zeryth.launcher.ui.screens.NormalNavKey
 import android.zeryth.launcher.ui.screens.TitledNavKey
+import android.zeryth.launcher.ui.screens.content.versions.layouts.RustEmptyPill
 import android.zeryth.launcher.ui.screens.content.versions.layouts.VersionChunkBackground
 import android.zeryth.launcher.utils.logging.Logger
 import android.zeryth.launcher.viewmodel.ErrorViewModel
@@ -159,11 +162,19 @@ fun RustContentLibraryScreen(
         val packCount = entries.count { it.kind == LibraryKind.PACK }
         val shaderCount = entries.count { it.kind == LibraryKind.SHADER }
 
+        val containerCtx = rememberAnimatedContext(isVisible = isVisible)
+        VersionChunkBackground(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(all = 12.dp)
+                .animated(containerCtx),
+            paddingValues = PaddingValues(4.dp)
+        ) {
         AnimatedColumn(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(all = 12.dp),
+                .padding(all = 4.dp),
             isVisible = isVisible
         ) {
             AnimatedItem { ctx ->
@@ -263,11 +274,7 @@ fun RustContentLibraryScreen(
                             }
                         }
                         if (entries.isEmpty()) {
-                            Text(
-                                modifier = Modifier.padding(all = 8.dp),
-                                text = stringResource(R.string.rust_library_empty_title),
-                                style = MaterialTheme.typography.titleSmall
-                            )
+                            RustEmptyPill(text = stringResource(R.string.rust_library_empty_title))
                             Text(
                                 modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
                                 text = stringResource(R.string.rust_library_empty_body),
@@ -331,6 +338,8 @@ fun RustContentLibraryScreen(
                 }
             }
         }
+
+        } // VersionChunkBackground container
 
         pendingDelete?.let { entry ->
             AlertDialog(
