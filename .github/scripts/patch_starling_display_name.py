@@ -79,6 +79,20 @@ for old, new in PHRASES:
             raise SystemExit(f"patch: phrase not found anywhere: {old!r} (pin drift?)")
         print(f"patch: already applied: {old!r}")
 
+# Embedded-launch fix: in the game process, backend::data_dir() falls
+# back to the private dir (initialize() is only called by the launcher
+# process), so onboarding/setup Config::load(private) resets the active
+# theme to defaults after start() set it from the real game folder.
+# Pointing the backend home at the routed storage folder in onStorage
+# makes every data_dir() load read the hosting launcher's game folder.
+repl(
+    CRATES / "sunrise-client/src/android_lib.rs",
+    "        sunrise_client::android::set_shared_folder(String::from(folder).into());",
+    "        let folder = String::from(folder);\n"
+    "        sunrise_client::android::set_shared_folder(folder.clone().into());\n"
+    "        sunrise_client::ha_launcher::backend::initialize(folder.into());",
+)
+
 # Language files: values only, keys untouched, credits keep attribution.
 lang_roots = [CRATES / "starling-platform/assets/lang"]
 for base in lang_roots:
