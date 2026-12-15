@@ -143,18 +143,56 @@ object RustEngineLauncher {
                 val configFile = File(engineHome, RustContentStore.LAUNCHER_CONFIG_FILE)
                 val cfg = RustContentStore.readLauncherConfig(engineHome)
                 var changed = false
+                // Repair legacy/incompatible fields: the engine parses the
+                // whole config with from_value().unwrap_or_default(), so one
+                // mistyped legacy field (e.g. from a Horizon-era config)
+                // silently resets everything, theme included, to defaults.
+                val validEnums = mapOf(
+                    "renderer" to setOf("vulkan", "open-gl", "vulkan-compatibility"),
+                    "orientation" to setOf(
+                        "landscape", "portrait", "reverse-landscape",
+                        "reverse-portrait", "auto"
+                    ),
+                    "input_host" to setOf("auto", "touch", "keyboard-mouse", "controller"),
+                    "onboarding" to setOf("unseen", "pending", "chosen", "complete")
+                )
+                for ((key, valid) in validEnums) {
+                    if (cfg.has(key) && cfg.optString(key) !in valid) {
+                        cfg.remove(key)
+                        changed = true
+                    }
+                }
+                for (key in listOf("profile", "ui_scale_percent", "worker_limit")) {
+                    if (cfg.has(key) && cfg.opt(key) !is Number) {
+                        cfg.remove(key)
+                        changed = true
+                    }
+                }
                 if (!configFile.isFile) {
                     cfg.put("open_directly", true)
                     changed = true
                 }
+                val themePreset = cfg.optJSONObject("theme")?.optString("preset")
+                val validPresets = setOf(
+                    "obsidian-violet", "cyber-cyan", "emerald-forest", "crimson-ember",
+                    "solar-gold", "sakura-rose", "daylight-frost", "custom"
+                )
+                if (!themePreset.isNullOrEmpty() && themePreset !in validPresets) {
+                    cfg.remove("theme")
+                    changed = true
+                }
                 val existingTheme = cfg.optJSONObject("theme")
-                // Untouched = no marker from us yet, and still on the
-                // engine's violet defaults (preset and/or accent).
+                // Untouched = no marker from us yet, and not deliberately
+                // themed: still on the violet preset and/or violet accent.
+                val deliberate = existingTheme != null &&
+                    existingTheme.optString("preset") != "obsidian-violet" &&
+                    !existingTheme.optString("preset").isNullOrEmpty() &&
+                    !existingTheme.optString("custom_accent_hex", "#9A7BFF")
+                        .equals("#9A7BFF", ignoreCase = true) &&
+                    !existingTheme.optString("custom_accent_hex", "#9A7BFF")
+                        .equals("#C7C6C6", ignoreCase = true)
                 val untouchedDefault = existingTheme == null ||
-                    (!existingTheme.optBoolean("_zeryth_theme_default", false) &&
-                        (existingTheme.optString("preset", "obsidian-violet") == "obsidian-violet" ||
-                            existingTheme.optString("custom_accent_hex", "#9A7BFF")
-                                .equals("#9A7BFF", ignoreCase = true)))
+                    (!existingTheme.optBoolean("_zeryth_theme_default", false) && !deliberate)
                 if (untouchedDefault) {
                     val theme = JSONObject()
                         .put("preset", "custom")
