@@ -118,25 +118,39 @@ if "pub fn open_zeryth_catalog" not in _android_text:
         encoding="utf-8",
     )
     print(f"patch: {_android_rs.relative_to(ROOT)}: open_zeryth_catalog inserted")
-repl(
-    CRATES / "sunrise-client-gameplay/src/game/starling/mod_catalog.rs",
-    "    pub(super) fn open_catalog_on(&mut self, shelf: Shelf) {\n"
-    "        self.client.catalog.shelf = shelf;\n"
-    "        self.open_catalog();\n"
-    "    }",
-    "    pub(super) fn open_catalog_on(&mut self, shelf: Shelf) {\n"
-    "        // Zeryth integration: on Android the Catalog button hands off\n"
-    "        // to the hosting launcher's store instead of this screen.\n"
-    "        #[cfg(target_os = \"android\")]\n"
-    "        {\n"
-    "            self.client.catalog.shelf = shelf;\n"
-    "            sunrise_client::android::open_zeryth_catalog();\n"
-    "            return;\n"
-    "        }\n"
-    "        self.client.catalog.shelf = shelf;\n"
-    "        self.open_catalog();\n"
-    "    }",
-)
+# Presence-guarded: staging may reformat the already-patched block, so
+# match on the call site name rather than the exact replacement text.
+_mod_catalog = CRATES / "sunrise-client-gameplay/src/game/starling/mod_catalog.rs"
+_mod_catalog_text = _mod_catalog.read_text(encoding="utf-8")
+if "open_zeryth_catalog()" not in _mod_catalog_text:
+    _old_block = (
+        "    pub(super) fn open_catalog_on(&mut self, shelf: Shelf) {\n"
+        "        self.client.catalog.shelf = shelf;\n"
+        "        self.open_catalog();\n"
+        "    }"
+    )
+    if _old_block not in _mod_catalog_text:
+        raise SystemExit(f"patch: open_catalog_on anchor not found in {_mod_catalog} (pin drift?)")
+    _mod_catalog.write_text(
+        _mod_catalog_text.replace(
+            _old_block,
+            "    pub(super) fn open_catalog_on(&mut self, shelf: Shelf) {\n"
+            "        // Zeryth integration: on Android the Catalog button hands off\n"
+            "        // to the hosting launcher's store instead of this screen.\n"
+            "        #[cfg(target_os = \"android\")]\n"
+            "        {\n"
+            "            self.client.catalog.shelf = shelf;\n"
+            "            sunrise_client::android::open_zeryth_catalog();\n"
+            "            return;\n"
+            "        }\n"
+            "        self.client.catalog.shelf = shelf;\n"
+            "        self.open_catalog();\n"
+            "    }",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {_mod_catalog.relative_to(ROOT)}: open_catalog_on redirected")
 
 # Language files: values only, keys untouched, credits keep attribution.
 lang_roots = [CRATES / "starling-platform/assets/lang"]
