@@ -106,7 +106,7 @@ object RustContentStore {
                     val id = json?.optString("id")?.takeIf { it.isNotBlank() } ?: tomlField(t, "id")
                     val name = json?.optString("name")?.takeIf { it.isNotBlank() } ?: tomlField(t, "name")
                     val version = json?.optString("version")?.takeIf { it.isNotBlank() } ?: tomlField(t, "version") ?: ""
-                    Triple(
+                    Pair(
                         Triple(id ?: "", name ?: "", version),
                         t.contains("[native]")
                     )
@@ -114,7 +114,7 @@ object RustContentStore {
             }
         }.getOrNull()
         val stem = entry.name.substringBeforeLast('.', entry.name)
-        val (fields, native) = if (fromZip != null) fromZip else Triple(Triple("", "", ""), false)
+        val (fields, native) = if (fromZip != null) fromZip else Pair(Triple("", "", ""), false)
         val (id, name, version) = fields
         return Triple(
             Triple(id.ifBlank { stem }, name.ifBlank { id.ifBlank { stem } }, version),
