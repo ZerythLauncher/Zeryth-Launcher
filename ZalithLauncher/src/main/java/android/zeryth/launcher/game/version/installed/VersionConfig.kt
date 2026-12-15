@@ -117,7 +117,7 @@ class VersionConfig(
     @SerializedName("rustEngine")
     var rustEngine: Boolean = false
     /**
-     * 本实例选择的 Rust 引擎原生模组构建键（files/native/<key>，见 NativeModsManagerScreen）；
+     * 本实例选择的 Rust 引擎原生模组构建键（files/native/<key>）；
      * 空 = 不改引擎全局选择（files/native/current 保持原样）。
      */
     @SerializedName("nativeModBuild")

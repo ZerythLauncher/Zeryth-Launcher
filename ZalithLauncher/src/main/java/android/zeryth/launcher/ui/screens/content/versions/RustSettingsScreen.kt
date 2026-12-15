@@ -7,14 +7,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
@@ -34,13 +36,18 @@ import android.zeryth.launcher.game.rustengine.RustEngineLauncher
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.ui.base.BaseScreen
-import android.zeryth.launcher.ui.components.AnimatedColumn
 import android.zeryth.launcher.ui.components.CardTitleLayout
 import android.zeryth.launcher.ui.components.animated
 import android.zeryth.launcher.ui.components.rememberAnimatedContext
 import android.zeryth.launcher.ui.screens.NestedNavKey
 import android.zeryth.launcher.ui.screens.NormalNavKey
 import android.zeryth.launcher.ui.screens.TitledNavKey
+import android.zeryth.launcher.ui.screens.content.settings.layouts.CardPosition
+import android.zeryth.launcher.ui.screens.content.settings.layouts.IntSliderSettingsCard
+import android.zeryth.launcher.ui.screens.content.settings.layouts.ListSettingsCard
+import android.zeryth.launcher.ui.screens.content.settings.layouts.SettingsCard
+import android.zeryth.launcher.ui.screens.content.settings.layouts.SettingsCardColumn
+import android.zeryth.launcher.ui.screens.content.settings.layouts.SwitchSettingsCard
 import android.zeryth.launcher.ui.screens.content.versions.layouts.VersionChunkBackground
 import android.zeryth.launcher.viewmodel.EventViewModel
 import kotlinx.coroutines.Dispatchers
@@ -53,12 +60,20 @@ private enum class RustSettingsCategory {
     OVERVIEW, VIDEO, LAUNCHER, CONTROLS, EXPERIMENTAL, DIAGNOSTICS, ACCOUNT
 }
 
+private fun cardPosition(index: Int, count: Int): CardPosition = when {
+    count <= 1 -> CardPosition.Single
+    index == 0 -> CardPosition.Top
+    index == count - 1 -> CardPosition.Bottom
+    else -> CardPosition.Middle
+}
+
 /**
- * The Sunrise launcher's "Settings" page inside Zeryth's version manager:
- * Video/Controls edit the instance's `options.txt`, Launcher/Theme/
- * Experimental edit `android-launcher.json` (the engine's `catalog::Config`,
- * unknown keys preserved), Diagnostics reports device/engine facts, and
- * Account reflects the federated Zeryth account the engine launches with.
+ * Engine settings for Rust instances, built with the exact same elements as
+ * the Java version settings (see VersionConfigScreen): SettingsCardColumn of
+ * SwitchSettingsCard / IntSliderSettingsCard / ListSettingsCard inside the
+ * rounded VersionChunkBackground container with a CardTitleLayout header.
+ * Video/Controls edit `options.txt`; Launcher/Experimental edit
+ * `android-launcher.json` (unknown keys preserved).
  */
 @Composable
 fun RustSettingsScreen(
@@ -123,707 +138,535 @@ fun RustSettingsScreen(
         ),
         Triple(NormalNavKey.Versions.RustSettings, versionsScreenKey, false)
     ) { isVisible ->
-        // Reference so config edits recompose.
         val tick = configTick
+        val ctx = rememberAnimatedContext(isVisible = isVisible)
 
-        val containerCtx = rememberAnimatedContext(isVisible = isVisible)
         VersionChunkBackground(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(all = 12.dp)
-                .animated(containerCtx),
+                .animated(ctx),
             paddingValues = PaddingValues()
         ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            CardTitleLayout(
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                FlowRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp)
-                        .padding(top = 4.dp, bottom = 8.dp)
+            Column(modifier = Modifier.fillMaxSize()) {
+                CardTitleLayout(
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (category != RustSettingsCategory.OVERVIEW) {
-                        OutlinedButton(
-                            modifier = Modifier.padding(end = 12.dp),
-                            onClick = { category = RustSettingsCategory.OVERVIEW }
-                        ) {
-                            Text(text = stringResource(R.string.rust_settings_back))
-                        }
-                    }
-                    Text(
-                        text = stringResource(
-                            when (category) {
-                                RustSettingsCategory.OVERVIEW -> R.string.rust_settings_title
-                                RustSettingsCategory.VIDEO -> R.string.rust_settings_video
-                                RustSettingsCategory.LAUNCHER -> R.string.rust_settings_launcher
-                                RustSettingsCategory.CONTROLS -> R.string.rust_settings_controls
-                                RustSettingsCategory.EXPERIMENTAL -> R.string.rust_settings_experimental
-                                RustSettingsCategory.DIAGNOSTICS -> R.string.rust_settings_diagnostics
-                                RustSettingsCategory.ACCOUNT -> R.string.rust_settings_account
-                            }
-                        ),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-            }
-        AnimatedColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(all = 4.dp),
-            isVisible = isVisible
-        ) {
-
-            when (category) {
-                RustSettingsCategory.OVERVIEW -> {
-                    val cards = listOf(
-                        RustSettingsCategory.VIDEO to (R.string.rust_settings_video to R.string.rust_settings_video_desc),
-                        RustSettingsCategory.LAUNCHER to (R.string.rust_settings_launcher to R.string.rust_settings_launcher_desc),
-                        RustSettingsCategory.CONTROLS to (R.string.rust_settings_controls to R.string.rust_settings_controls_desc),
-                        RustSettingsCategory.EXPERIMENTAL to (R.string.rust_settings_experimental to R.string.rust_settings_experimental_desc),
-                        RustSettingsCategory.DIAGNOSTICS to (R.string.rust_settings_diagnostics to R.string.rust_settings_diagnostics_desc),
-                        RustSettingsCategory.ACCOUNT to (R.string.rust_settings_account to R.string.rust_settings_account_desc)
-                    )
-                    cards.forEach { (cat, texts) ->
-                        AnimatedItem { ctx ->
-                            VersionChunkBackground(
-                                modifier = Modifier.animated(ctx),
-                                paddingValues = PaddingValues(all = 8.dp)
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp)
+                            .padding(top = 4.dp, bottom = 8.dp)
+                    ) {
+                        if (category != RustSettingsCategory.OVERVIEW) {
+                            OutlinedButton(
+                                modifier = Modifier.padding(end = 12.dp),
+                                onClick = { category = RustSettingsCategory.OVERVIEW }
                             ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                                ) {
-                                    Text(
-                                        modifier = Modifier.padding(horizontal = 8.dp),
-                                        text = stringResource(texts.first),
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        modifier = Modifier.padding(horizontal = 8.dp),
-                                        text = stringResource(texts.second),
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                    FlowRow(
-                                        modifier = Modifier.padding(
-                                            start = 8.dp, top = 8.dp, end = 8.dp, bottom = 4.dp
-                                        )
-                                    ) {
-                                        OutlinedButton(onClick = { category = cat }) {
-                                            Text(text = stringResource(texts.first))
+                                Text(text = stringResource(R.string.rust_settings_back))
+                            }
+                        }
+                        Text(
+                            text = stringResource(
+                                when (category) {
+                                    RustSettingsCategory.OVERVIEW -> R.string.rust_settings_title
+                                    RustSettingsCategory.VIDEO -> R.string.rust_settings_video
+                                    RustSettingsCategory.LAUNCHER -> R.string.rust_settings_launcher
+                                    RustSettingsCategory.CONTROLS -> R.string.rust_settings_controls
+                                    RustSettingsCategory.EXPERIMENTAL -> R.string.rust_settings_experimental
+                                    RustSettingsCategory.DIAGNOSTICS -> R.string.rust_settings_diagnostics
+                                    RustSettingsCategory.ACCOUNT -> R.string.rust_settings_account
+                                }
+                            ),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(all = 12.dp)
+                ) {
+                    when (category) {
+                        RustSettingsCategory.OVERVIEW -> {
+                            val cards = listOf(
+                                RustSettingsCategory.VIDEO to (R.string.rust_settings_video to R.string.rust_settings_video_desc),
+                                RustSettingsCategory.LAUNCHER to (R.string.rust_settings_launcher to R.string.rust_settings_launcher_desc),
+                                RustSettingsCategory.CONTROLS to (R.string.rust_settings_controls to R.string.rust_settings_controls_desc),
+                                RustSettingsCategory.EXPERIMENTAL to (R.string.rust_settings_experimental to R.string.rust_settings_experimental_desc),
+                                RustSettingsCategory.DIAGNOSTICS to (R.string.rust_settings_diagnostics to R.string.rust_settings_diagnostics_desc),
+                                RustSettingsCategory.ACCOUNT to (R.string.rust_settings_account to R.string.rust_settings_account_desc)
+                            )
+                            SettingsCardColumn {
+                                cards.forEachIndexed { index, (cat, texts) ->
+                                    SettingsCard(
+                                        position = cardPosition(index, cards.size),
+                                        title = stringResource(texts.first),
+                                        summary = stringResource(texts.second),
+                                        onClick = { category = cat },
+                                        trailingIcon = {
+                                            Icon(
+                                                modifier = Modifier.size(34.dp),
+                                                painter = painterResource(R.drawable.ic_arrow_right_rounded),
+                                                contentDescription = null
+                                            )
                                         }
-                                    }
+                                    )
                                 }
                             }
                         }
-                    }
-                }
 
-                RustSettingsCategory.VIDEO -> {
-                    AnimatedItem { ctx ->
-                        VersionChunkBackground(
-                            modifier = Modifier.animated(ctx),
-                            paddingValues = PaddingValues(all = 8.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                            ) {
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    text = stringResource(R.string.rust_settings_video),
-                                    style = MaterialTheme.typography.labelLarge
+                        RustSettingsCategory.VIDEO -> {
+                            SettingsCardColumn {
+                                IntSliderSettingsCard(
+                                    value = optInt("renderDistance", 12).coerceIn(2, 32),
+                                    title = stringResource(R.string.rust_settings_render_distance),
+                                    position = CardPosition.Top,
+                                    valueRange = 2f..32f,
+                                    onValueChange = { putOption("renderDistance", it.toString()) }
                                 )
-                                SettingsStepperRow(
-                                    label = stringResource(R.string.rust_settings_render_distance),
-                                    valueText = stringResource(
-                                        R.string.rust_settings_chunks,
-                                        optInt("renderDistance", 12).coerceIn(2, 32)
-                                    ),
-                                    onMinus = {
-                                        putOption(
-                                            "renderDistance",
-                                            (optInt("renderDistance", 12) - 1).coerceIn(2, 32).toString()
-                                        )
+                                IntSliderSettingsCard(
+                                    value = optInt("simulationDistance", 12).coerceIn(2, 32),
+                                    title = stringResource(R.string.rust_settings_simulation_distance),
+                                    position = CardPosition.Middle,
+                                    valueRange = 2f..32f,
+                                    onValueChange = { putOption("simulationDistance", it.toString()) }
+                                )
+                                ListSettingsCard(
+                                    items = listOf("60", "120", "260"),
+                                    currentId = optInt("maxFps", 260).coerceAtMost(260).toString(),
+                                    defaultId = "260",
+                                    title = stringResource(R.string.rust_settings_max_fps),
+                                    position = CardPosition.Middle,
+                                    getItemText = { fps ->
+                                        if (fps == "260") stringResource(R.string.rust_settings_unlimited)
+                                        else "$fps FPS"
                                     },
-                                    onPlus = {
-                                        putOption(
-                                            "renderDistance",
-                                            (optInt("renderDistance", 12) + 1).coerceIn(2, 32).toString()
-                                        )
-                                    }
+                                    getItemId = { it },
+                                    onValueChange = { putOption("maxFps", it) }
                                 )
-                                SettingsStepperRow(
-                                    label = stringResource(R.string.rust_settings_simulation_distance),
-                                    valueText = stringResource(
-                                        R.string.rust_settings_chunks,
-                                        optInt("simulationDistance", 12).coerceIn(2, 32)
-                                    ),
-                                    onMinus = {
-                                        putOption(
-                                            "simulationDistance",
-                                            (optInt("simulationDistance", 12) - 1).coerceIn(2, 32).toString()
-                                        )
+                                ListSettingsCard(
+                                    items = listOf("fast", "fancy", "fabulous"),
+                                    currentId = options["graphicsPreset"] ?: "fancy",
+                                    defaultId = "fancy",
+                                    title = stringResource(R.string.rust_settings_graphics),
+                                    position = CardPosition.Middle,
+                                    getItemText = { it.replaceFirstChar { c -> c.uppercase() } },
+                                    getItemId = { it },
+                                    onValueChange = { putOption("graphicsPreset", it) }
+                                )
+                                ListSettingsCard(
+                                    items = listOf("0", "1", "2"),
+                                    currentId = optInt("particles", 0).toString(),
+                                    defaultId = "0",
+                                    title = stringResource(R.string.rust_settings_particles),
+                                    position = CardPosition.Middle,
+                                    getItemText = { p ->
+                                        listOf("All", "Decreased", "Minimal")[p.toIntOrNull() ?: 0]
                                     },
-                                    onPlus = {
-                                        putOption(
-                                            "simulationDistance",
-                                            (optInt("simulationDistance", 12) + 1).coerceIn(2, 32).toString()
-                                        )
-                                    }
+                                    getItemId = { it },
+                                    onValueChange = { putOption("particles", it) }
                                 )
-                                val fpsValues = listOf(60, 120, 260)
-                                val fps = optInt("maxFps", 260)
-                                SettingsCycleRow(
-                                    label = stringResource(R.string.rust_settings_max_fps),
-                                    valueText = if (fps >= 260) {
-                                        stringResource(R.string.rust_settings_unlimited)
-                                    } else {
-                                        "$fps FPS"
+                                ListSettingsCard(
+                                    items = listOf("false", "fast", "true"),
+                                    currentId = options["renderClouds"] ?: "true",
+                                    defaultId = "true",
+                                    title = stringResource(R.string.rust_settings_clouds),
+                                    position = CardPosition.Middle,
+                                    getItemText = { c ->
+                                        when (c) {
+                                            "false" -> "Off"
+                                            "fast" -> "Fast"
+                                            else -> "Fancy"
+                                        }
                                     },
-                                    onClick = {
-                                        val next = fpsValues[(fpsValues.indexOf(fps.coerceAtMost(260))
-                                            .let { if (it < 0) 2 else it } + 1) % fpsValues.size]
-                                        putOption("maxFps", next.toString())
-                                    }
+                                    getItemId = { it },
+                                    onValueChange = { putOption("renderClouds", it) }
                                 )
-                                val presets = listOf("fast", "fancy", "fabulous")
-                                val preset = options["graphicsPreset"] ?: "fancy"
-                                SettingsCycleRow(
-                                    label = stringResource(R.string.rust_settings_graphics),
-                                    valueText = preset.replaceFirstChar { it.uppercase() },
-                                    onClick = {
-                                        val next = presets[(presets.indexOf(preset) + 1).mod(presets.size)]
-                                        putOption("graphicsPreset", next)
-                                    }
+                                IntSliderSettingsCard(
+                                    value = optInt("mipmapLevels", 4).coerceIn(0, 4),
+                                    title = stringResource(R.string.rust_settings_mipmap),
+                                    position = CardPosition.Middle,
+                                    valueRange = 0f..4f,
+                                    onValueChange = { putOption("mipmapLevels", it.toString()) }
                                 )
-                                val particles = optInt("particles", 0)
-                                SettingsCycleRow(
-                                    label = stringResource(R.string.rust_settings_particles),
-                                    valueText = listOf("All", "Decreased", "Minimal")[particles.coerceIn(0, 2)],
-                                    onClick = { putOption("particles", ((particles + 1) % 3).toString()) }
+                                ListSettingsCard(
+                                    items = listOf("0", "1", "2", "3", "4"),
+                                    currentId = optInt("guiScale", 0).toString(),
+                                    defaultId = "0",
+                                    title = stringResource(R.string.rust_settings_gui_scale),
+                                    position = CardPosition.Middle,
+                                    getItemText = { g -> if (g == "0") "Auto" else g },
+                                    getItemId = { it },
+                                    onValueChange = { putOption("guiScale", it) }
                                 )
-                                val cloudsValues = listOf("false", "fast", "true")
-                                val clouds = options["renderClouds"] ?: "true"
-                                SettingsCycleRow(
-                                    label = stringResource(R.string.rust_settings_clouds),
-                                    valueText = when (clouds) {
-                                        "false" -> "Off"
-                                        "fast" -> "Fast"
-                                        else -> "Fancy"
-                                    },
-                                    onClick = {
-                                        val next = cloudsValues[(cloudsValues.indexOf(clouds) + 1).mod(cloudsValues.size)]
-                                        putOption("renderClouds", next)
-                                    }
+                                IntSliderSettingsCard(
+                                    value = optInt("fov", 70).coerceIn(30, 110),
+                                    title = stringResource(R.string.rust_settings_fov),
+                                    position = CardPosition.Middle,
+                                    valueRange = 30f..110f,
+                                    onValueChange = { putOption("fov", it.toString()) }
                                 )
-                                SettingsStepperRow(
-                                    label = stringResource(R.string.rust_settings_mipmap),
-                                    valueText = optInt("mipmapLevels", 4).coerceIn(0, 4).toString(),
-                                    onMinus = {
-                                        putOption(
-                                            "mipmapLevels",
-                                            (optInt("mipmapLevels", 4) - 1).coerceIn(0, 4).toString()
-                                        )
-                                    },
-                                    onPlus = {
-                                        putOption(
-                                            "mipmapLevels",
-                                            (optInt("mipmapLevels", 4) + 1).coerceIn(0, 4).toString()
-                                        )
-                                    }
+                                IntSliderSettingsCard(
+                                    value = (optDouble("gamma", 0.5) * 100).toInt().coerceIn(0, 100),
+                                    title = stringResource(R.string.rust_settings_gamma),
+                                    position = CardPosition.Middle,
+                                    valueRange = 0f..100f,
+                                    valueText = { "%.1f".format(it / 100f) },
+                                    onValueChange = { putOption("gamma", "%.1f".format(it / 100f)) }
                                 )
-                                SettingsCycleRow(
-                                    label = stringResource(R.string.rust_settings_gui_scale),
-                                    valueText = optInt("guiScale", 0).toString(),
-                                    onClick = {
-                                        putOption("guiScale", ((optInt("guiScale", 0) + 1) % 5).toString())
-                                    }
-                                )
-                                SettingsStepperRow(
-                                    label = stringResource(R.string.rust_settings_fov),
-                                    valueText = optInt("fov", 70).coerceIn(30, 110).toString(),
-                                    onMinus = {
-                                        putOption("fov", (optInt("fov", 70) - 5).coerceIn(30, 110).toString())
-                                    },
-                                    onPlus = {
-                                        putOption("fov", (optInt("fov", 70) + 5).coerceIn(30, 110).toString())
-                                    }
-                                )
-                                SettingsStepperRow(
-                                    label = stringResource(R.string.rust_settings_gamma),
-                                    valueText = "%.1f".format(optDouble("gamma", 0.5)),
-                                    onMinus = {
-                                        putOption(
-                                            "gamma",
-                                            "%.1f".format((optDouble("gamma", 0.5) - 0.1).coerceIn(0.0, 1.0))
-                                        )
-                                    },
-                                    onPlus = {
-                                        putOption(
-                                            "gamma",
-                                            "%.1f".format((optDouble("gamma", 0.5) + 0.1).coerceIn(0.0, 1.0))
-                                        )
-                                    }
-                                )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_settings_vsync),
+                                SwitchSettingsCard(
                                     checked = optBool("enableVsync", true),
-                                    onChange = { putOption("enableVsync", it.toString()) }
+                                    onCheckedChange = { putOption("enableVsync", it.toString()) },
+                                    title = stringResource(R.string.rust_settings_vsync),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_settings_smooth_lighting),
+                                SwitchSettingsCard(
                                     checked = optBool("ao", true),
-                                    onChange = { putOption("ao", it.toString()) }
+                                    onCheckedChange = { putOption("ao", it.toString()) },
+                                    title = stringResource(R.string.rust_settings_smooth_lighting),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_settings_entity_shadows),
+                                SwitchSettingsCard(
                                     checked = optBool("entityShadows", true),
-                                    onChange = { putOption("entityShadows", it.toString()) }
+                                    onCheckedChange = { putOption("entityShadows", it.toString()) },
+                                    title = stringResource(R.string.rust_settings_entity_shadows),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_settings_vignette),
+                                SwitchSettingsCard(
                                     checked = optBool("vignette", true),
-                                    onChange = { putOption("vignette", it.toString()) }
+                                    onCheckedChange = { putOption("vignette", it.toString()) },
+                                    title = stringResource(R.string.rust_settings_vignette),
+                                    position = CardPosition.Bottom
                                 )
                             }
                         }
-                    }
-                }
 
-                RustSettingsCategory.LAUNCHER -> {
-                    AnimatedItem { ctx ->
-                        VersionChunkBackground(
-                            modifier = Modifier.animated(ctx),
-                            paddingValues = PaddingValues(all = 8.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                            ) {
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    text = stringResource(R.string.rust_settings_launcher),
-                                    style = MaterialTheme.typography.labelLarge
+                        RustSettingsCategory.LAUNCHER -> {
+                            SettingsCardColumn {
+                                ListSettingsCard(
+                                    items = listOf("vulkan-compatibility", "vulkan", "open-gl"),
+                                    currentId = cfgString("renderer", "vulkan-compatibility"),
+                                    defaultId = "vulkan-compatibility",
+                                    title = stringResource(R.string.rust_settings_renderer),
+                                    position = CardPosition.Top,
+                                    getItemText = { r ->
+                                        when (r) {
+                                            "vulkan" -> "Vulkan / GPU batching"
+                                            "open-gl" -> "OpenGL ES / experimental"
+                                            else -> "Vulkan / compatibility"
+                                        }
+                                    },
+                                    getItemId = { it },
+                                    onValueChange = { v -> putConfig { put("renderer", v) } }
                                 )
-                                val renderers = listOf(
-                                    "vulkan-compatibility" to "Vulkan / compatibility",
-                                    "vulkan" to "Vulkan / GPU batching",
-                                    "open-gl" to "OpenGL ES / experimental"
+                                ListSettingsCard(
+                                    items = listOf(
+                                        "landscape", "portrait", "reverse-landscape",
+                                        "reverse-portrait", "auto"
+                                    ),
+                                    currentId = cfgString("orientation", "landscape"),
+                                    defaultId = "landscape",
+                                    title = stringResource(R.string.rust_settings_orientation),
+                                    position = CardPosition.Middle,
+                                    getItemText = { it.replaceFirstChar { c -> c.uppercase() } },
+                                    getItemId = { it },
+                                    onValueChange = { v -> putConfig { put("orientation", v) } }
                                 )
-                                val renderer = cfgString("renderer", "vulkan-compatibility")
-                                SettingsCycleRow(
-                                    label = stringResource(R.string.rust_settings_renderer),
-                                    valueText = renderers.firstOrNull { it.first == renderer }?.second ?: renderer,
-                                    onClick = {
-                                        val next = renderers[(renderers.indexOfFirst { it.first == renderer } + 1)
-                                            .mod(renderers.size)].first
-                                        putConfig { put("renderer", next) }
-                                    }
-                                )
-                                val orientations = listOf(
-                                    "landscape", "portrait", "reverse-landscape",
-                                    "reverse-portrait", "auto"
-                                )
-                                val orientation = cfgString("orientation", "landscape")
-                                SettingsCycleRow(
-                                    label = stringResource(R.string.rust_settings_orientation),
-                                    valueText = orientation.replaceFirstChar { it.uppercase() },
-                                    onClick = {
-                                        val next = orientations[(orientations.indexOf(orientation) + 1)
-                                            .mod(orientations.size)]
-                                        putConfig { put("orientation", next) }
-                                    }
-                                )
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    text = stringResource(R.string.rust_settings_profile) +
-                                        ": " + launcherConfig.optInt("profile", 0),
-                                    style = MaterialTheme.typography.bodyMedium
+                                SettingsCard(
+                                    position = CardPosition.Middle,
+                                    title = stringResource(R.string.rust_settings_profile),
+                                    summary = launcherConfig.optInt("profile", 0).toString(),
+                                    onClick = {}
                                 )
                                 val uiScale = launcherConfig.optInt("ui_scale_percent", 0)
-                                SettingsStepperRow(
-                                    label = stringResource(R.string.rust_settings_ui_scale),
-                                    valueText = "${if (uiScale == 0) 100 else uiScale}%",
-                                    onMinus = {
-                                        val v = (if (uiScale == 0) 100 else uiScale) - 10
-                                        putConfig { put("ui_scale_percent", v.coerceIn(50, 200)) }
-                                    },
-                                    onPlus = {
-                                        val v = (if (uiScale == 0) 100 else uiScale) + 10
-                                        putConfig { put("ui_scale_percent", v.coerceIn(50, 200)) }
-                                    }
+                                IntSliderSettingsCard(
+                                    value = if (uiScale == 0) 100 else uiScale.coerceIn(50, 200),
+                                    title = stringResource(R.string.rust_settings_ui_scale),
+                                    position = CardPosition.Middle,
+                                    valueRange = 50f..200f,
+                                    suffix = "%",
+                                    onValueChange = { v -> putConfig { put("ui_scale_percent", v) } }
                                 )
                                 val theme = launcherConfig.optJSONObject("theme") ?: JSONObject()
-                                val presets = listOf(
-                                    "obsidian-violet", "cyber-cyan", "emerald-forest",
-                                    "crimson-ember", "solar-gold", "sakura-rose",
-                                    "daylight-frost", "custom"
-                                )
-                                val preset = theme.optString("preset", "obsidian-violet")
-                                SettingsCycleRow(
-                                    label = stringResource(R.string.rust_settings_theme_preset),
-                                    valueText = preset.replace('-', ' ')
-                                        .replaceFirstChar { it.uppercase() },
-                                    onClick = {
-                                        val next = presets[(presets.indexOf(preset) + 1).mod(presets.size)]
+                                ListSettingsCard(
+                                    items = listOf(
+                                        "obsidian-violet", "cyber-cyan", "emerald-forest",
+                                        "crimson-ember", "solar-gold", "sakura-rose",
+                                        "daylight-frost", "custom"
+                                    ),
+                                    currentId = theme.optString("preset", "obsidian-violet"),
+                                    defaultId = "obsidian-violet",
+                                    title = stringResource(R.string.rust_settings_theme_preset),
+                                    position = CardPosition.Middle,
+                                    getItemText = { it.replace('-', ' ').replaceFirstChar { c -> c.uppercase() } },
+                                    getItemId = { it },
+                                    onValueChange = { v ->
                                         putConfig {
                                             val t = optJSONObject("theme") ?: JSONObject()
-                                            t.put("preset", next)
+                                            t.put("preset", v)
                                             put("theme", t)
                                         }
                                     }
                                 )
-                                val appearances = listOf("dark", "light")
-                                val appearance = theme.optString("appearance", "dark")
-                                SettingsCycleRow(
-                                    label = stringResource(R.string.rust_settings_theme_appearance),
-                                    valueText = appearance.replaceFirstChar { it.uppercase() } + " Mode",
-                                    onClick = {
-                                        val next = appearances[(appearances.indexOf(appearance) + 1)
-                                            .mod(appearances.size)]
+                                ListSettingsCard(
+                                    items = listOf("dark", "light"),
+                                    currentId = theme.optString("appearance", "dark"),
+                                    defaultId = "dark",
+                                    title = stringResource(R.string.rust_settings_theme_appearance),
+                                    position = CardPosition.Middle,
+                                    getItemText = { it.replaceFirstChar { c -> c.uppercase() } + " Mode" },
+                                    getItemId = { it },
+                                    onValueChange = { v ->
                                         putConfig {
                                             val t = optJSONObject("theme") ?: JSONObject()
-                                            t.put("appearance", next)
+                                            t.put("appearance", v)
                                             put("theme", t)
                                         }
                                     }
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_settings_keypad),
+                                SwitchSettingsCard(
                                     checked = cfgBool("keypad_controls", false),
-                                    onChange = { putConfig { put("keypad_controls", it) } }
+                                    onCheckedChange = { v -> putConfig { put("keypad_controls", v) } },
+                                    title = stringResource(R.string.rust_settings_keypad),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_settings_record_performance),
+                                SwitchSettingsCard(
                                     checked = cfgBool("record_performance", false),
-                                    onChange = { putConfig { put("record_performance", it) } }
+                                    onCheckedChange = { v -> putConfig { put("record_performance", v) } },
+                                    title = stringResource(R.string.rust_settings_record_performance),
+                                    position = CardPosition.Middle
                                 )
                                 val workers = launcherConfig.optInt("worker_limit", 0)
-                                SettingsStepperRow(
-                                    label = stringResource(R.string.rust_settings_worker_limit),
-                                    valueText = if (workers == 0) "Auto" else workers.toString(),
-                                    onMinus = {
-                                        putConfig { put("worker_limit", (workers - 1).coerceAtLeast(0)) }
-                                    },
-                                    onPlus = {
-                                        putConfig { put("worker_limit", (workers + 1).coerceAtMost(16)) }
-                                    }
+                                IntSliderSettingsCard(
+                                    value = workers.coerceIn(0, 16),
+                                    title = stringResource(R.string.rust_settings_worker_limit),
+                                    position = CardPosition.Bottom,
+                                    valueRange = 0f..16f,
+                                    valueText = { if (it.toInt() == 0) "Auto" else it.toInt().toString() },
+                                    onValueChange = { v -> putConfig { put("worker_limit", v) } }
                                 )
                             }
                         }
-                    }
-                }
 
-                RustSettingsCategory.CONTROLS -> {
-                    AnimatedItem { ctx ->
-                        VersionChunkBackground(
-                            modifier = Modifier.animated(ctx),
-                            paddingValues = PaddingValues(all = 8.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                            ) {
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    text = stringResource(R.string.rust_settings_controls),
-                                    style = MaterialTheme.typography.labelLarge
+                        RustSettingsCategory.CONTROLS -> {
+                            SettingsCardColumn {
+                                IntSliderSettingsCard(
+                                    value = (optDouble("mouseSensitivity", 0.5) * 100).toInt().coerceIn(0, 100),
+                                    title = stringResource(R.string.rust_settings_sensitivity),
+                                    position = CardPosition.Top,
+                                    valueRange = 0f..100f,
+                                    suffix = "%",
+                                    valueText = { "${it.toInt()}%" },
+                                    onValueChange = { putOption("mouseSensitivity", "%.2f".format(it / 100f)) }
                                 )
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    text = stringResource(R.string.rust_settings_touch_note),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                val sensitivity = optDouble("mouseSensitivity", 0.5)
-                                SettingsStepperRow(
-                                    label = stringResource(R.string.rust_settings_sensitivity),
-                                    valueText = "${(sensitivity * 200).toInt()}%",
-                                    onMinus = {
-                                        putOption(
-                                            "mouseSensitivity",
-                                            "%.2f".format((sensitivity - 0.05).coerceIn(0.0, 1.0))
-                                        )
-                                    },
-                                    onPlus = {
-                                        putOption(
-                                            "mouseSensitivity",
-                                            "%.2f".format((sensitivity + 0.05).coerceIn(0.0, 1.0))
-                                        )
-                                    }
-                                )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_controls_toggle_crouch),
+                                SwitchSettingsCard(
                                     checked = optBool("toggleCrouch", false),
-                                    onChange = { putOption("toggleCrouch", it.toString()) }
+                                    onCheckedChange = { putOption("toggleCrouch", it.toString()) },
+                                    title = stringResource(R.string.rust_controls_toggle_crouch),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_controls_toggle_sprint),
+                                SwitchSettingsCard(
                                     checked = optBool("toggleSprint", false),
-                                    onChange = { putOption("toggleSprint", it.toString()) }
+                                    onCheckedChange = { putOption("toggleSprint", it.toString()) },
+                                    title = stringResource(R.string.rust_controls_toggle_sprint),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_controls_toggle_attack),
+                                SwitchSettingsCard(
                                     checked = optBool("toggleAttack", false),
-                                    onChange = { putOption("toggleAttack", it.toString()) }
+                                    onCheckedChange = { putOption("toggleAttack", it.toString()) },
+                                    title = stringResource(R.string.rust_controls_toggle_attack),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_controls_toggle_use),
+                                SwitchSettingsCard(
                                     checked = optBool("toggleUse", false),
-                                    onChange = { putOption("toggleUse", it.toString()) }
+                                    onCheckedChange = { putOption("toggleUse", it.toString()) },
+                                    title = stringResource(R.string.rust_controls_toggle_use),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_controls_auto_jump),
+                                SwitchSettingsCard(
                                     checked = optBool("autoJump", false),
-                                    onChange = { putOption("autoJump", it.toString()) }
+                                    onCheckedChange = { putOption("autoJump", it.toString()) },
+                                    title = stringResource(R.string.rust_controls_auto_jump),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_controls_invert_y),
+                                SwitchSettingsCard(
                                     checked = optBool("invertYMouse", false),
-                                    onChange = { putOption("invertYMouse", it.toString()) }
+                                    onCheckedChange = { putOption("invertYMouse", it.toString()) },
+                                    title = stringResource(R.string.rust_controls_invert_y),
+                                    position = CardPosition.Bottom
                                 )
                             }
                         }
-                    }
-                }
 
-                RustSettingsCategory.EXPERIMENTAL -> {
-                    AnimatedItem { ctx ->
-                        VersionChunkBackground(
-                            modifier = Modifier.animated(ctx),
-                            paddingValues = PaddingValues(all = 8.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                            ) {
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    text = stringResource(R.string.rust_settings_experimental),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_exp_leaf_culling),
+                        RustSettingsCategory.EXPERIMENTAL -> {
+                            SettingsCardColumn {
+                                SwitchSettingsCard(
                                     checked = cfgBool("experimental_leaf_culling", false),
-                                    onChange = { putConfig { put("experimental_leaf_culling", it) } }
+                                    onCheckedChange = { v -> putConfig { put("experimental_leaf_culling", v) } },
+                                    title = stringResource(R.string.rust_exp_leaf_culling),
+                                    position = CardPosition.Top
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_exp_super_perf),
+                                SwitchSettingsCard(
                                     checked = cfgBool("super_perf_mode", false),
-                                    onChange = { putConfig { put("super_perf_mode", it) } }
+                                    onCheckedChange = { v -> putConfig { put("super_perf_mode", v) } },
+                                    title = stringResource(R.string.rust_exp_super_perf),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_exp_battery_perf),
+                                SwitchSettingsCard(
                                     checked = cfgBool("battery_perf_mode", false),
-                                    onChange = { putConfig { put("battery_perf_mode", it) } }
+                                    onCheckedChange = { v -> putConfig { put("battery_perf_mode", v) } },
+                                    title = stringResource(R.string.rust_exp_battery_perf),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_exp_max_fps_mode),
+                                SwitchSettingsCard(
                                     checked = cfgBool("max_fps_mode", false),
-                                    onChange = { putConfig { put("max_fps_mode", it) } }
+                                    onCheckedChange = { v -> putConfig { put("max_fps_mode", v) } },
+                                    title = stringResource(R.string.rust_exp_max_fps_mode),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_exp_fast_chunk_upload),
+                                SwitchSettingsCard(
                                     checked = cfgBool("fast_chunk_upload", true),
-                                    onChange = { putConfig { put("fast_chunk_upload", it) } }
+                                    onCheckedChange = { v -> putConfig { put("fast_chunk_upload", v) } },
+                                    title = stringResource(R.string.rust_exp_fast_chunk_upload),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_exp_disable_launcher_anim),
+                                SwitchSettingsCard(
                                     checked = cfgBool("disable_launcher_animations", false),
-                                    onChange = { putConfig { put("disable_launcher_animations", it) } }
+                                    onCheckedChange = { v -> putConfig { put("disable_launcher_animations", v) } },
+                                    title = stringResource(R.string.rust_exp_disable_launcher_anim),
+                                    position = CardPosition.Middle
                                 )
-                                SettingsToggleRow(
-                                    label = stringResource(R.string.rust_exp_disable_game_anim),
+                                SwitchSettingsCard(
                                     checked = cfgBool("disable_game_animations", false),
-                                    onChange = { putConfig { put("disable_game_animations", it) } }
+                                    onCheckedChange = { v -> putConfig { put("disable_game_animations", v) } },
+                                    title = stringResource(R.string.rust_exp_disable_game_anim),
+                                    position = CardPosition.Bottom
                                 )
                             }
                         }
-                    }
-                }
 
-                RustSettingsCategory.DIAGNOSTICS -> {
-                    AnimatedItem { ctx ->
-                        VersionChunkBackground(
-                            modifier = Modifier.animated(ctx),
-                            paddingValues = PaddingValues(all = 8.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                            ) {
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    text = stringResource(R.string.rust_settings_diagnostics),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                                val metrics = context.resources.displayMetrics
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    text = stringResource(R.string.rust_diag_device) + ": " +
-                                        "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · " +
+                        RustSettingsCategory.DIAGNOSTICS -> {
+                            val metrics = context.resources.displayMetrics
+                            SettingsCardColumn {
+                                SettingsCard(
+                                    position = CardPosition.Top,
+                                    title = stringResource(R.string.rust_diag_device),
+                                    summary = "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · " +
                                         "${metrics.widthPixels}×${metrics.heightPixels}",
-                                    style = MaterialTheme.typography.bodyMedium
+                                    onClick = {}
                                 )
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    text = stringResource(R.string.rust_diag_vulkan) + ": " +
-                                        stringResource(
-                                            if (RustEngineLauncher.supportsVulkan(context))
-                                                R.string.rust_diag_yes else R.string.rust_diag_no
-                                        ),
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    text = stringResource(R.string.rust_diag_game_folder) + ": " +
-                                        gameHome.absolutePath,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                FlowRow(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                                    OutlinedButton(
-                                        modifier = Modifier.padding(end = 12.dp),
-                                        onClick = {
-                                            eventViewModel.sendEvent(
-                                                EventViewModel.Event.OpenFileManager(
-                                                    rootPath = gameHome.absolutePath,
-                                                    currentPath = gameHome.absolutePath
-                                                )
-                                            )
+                                SettingsCard(
+                                    position = CardPosition.Middle,
+                                    title = stringResource(R.string.rust_diag_vulkan),
+                                    summary = stringResource(
+                                        if (RustEngineLauncher.supportsVulkan(context)) {
+                                            R.string.rust_diag_yes
+                                        } else {
+                                            R.string.rust_diag_no
                                         }
-                                    ) {
-                                        Text(text = stringResource(R.string.rust_diag_open_folder))
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            val logs = PathManager.getLauncherLogsDir(context)
-                                            eventViewModel.sendEvent(
-                                                EventViewModel.Event.OpenFileManager(
-                                                    rootPath = logs.absolutePath,
-                                                    currentPath = logs.absolutePath
-                                                )
+                                    ),
+                                    onClick = {}
+                                )
+                                SettingsCard(
+                                    position = CardPosition.Middle,
+                                    title = stringResource(R.string.rust_diag_open_folder),
+                                    summary = gameHome.absolutePath,
+                                    onClick = {
+                                        eventViewModel.sendEvent(
+                                            EventViewModel.Event.OpenFileManager(
+                                                rootPath = gameHome.absolutePath,
+                                                currentPath = gameHome.absolutePath
                                             )
-                                        }
-                                    ) {
-                                        Text(text = stringResource(R.string.rust_diag_open_logs))
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            modifier = Modifier.size(34.dp),
+                                            painter = painterResource(R.drawable.ic_arrow_right_rounded),
+                                            contentDescription = null
+                                        )
                                     }
-                                }
+                                )
+                                SettingsCard(
+                                    position = CardPosition.Bottom,
+                                    title = stringResource(R.string.rust_diag_open_logs),
+                                    onClick = {
+                                        val logs = PathManager.getLauncherLogsDir(context)
+                                        eventViewModel.sendEvent(
+                                            EventViewModel.Event.OpenFileManager(
+                                                rootPath = logs.absolutePath,
+                                                currentPath = logs.absolutePath
+                                            )
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            modifier = Modifier.size(34.dp),
+                                            painter = painterResource(R.drawable.ic_arrow_right_rounded),
+                                            contentDescription = null
+                                        )
+                                    }
+                                )
                             }
                         }
-                    }
-                }
 
-                RustSettingsCategory.ACCOUNT -> {
-                    AnimatedItem { ctx ->
-                        VersionChunkBackground(
-                            modifier = Modifier.animated(ctx),
-                            paddingValues = PaddingValues(all = 8.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
-                            ) {
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    text = stringResource(R.string.rust_settings_account),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                                val account = currentAccount
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    text = stringResource(R.string.rust_account_current) + ": " +
-                                        (account?.username ?: "Steve") +
+                        RustSettingsCategory.ACCOUNT -> {
+                            val account = currentAccount
+                            val engineProfile = remember(account?.username, tick) {
+                                runCatching {
+                                    val index = File(context.filesDir, "accounts/accounts.json")
+                                    if (!index.isFile) {
+                                        null
+                                    } else {
+                                        val json = JSONObject(index.readText())
+                                        val arr = json.optJSONArray("accounts") ?: return@runCatching null
+                                        val selected = json.optString("selected")
+                                        var found: String? = null
+                                        for (i in 0 until arr.length()) {
+                                            val e = arr.optJSONObject(i) ?: continue
+                                            val name = e.optString("name")
+                                            val provider = e.optString("provider")
+                                            val uuid = e.optString("uuid")
+                                            val key = if (provider == "ely") "ely$uuid" else uuid
+                                            if (name == account?.username || key == selected) {
+                                                found = "$name ($provider)"
+                                            }
+                                        }
+                                        found
+                                    }
+                                }.getOrNull()
+                            }
+                            SettingsCardColumn {
+                                SettingsCard(
+                                    position = CardPosition.Top,
+                                    title = stringResource(R.string.rust_account_current),
+                                    summary = (account?.username ?: "Steve") +
                                         if (account != null && account.isMicrosoftAccount()) " (Microsoft)"
                                         else if (account != null && !account.isLocalAccount()) " (Ely)"
                                         else " (Offline)",
-                                    style = MaterialTheme.typography.bodyMedium
+                                    onClick = {}
                                 )
-                                val engineProfile = remember(account?.username, tick) {
-                                    runCatching {
-                                        val index = File(context.filesDir, "accounts/accounts.json")
-                                        if (!index.isFile) {
-                                            null
-                                        } else {
-                                            val json = JSONObject(index.readText())
-                                            val arr = json.optJSONArray("accounts") ?: return@runCatching null
-                                            val selected = json.optString("selected")
-                                            var found: String? = null
-                                            for (i in 0 until arr.length()) {
-                                                val e = arr.optJSONObject(i) ?: continue
-                                                val name = e.optString("name")
-                                                val provider = e.optString("provider")
-                                                val uuid = e.optString("uuid")
-                                                val key = if (provider == "ely") "ely$uuid" else uuid
-                                                if (name == account?.username || key == selected) {
-                                                    found = "$name ($provider)"
-                                                }
-                                            }
-                                            found
-                                        }
-                                    }.getOrNull()
-                                }
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    text = stringResource(R.string.rust_account_engine_profile) + ": " +
-                                        (engineProfile ?: stringResource(R.string.rust_account_engine_none)),
-                                    style = MaterialTheme.typography.bodyMedium
+                                SettingsCard(
+                                    position = CardPosition.Middle,
+                                    title = stringResource(R.string.rust_account_engine_profile),
+                                    summary = engineProfile
+                                        ?: stringResource(R.string.rust_account_engine_none),
+                                    onClick = {}
                                 )
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    text = stringResource(R.string.rust_account_manage_note),
-                                    style = MaterialTheme.typography.bodySmall
+                                SettingsCard(
+                                    position = CardPosition.Bottom,
+                                    title = stringResource(R.string.rust_account_manage_note),
+                                    onClick = {}
                                 )
                             }
                         }
                     }
                 }
             }
-        }
-        }
-        } // Column + VersionChunkBackground container
-    }
-}
-
-@Composable
-private fun SettingsToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    FlowRow(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-        Text(
-            modifier = Modifier.padding(end = 12.dp),
-            text = label,
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-@Composable
-private fun SettingsStepperRow(
-    label: String,
-    valueText: String,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit
-) {
-    FlowRow(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-        Text(
-            modifier = Modifier.padding(end = 12.dp),
-            text = "$label: $valueText",
-            style = MaterialTheme.typography.bodyMedium
-        )
-        OutlinedButton(modifier = Modifier.padding(end = 8.dp), onClick = onMinus) {
-            Text(text = "−")
-        }
-        OutlinedButton(onClick = onPlus) {
-            Text(text = "+")
-        }
-    }
-}
-
-@Composable
-private fun SettingsCycleRow(label: String, valueText: String, onClick: () -> Unit) {
-    FlowRow(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-        Text(
-            modifier = Modifier.padding(end = 12.dp),
-            text = "$label: $valueText",
-            style = MaterialTheme.typography.bodyMedium
-        )
-        OutlinedButton(onClick = onClick) {
-            Text(text = "›")
         }
     }
 }

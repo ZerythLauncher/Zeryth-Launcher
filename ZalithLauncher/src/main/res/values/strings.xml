@@ -3373,7 +3373,8 @@
     <string name="rust_mods_delete_title">Delete mod?</string>
     <string name="rust_mods_delete_confirm">Delete %1$s? This cannot be undone.</string>
     <string name="rust_library_title">Content Library</string>
-    <string name="rust_library_search_hint">Search installed mods, packs &amp; shaders…</string>
+    <string name="rust_library_search_hint">Search installed mods…</string>
+    <string name="rust_library_no_mods">No mods for this version</string>
     <string name="rust_library_empty_title">No local add-ons installed yet</string>
     <string name="rust_library_empty_body">Import .smod/.hmod/.jar mods, .zip resource packs, or shader packs (.zip/.sshader) — or browse files in the File Manager.</string>
     <string name="rust_library_all">All (%1$d)</string>

@@ -101,7 +101,6 @@ fun RustContentLibraryScreen(
     val gameHome = remember(version) { version.getGameDir() }
     var reloadCounter by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf<LibraryKind?>(null) }
     var sortBySize by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<LibraryEntry?>(null) }
 
@@ -155,26 +154,17 @@ fun RustContentLibraryScreen(
             RustContentStore.listInstalledMods(gameHome).forEach { mod ->
                 list += LibraryEntry(mod.file, LibraryKind.MOD, mod.name, mod.id, mod.enabled, mod.iconBytes)
             }
-            File(gameHome, "resourcepacks").listFiles()
-                ?.filter { it.isFile && it.extension.equals("zip", true) }
-                ?.forEach { list += LibraryEntry(it, LibraryKind.PACK, it.nameWithoutExtension) }
-            File(gameHome, "shaderpacks").listFiles()
-                ?.filter { it.isFile && RustContentStore.isShaderFileName(it.name) }
-                ?.forEach { list += LibraryEntry(it, LibraryKind.SHADER, it.nameWithoutExtension) }
             list
         }
-        val filtered = remember(entries, searchQuery, filter, sortBySize) {
+        val filtered = remember(entries, searchQuery, sortBySize) {
             val q = searchQuery.trim().lowercase()
             val base = entries.filter { e ->
-                (filter == null || e.kind == filter) &&
-                    (q.isEmpty() || e.label.lowercase().contains(q) || e.file.name.lowercase().contains(q))
+                q.isEmpty() || e.label.lowercase().contains(q) || e.file.name.lowercase().contains(q)
             }
             if (sortBySize) base.sortedByDescending { it.file.length() }
             else base.sortedBy { it.label.lowercase() }
         }
-        val modCount = entries.count { it.kind == LibraryKind.MOD }
-        val packCount = entries.count { it.kind == LibraryKind.PACK }
-        val shaderCount = entries.count { it.kind == LibraryKind.SHADER }
+        // Dedicated mod manager only: packs/shaders have their own tabs.
 
         val ctx = rememberAnimatedContext(isVisible = isVisible)
 
@@ -246,38 +236,6 @@ fun RustContentLibraryScreen(
                             )
                         }
                     }
-                    FlowRow(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        OutlinedButton(
-                            modifier = Modifier.padding(end = 8.dp),
-                            enabled = filter != null,
-                            onClick = { filter = null }
-                        ) {
-                            Text(text = stringResource(R.string.rust_library_all, entries.size))
-                        }
-                        OutlinedButton(
-                            modifier = Modifier.padding(end = 8.dp),
-                            enabled = filter != LibraryKind.MOD,
-                            onClick = { filter = LibraryKind.MOD }
-                        ) {
-                            Text(text = stringResource(R.string.rust_library_mods, modCount))
-                        }
-                        OutlinedButton(
-                            modifier = Modifier.padding(end = 8.dp),
-                            enabled = filter != LibraryKind.PACK,
-                            onClick = { filter = LibraryKind.PACK }
-                        ) {
-                            Text(text = stringResource(R.string.rust_library_packs, packCount))
-                        }
-                        OutlinedButton(
-                            modifier = Modifier.padding(end = 8.dp),
-                            enabled = filter != LibraryKind.SHADER,
-                            onClick = { filter = LibraryKind.SHADER }
-                        ) {
-                            Text(text = stringResource(R.string.rust_library_shaders, shaderCount))
-                        }
-                    }
                 }
 
                 PullToRefreshLayout(
@@ -293,7 +251,7 @@ fun RustContentLibraryScreen(
                             ScalingLabel(
                                 modifier = Modifier.align(Alignment.Center),
                                 text = stringResource(
-                                    if (entries.isEmpty()) R.string.rust_library_empty_title
+                                    if (entries.isEmpty()) R.string.rust_library_no_mods
                                     else R.string.generic_no_matching_items
                                 )
                             )

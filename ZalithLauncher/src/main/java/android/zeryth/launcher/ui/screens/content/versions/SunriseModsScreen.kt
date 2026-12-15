@@ -109,8 +109,6 @@ fun SunriseModsScreen(
     var registry by remember { mutableStateOf<RustContentStore.RegistryIndex?>(null) }
     var registryError by remember { mutableStateOf<String?>(null) }
     var installingId by remember { mutableStateOf<String?>(null) }
-    var pendingDelete by remember { mutableStateOf<RustContentStore.InstalledRustMod?>(null) }
-    var kindFilter by remember { mutableStateOf("mods") }
     var detailProject by remember { mutableStateOf<RustContentStore.RegistryProject?>(null) }
 
     fun submitFailure(e: Throwable) {
@@ -194,17 +192,13 @@ fun SunriseModsScreen(
         val installed = remember(reloadCounter) {
             RustContentStore.listInstalledMods(gameHome)
         }
-        val filteredProjects = remember(registry, searchQuery, kindFilter) {
+        val filteredProjects = remember(registry, searchQuery) {
             val all = registry?.projects ?: emptyList()
             val q = searchQuery.trim().lowercase()
-            val byKind = all.filter { p ->
-                when (kindFilter) {
-                    "packs" -> p.kind == "resourcepack"
-                    "shaders" -> p.kind == "shader" || p.kind == "shaderpack"
-                    "all" -> p.kind in setOf("mod", "native-mod", "resourcepack", "shader", "shaderpack")
-                    else -> p.kind == "mod" || p.kind == "native-mod"
-                }
-            }
+            // Store-only screen: registry mods (content + native) only.
+            // Installed mods are managed in the dedicated Installed tab;
+            // packs/shaders live in their own tabs.
+            val byKind = all.filter { p -> p.kind == "mod" || p.kind == "native-mod" }
             if (q.isEmpty()) byKind else byKind.filter {
                 it.name.lowercase().contains(q) || it.id.lowercase().contains(q) ||
                     it.summary.lowercase().contains(q)
@@ -303,23 +297,6 @@ fun SunriseModsScreen(
                     FlowRow(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        listOf(
-                            "mods" to R.string.rust_store_filter_mods,
-                            "packs" to R.string.rust_store_filter_packs,
-                            "shaders" to R.string.rust_store_filter_shaders,
-                            "all" to R.string.rust_store_filter_all
-                        ).forEach { (value, labelRes) ->
-                            OutlinedButton(
-                                modifier = Modifier.padding(end = 8.dp),
-                                enabled = kindFilter != value,
-                                onClick = {
-                                    kindFilter = value
-                                    page = 0
-                                }
-                            ) {
-                                Text(text = stringResource(labelRes))
-                            }
-                        }
                         if (registry != null) {
                             Text(
                                 modifier = Modifier.padding(start = 4.dp),
@@ -367,59 +344,6 @@ fun SunriseModsScreen(
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                 }
-                            }
-                        }
-
-                        item(key = "installed_title") {
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                                text = stringResource(R.string.rust_mods_installed),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                        if (installed.isEmpty()) {
-                            item(key = "installed_empty") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    ScalingLabel(text = stringResource(R.string.rust_mods_empty))
-                                }
-                            }
-                        } else {
-                            items(items = installed, key = { "installed_" + it.file.absolutePath }) { mod ->
-                                RustManagerItemRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 6.dp),
-                                    title = mod.name,
-                                    subtitle = mod.file.name +
-                                        if (mod.version.isNotBlank()) " · v" + mod.version else "",
-                                    iconBytes = mod.iconBytes,
-                                    trailing = {
-                                        Switch(
-                                            checked = mod.enabled,
-                                            onCheckedChange = { checked ->
-                                                scope.launch {
-                                                    withContext(Dispatchers.IO) {
-                                                        runCatching {
-                                                            RustContentStore.writeModEnabled(gameHome, mod.id, checked)
-                                                        }.onFailure { submitFailure(it) }
-                                                    }
-                                                    reloadCounter++
-                                                }
-                                            }
-                                        )
-                                        IconButton(onClick = { pendingDelete = mod }) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_delete_outlined),
-                                                contentDescription = stringResource(R.string.generic_delete)
-                                            )
-                                        }
-                                    }
-                                )
                             }
                         }
 
@@ -640,37 +564,6 @@ fun SunriseModsScreen(
             )
         }
 
-        pendingDelete?.let { mod ->
-            AlertDialog(
-                onDismissRequest = { pendingDelete = null },
-                text = {
-                    Text(
-                        text = stringResource(R.string.rust_mods_delete_confirm, mod.file.name)
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            pendingDelete = null
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    runCatching { mod.file.delete() }
-                                        .onFailure { submitFailure(it) }
-                                }
-                                reloadCounter++
-                            }
-                        }
-                    ) {
-                        Text(text = stringResource(R.string.generic_delete))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { pendingDelete = null }) {
-                        Text(text = stringResource(R.string.generic_cancel))
-                    }
-                }
-            )
-        }
     }
 }
 
