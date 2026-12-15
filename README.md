@@ -60,15 +60,7 @@ https://github.com/ZalithLauncher/ZalithLauncher2
 Repository:
 https://github.com/starling-client/starling
 
-**License:** see upstream repository (MIT family; see `LICENSES/` upstream)
-
-### Additional Credit
-Zeryth Launcher was also previously based on **Zalith Launcher 2+**, a fork by **Star1xr**.
-
-Repository:
-https://github.com/Star1xr/ZalithLauncher2Plus
-
-Many thanks to Star1xr for their work, which shaped earlier versions of this project.
+**License:** PolyForm Shield 1.0 + Sunrise Additional Terms (upstream). Zeryth Launcher remains GPL-3.0; engine components retain their upstream licensing and attribution terms.
 
 If you're looking for the original experience, please consider supporting the upstream project.
 
@@ -115,7 +107,7 @@ This project contains source code derived from:
 - Zalith Launcher 2
 - Starling/Sunrise (Rust engine, built from pinned upstream source)
 
-All modifications remain licensed under GPL-3.0 (engine components retain their upstream licenses; see upstream `LICENSES/`).
+All modifications remain licensed under GPL-3.0 (engine components retain their upstream licenses — Starling/Sunrise under PolyForm Shield 1.0 + Sunrise Additional Terms, which require attribution; see upstream `LICENSES/`).
 
 See the included `LICENSE` file for the complete license.
 
@@ -179,9 +171,9 @@ Zeryth Launcher would not exist without the incredible work of the open-source c
 Special thanks to:
 
 - Zalith Launcher 2 Developers
-- Star1xr, author of Zalith Launcher 2+
 - Zalith Launcher Team
-- Starling/Sunrise contributors
+- Starling contributors — JuanLuci (Starling, formerly Horizon Android) and Vasysik
+- Sunrise/Horizon contributors — Ludovic Marie and the Sunrise/Horizon contributors
 - PojavLauncher Developers
 - HMCL Developers
 - OpenJDK Contributors
