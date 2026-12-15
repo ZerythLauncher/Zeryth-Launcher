@@ -19,7 +19,8 @@ public final class GameActivity extends StarlingActivity {
             String routedHome = getIntent() != null
                     ? getIntent().getStringExtra("zeryth_rust_home")
                     : null;
-            if (routedHome != null && !routedHome.isEmpty()) {
+            if (!zerythForwardHandled && !zerythRestarting
+                    && routedHome != null && !routedHome.isEmpty()) {
                 Intent back = new Intent(
                         this, android.zeryth.launcher.ui.activities.MainActivity.class);
                 back.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP

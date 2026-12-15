@@ -118,6 +118,7 @@ import android.zeryth.launcher.viewmodel.SponsorsViewModel
 import android.zeryth.launcher.viewmodel.VulkanCheckerViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -125,6 +126,7 @@ import java.io.File
 import java.util.Locale
 
 private const val TAG = "MainActivity"
+private const val EXTRA_OPEN_RUST_STORE = "zeryth_open_rust_store"
 
 @AndroidEntryPoint
 class MainActivity : BaseAppCompatActivity() {
@@ -215,6 +217,7 @@ class MainActivity : BaseAppCompatActivity() {
         super.onCreate(savedInstanceState)
         //处理外部导入
         val isImporting = handleImportIfNeeded(intent)
+        handleOpenRustStore(intent)
 
         //加载渲染器
         Renderers.init()
@@ -563,6 +566,7 @@ class MainActivity : BaseAppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleImportIfNeeded(intent)
+        handleOpenRustStore(intent)
         // 重载渲染器
         Renderers.init(true)
         // 重载插件
@@ -741,6 +745,33 @@ class MainActivity : BaseAppCompatActivity() {
      * 处理外部导入
      * @return 是否有导入任务正在进行中
      */
+    /**
+     * Rust engine in-game Catalog hands off here: open the instance's
+     * version manager on its Mods (store) tab.
+     */
+    private fun handleOpenRustStore(intent: Intent?) {
+        val home = intent?.getStringExtra(EXTRA_OPEN_RUST_STORE) ?: return
+        intent.removeExtra(EXTRA_OPEN_RUST_STORE)
+        lifecycleScope.launch {
+            repeat(20) {
+                val version = VersionsManager.versions.value.firstOrNull { candidate ->
+                    candidate.getGameDir().absolutePath == home ||
+                        candidate.getVersionPath().absolutePath == home
+                }
+                if (version != null) {
+                    val settingsKey = NestedNavKey.VersionSettings(version)
+                    screenBackStackModel.mainScreen.navigateTo(
+                        screenKey = settingsKey,
+                        useClassEquality = true
+                    )
+                    settingsKey.backStack.navigateOnce(NormalNavKey.Versions.ModsManager)
+                    return@launch
+                }
+                delay(250)
+            }
+        }
+    }
+
     private fun handleImportIfNeeded(intent: Intent?): Boolean {
         if (intent == null) return false
 

@@ -157,6 +157,14 @@ public class StarlingActivity extends NativeActivity {
     /** The game holds the pointer (capturePointer); on the UI thread only. */
     private boolean pointerWanted;
 
+    /** Zeryth integration: set when openZerythStore already forwarded to the
+     *  hosting launcher, so GameActivity.finish() does not forward again. */
+    protected boolean zerythForwardHandled = false;
+
+    /** Zeryth integration: set by restart() so finish() does not forward to
+     *  the hosting launcher while the engine restarts into its own screens. */
+    protected boolean zerythRestarting = false;
+
     private ClipboardManager clipboard;
 
     /** The game has drawn: the window may show (firstFrame). */
@@ -799,6 +807,7 @@ public class StarlingActivity extends NativeActivity {
      * player's language: the world's mods, the launcher, the files moving); null for the default.
      */
     public void restart(String message) {
+        zerythRestarting = true;
         Intent again = new Intent(this, LauncherActivity.class);
         again.putExtra(LauncherActivity.AFTER, android.os.Process.myPid());
         // Zeryth integration: keep the hosting launcher's game home across the restart.
@@ -815,6 +824,37 @@ public class StarlingActivity extends NativeActivity {
                 finish();
                 // Straight to the launcher's restart screen, no window animation between.
                 overridePendingTransition(0, 0);
+            }
+        });
+    }
+
+    /**
+     * Zeryth integration: the in-game Catalog button hands off to the
+     * hosting launcher's mod store for this instance (deep link via the
+     * zeryth_open_rust_store extra), then finishes this activity. The
+     * engine process ends itself afterwards as usual; ZL2 stays alive.
+     */
+    public void openZerythStore() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String routedHome = getIntent() != null
+                            ? getIntent().getStringExtra("zeryth_rust_home")
+                            : null;
+                    Intent back = new Intent(StarlingActivity.this,
+                            android.zeryth.launcher.ui.activities.MainActivity.class);
+                    if (routedHome != null) {
+                        back.putExtra("zeryth_open_rust_store", routedHome);
+                    }
+                    back.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    zerythForwardHandled = true;
+                    startActivity(back);
+                } catch (Exception ignored) {
+                    // Falling through to finish() still returns via GameActivity.
+                }
+                finish();
             }
         });
     }
