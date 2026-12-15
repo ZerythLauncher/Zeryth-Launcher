@@ -1,0 +1,488 @@
+package android.zeryth.launcher.game.rustengine
+
+import android.zeryth.launcher.utils.logging.Logger
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+private const val TAG = "RustContentStore"
+
+/**
+ * The Sunrise/Starling engine's own content files, as Zeryth's version
+ * manager reads and writes them (the engine is the authority; these helpers
+ * only mirror its formats):
+ * - mods: `<gameHome>/sunrise-mods/` (content `.smod`/`.hmod`) and
+ *   `<gameHome>/sunrise-native-mods/` (native `.smod`), toggles in
+ *   `sunrise-mods.txt` (`mod.<id>:true|false` lines; content mods are off
+ *   until turned on, native mods on until turned off).
+ * - settings: `<gameHome>/options.txt` (video/controls keys) and
+ *   `<gameHome>/android-launcher.json` (launcher/theme/experimental config,
+ *   engine `catalog::Config`; unknown keys are preserved).
+ * - skins: `<gameHome>/wardrobe/wardrobe.json` (schema 1) + `images/`.
+ * - registry: the Sunrise v2 index (`v2/index.json` next to the signed copy
+ *   the engine verifies; per-file size/SHA-256/revocation checks here).
+ */
+object RustContentStore {
+
+    const val MODS_DIR = "sunrise-mods"
+    const val NATIVE_MODS_DIR = "sunrise-native-mods"
+    const val MOD_LIST_FILE = "sunrise-mods.txt"
+    const val OPTIONS_FILE = "options.txt"
+    const val LAUNCHER_CONFIG_FILE = "android-launcher.json"
+    const val WARDROBE_DIR = "wardrobe"
+    const val APPEARANCE_FILE = "sunrise-appearance.json"
+
+    const val REGISTRY_INDEX_URL = "https://sunrise-org.github.io/sunrise-mods/v2/index.json"
+
+    data class InstalledRustMod(
+        val file: File,
+        val id: String,
+        val name: String,
+        val version: String,
+        val nativeSource: Boolean,
+        val enabled: Boolean
+    )
+
+    data class RegistryFile(val version: String, val url: String, val size: Long, val sha256: String)
+
+    data class RegistryProject(
+        val id: String,
+        val kind: String,
+        val name: String,
+        val summary: String,
+        val icon: String?,
+        val latest: RegistryFile?
+    )
+
+    data class RegistryIndex(
+        val projects: List<RegistryProject>,
+        val revokedShas: Set<String>,
+        val revokedIds: Set<String>
+    )
+
+    // ------------------------------------------------------------------ mods
+
+    fun modListStates(gameHome: File): Map<String, Boolean> {
+        val file = File(gameHome, MOD_LIST_FILE)
+        if (!file.isFile) return emptyMap()
+        val states = mutableMapOf<String, Boolean>()
+        runCatching { file.readLines() }.getOrDefault(emptyList()).forEach { line ->
+            val m = Regex("""^mod\.([^:\s]+):(true|false)$""").find(line.trim()) ?: return@forEach
+            states[m.groupValues[1]] = m.groupValues[2] == "true"
+        }
+        return states
+    }
+
+    fun writeModEnabled(gameHome: File, id: String, enabled: Boolean) {
+        val file = File(gameHome, MOD_LIST_FILE)
+        val lines = (if (file.isFile) runCatching { file.readLines() }.getOrDefault(emptyList()) else emptyList())
+            .toMutableList()
+        val prefix = "mod.$id:"
+        val at = lines.indexOfFirst { it.trim().startsWith(prefix) }
+        val line = "mod.$id:${if (enabled) "true" else "false"}"
+        if (at >= 0) lines[at] = line else lines += line
+        file.writeText(lines.joinToString("\n") + "\n")
+    }
+
+    /** Manifest (`sunrise-mod.toml`) id/name/version + whether `[native]` is present. */
+    fun parseModManifest(entry: File): Triple<Triple<String, String, String>, Boolean, Boolean> {
+        fun tomlField(text: String, key: String): String? =
+            Regex("""(?m)^\s*$key\s*=\s*["']([^"']+)["']""").find(text)?.groupValues?.get(1)
+
+        val fromZip = runCatching {
+            ZipFile(entry).use { zip ->
+                val names = listOf("sunrise-mod.toml", "horizon-mod.toml", "mod.toml")
+                val text = names.firstNotNullOfOrNull { name ->
+                    zip.getEntry(name)?.let { e -> zip.getInputStream(e).readBytes().decodeToString() }
+                } ?: zip.getEntry("manifest.json")?.let { e ->
+                    zip.getInputStream(e).readBytes().decodeToString()
+                }
+                text?.let { t ->
+                    val json = runCatching { JSONObject(t) }.getOrNull()
+                    val id = json?.optString("id")?.takeIf { it.isNotBlank() } ?: tomlField(t, "id")
+                    val name = json?.optString("name")?.takeIf { it.isNotBlank() } ?: tomlField(t, "name")
+                    val version = json?.optString("version")?.takeIf { it.isNotBlank() } ?: tomlField(t, "version") ?: ""
+                    Triple(
+                        Triple(id ?: "", name ?: "", version),
+                        t.contains("[native]")
+                    )
+                }
+            }
+        }.getOrNull()
+        val stem = entry.name.substringBeforeLast('.', entry.name)
+        val (fields, native) = if (fromZip != null) fromZip else Triple(Triple("", "", ""), false)
+        val (id, name, version) = fields
+        return Triple(
+            Triple(id.ifBlank { stem }, name.ifBlank { id.ifBlank { stem } }, version),
+            native,
+            fromZip != null
+        )
+    }
+
+    fun listInstalledMods(gameHome: File): List<InstalledRustMod> {
+        val states = modListStates(gameHome)
+        fun collect(dir: File, nativeSources: Boolean): List<InstalledRustMod> {
+            if (!dir.isDirectory) return emptyList()
+            return dir.listFiles()
+                ?.filter { it.isFile && it.extension.lowercase() in setOf("smod", "hmod", "jar") }
+                ?.sortedBy { it.name.lowercase() }
+                ?.map { file ->
+                    val ((id, name, version), native, _) = parseModManifest(file)
+                    val isNative = nativeSources || native
+                    val enabled = states[id] ?: isNative
+                    InstalledRustMod(file, id, name, version, isNative, enabled)
+                } ?: emptyList()
+        }
+        return collect(File(gameHome, MODS_DIR), false) +
+            collect(File(gameHome, NATIVE_MODS_DIR), true)
+    }
+
+    // ------------------------------------------------------------- options.txt
+
+    fun readOptions(gameHome: File): LinkedHashMap<String, String> {
+        val file = File(gameHome, OPTIONS_FILE)
+        val map = LinkedHashMap<String, String>()
+        if (file.isFile) {
+            runCatching { file.readLines() }.getOrDefault(emptyList()).forEach { line ->
+                val at = line.indexOf(':')
+                if (at > 0) map[line.substring(0, at).trim()] = line.substring(at + 1).trim()
+            }
+        }
+        return map
+    }
+
+    fun writeOptions(gameHome: File, options: Map<String, String>) {
+        File(gameHome, OPTIONS_FILE).writeText(
+            options.entries.joinToString("\n") { "${it.key}:${it.value}" } + "\n"
+        )
+    }
+
+    // ------------------------------------------------------ launcher config
+
+    fun readLauncherConfig(gameHome: File): JSONObject {
+        val file = File(gameHome, LAUNCHER_CONFIG_FILE)
+        if (!file.isFile) return JSONObject()
+        return runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+    }
+
+    fun writeLauncherConfig(gameHome: File, config: JSONObject) {
+        val file = File(gameHome, LAUNCHER_CONFIG_FILE)
+        val part = File(gameHome, "$LAUNCHER_CONFIG_FILE.tmp")
+        part.writeText(config.toString(2))
+        if (!part.renameTo(file)) {
+            part.copyTo(file, overwrite = true)
+            part.delete()
+        }
+    }
+
+    // ---------------------------------------------------------------- wardrobe
+
+    data class WardrobeEntry(val id: String, val title: String, val kind: String)
+
+    data class WardrobeSelection(
+        var skin: String? = null,
+        var cape: String? = null,
+        var slim: Boolean = false,
+        var hideCape: Boolean = false
+    )
+
+    fun wardrobeRoot(gameHome: File) = File(gameHome, WARDROBE_DIR)
+
+    fun loadWardrobeEntries(gameHome: File): Pair<List<WardrobeEntry>, JSONObject> {
+        val root = wardrobeRoot(gameHome)
+        val file = File(root, "wardrobe.json")
+        if (!file.isFile) return emptyList<WardrobeEntry>() to JSONObject()
+        val json = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+        val entries = mutableListOf<WardrobeEntry>()
+        json.optJSONArray("entries")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val e = arr.optJSONObject(i) ?: continue
+                entries += WardrobeEntry(
+                    e.optString("id"),
+                    e.optString("title").ifBlank { e.optString("id") },
+                    e.optString("kind", "skin")
+                )
+            }
+        }
+        return entries to json
+    }
+
+    fun loadWardrobeSelection(gameHome: File, key: String): WardrobeSelection {
+        val (_, json) = loadWardrobeEntries(gameHome)
+        val sel = json.optJSONObject("selections")?.optJSONObject(key) ?: return WardrobeSelection()
+        return WardrobeSelection(
+            skin = sel.optString("skin").takeIf { it.isNotBlank() },
+            cape = sel.optString("cape").takeIf { it.isNotBlank() },
+            slim = sel.optString("model") == "slim",
+            hideCape = sel.optBoolean("hide_cape", false)
+        )
+    }
+
+    fun saveWardrobeSelection(gameHome: File, key: String, selection: WardrobeSelection) {
+        val root = wardrobeRoot(gameHome).apply { mkdirs() }
+        val file = File(root, "wardrobe.json")
+        val json = if (file.isFile) {
+            runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+        } else {
+            JSONObject()
+        }
+        if (!json.has("schema")) json.put("schema", 1)
+        if (!json.has("entries")) json.put("entries", JSONArray())
+        val selections = json.optJSONObject("selections") ?: JSONObject().also { json.put("selections", it) }
+        val sel = JSONObject()
+        selection.skin?.let { sel.put("skin", it) }
+        selection.cape?.let { sel.put("cape", it) }
+        sel.put("model", if (selection.slim) "slim" else "classic")
+        sel.put("hide_cape", selection.hideCape)
+        selections.put(key, sel)
+        val part = File(root, "wardrobe.json.tmp")
+        part.writeText(json.toString(2))
+        if (!part.renameTo(file)) {
+            part.copyTo(file, overwrite = true)
+            part.delete()
+        }
+    }
+
+    fun saveWardrobeEntry(gameHome: File, entry: WardrobeEntry) {
+        val root = wardrobeRoot(gameHome).apply { mkdirs() }
+        val file = File(root, "wardrobe.json")
+        val json = if (file.isFile) {
+            runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+        } else {
+            JSONObject()
+        }
+        if (!json.has("schema")) json.put("schema", 1)
+        val entries = json.optJSONArray("entries") ?: JSONArray().also { json.put("entries", it) }
+        val exists = (0 until entries.length()).any { i ->
+            val e = entries.optJSONObject(i)
+            e != null && e.optString("id") == entry.id && e.optString("kind") == entry.kind
+        }
+        if (!exists) {
+            entries.put(JSONObject().put("id", entry.id).put("title", entry.title).put("kind", entry.kind))
+        }
+        val part = File(root, "wardrobe.json.tmp")
+        part.writeText(json.toString(2))
+        if (!part.renameTo(file)) {
+            part.copyTo(file, overwrite = true)
+            part.delete()
+        }
+    }
+
+    fun removeWardrobeEntry(gameHome: File, entry: WardrobeEntry) {
+        val root = wardrobeRoot(gameHome)
+        val file = File(root, "wardrobe.json")
+        File(root, "images/${entry.id}.png").delete()
+        if (!file.isFile) return
+        val json = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return
+        val entries = json.optJSONArray("entries") ?: return
+        val kept = JSONArray()
+        for (i in 0 until entries.length()) {
+            val e = entries.optJSONObject(i) ?: continue
+            if (e.optString("id") == entry.id && e.optString("kind") == entry.kind) continue
+            kept.put(e)
+        }
+        json.put("entries", kept)
+        json.optJSONObject("selections")?.let { selections ->
+            val keys = selections.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val sel = selections.optJSONObject(k) ?: continue
+                if (entry.kind == "skin" && sel.optString("skin") == entry.id) sel.remove("skin")
+                if (entry.kind == "cape" && sel.optString("cape") == entry.id) sel.remove("cape")
+            }
+        }
+        val part = File(root, "wardrobe.json.tmp")
+        part.writeText(json.toString(2))
+        if (!part.renameTo(file)) {
+            part.copyTo(file, overwrite = true)
+            part.delete()
+        }
+    }
+
+    /**
+     * The engine account key the wardrobe selections are keyed by: the sealed
+     * store's `selected` key (microsoft uuid / `ely<uuid>`), else the offline
+     * form for the fallback name (mirrors the engine's `Wardrobe::open`).
+     */
+    fun resolveWardrobeKey(filesDir: File, fallbackName: String): String {
+        val index = File(filesDir, "accounts/accounts.json")
+        if (index.isFile) {
+            val selected = runCatching { JSONObject(index.readText()).optString("selected") }
+                .getOrDefault("")
+            if (selected.isNotBlank()) return selected
+        }
+        return "offline:${fallbackName.lowercase()}"
+    }
+
+    /** Mirrors the engine's `Library::prepare_game`: writes `sunrise-appearance.json`. */
+    fun stageAppearance(gameHome: File, accountKey: String) {
+        val root = wardrobeRoot(gameHome)
+        val selection = loadWardrobeSelection(gameHome, accountKey)
+        val descriptor = JSONObject().put("schema", 1)
+        fun imagePath(id: String?) = id?.let { File(root, "images/$it.png") }?.takeIf { it.isFile }
+        val skin = imagePath(selection.skin)
+        val cape = if (selection.hideCape) null else imagePath(selection.cape)
+        if (skin == null && cape == null && !selection.hideCape) {
+            File(gameHome, APPEARANCE_FILE).delete()
+            return
+        }
+        if (skin != null) descriptor.put("skin", skin.absolutePath) else descriptor.put("skin", JSONObject.NULL)
+        if (cape != null) descriptor.put("cape", cape.absolutePath) else descriptor.put("cape", JSONObject.NULL)
+        descriptor.put("slim", selection.slim)
+        descriptor.put("hide_cape", selection.hideCape)
+        runCatching { File(gameHome, APPEARANCE_FILE).writeText(descriptor.toString()) }
+            .onFailure { Logger.warning(TAG, "Staging appearance failed", it) }
+    }
+
+    // ---------------------------------------------------------------- registry
+
+    fun parseRegistryIndex(bytes: ByteArray): RegistryIndex {
+        val json = JSONObject(bytes.decodeToString())
+        val projects = mutableListOf<RegistryProject>()
+        val slots = mutableSetOf<String>()
+        val arr = json.optJSONArray("projects") ?: JSONArray()
+        for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            val slot = p.optString("mod").ifBlank { p.optString("id") }
+            if (slot.isBlank() || !slots.add(slot)) continue
+            val kind = p.optString("kind")
+            var latest: RegistryFile? = null
+            val releases = p.optJSONArray("releases") ?: JSONArray()
+            for (j in 0 until releases.length()) {
+                val r = releases.optJSONObject(j) ?: continue
+                val f = r.optJSONObject("file") ?: continue
+                val url = f.optString("url")
+                val sha = f.optString("sha256").lowercase()
+                val size = f.optLong("size", 0L)
+                if (!url.startsWith("https://") || sha.length != 64 || size <= 0L) continue
+                val candidate = RegistryFile(r.optString("version"), url, size, sha)
+                if (latest == null || compareVersions(candidate.version, latest.version) > 0) {
+                    latest = candidate
+                }
+            }
+            if (latest == null) continue
+            val iconName = p.optString("icon")
+            projects += RegistryProject(
+                id = slot,
+                kind = kind,
+                name = p.optString("name").ifBlank { slot },
+                summary = p.optString("summary"),
+                icon = iconName.takeIf { it.startsWith("https://") || it.isNotBlank() }
+                    ?.let { if (it.startsWith("http")) it else "https://sunrise-org.github.io/sunrise-mods/v2/$it" },
+                latest = latest
+            )
+        }
+        val revokedShas = mutableSetOf<String>()
+        val revokedIds = mutableSetOf<String>()
+        val revoked = json.optJSONArray("revoked") ?: JSONArray()
+        for (i in 0 until revoked.length()) {
+            val r = revoked.optJSONObject(i) ?: continue
+            r.optString("sha256").takeIf { it.isNotBlank() }?.let { revokedShas += it.lowercase() }
+            // v2 revocations name the project id; map back through slots when possible.
+            r.optString("project").takeIf { it.isNotBlank() }?.let { revokedIds += it }
+        }
+        return RegistryIndex(projects, revokedShas, revokedIds)
+    }
+
+    private fun compareVersions(a: String, b: String): Int {
+        fun parts(v: String) = v.split('-', '+')[0].split('.').map { it.toIntOrNull() ?: 0 }
+        val pa = parts(a)
+        val pb = parts(b)
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val d = (pa.getOrElse(i) { 0 } - pb.getOrElse(i) { 0 })
+            if (d != 0) return d
+        }
+        return a.compareTo(b)
+    }
+
+    fun isRevoked(index: RegistryIndex, project: RegistryProject): Boolean =
+        project.latest?.sha256?.lowercase() in index.revokedShas
+
+    /**
+     * Downloads [url] to [dest] (via a `.part` sibling), verifying size and
+     * SHA-256 against the registry entry. Throws IllegalStateException with a
+     * user-presentable message on any mismatch.
+     */
+    fun downloadVerified(url: String, size: Long, sha256: String, dest: File) {
+        dest.parentFile?.mkdirs()
+        val part = File(dest.parentFile, dest.name + ".part")
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 300_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "ZerythLauncher")
+        }
+        if (conn.responseCode !in 200..299) {
+            error("HTTP ${conn.responseCode} downloading ${dest.name}")
+        }
+        conn.inputStream.use { input -> part.outputStream().use { out -> input.copyTo(out) } }
+        if (size > 0 && part.length() != size) {
+            part.delete()
+            error("Size mismatch for ${dest.name} (download damaged)")
+        }
+        val hex = MessageDigest.getInstance("SHA-256").digest(part.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        if (sha256.isNotBlank() && hex != sha256.lowercase()) {
+            part.delete()
+            error("SHA-256 mismatch for ${dest.name} (download damaged)")
+        }
+        if (!part.renameTo(dest)) {
+            part.copyTo(dest, overwrite = true)
+            part.delete()
+        }
+    }
+
+    fun fetchBytes(url: String, maxBytes: Long = 16L * 1024 * 1024): ByteArray {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 60_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "ZerythLauncher")
+        }
+        if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
+        return conn.inputStream.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) error("Response too large")
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        }
+    }
+
+    /** Where an installed file of [kind] (registry) or [fileName] belongs. */
+    fun destForKind(gameHome: File, kind: String, fileName: String): File = when (kind) {
+        "native-mod" -> File(File(gameHome, NATIVE_MODS_DIR), fileName)
+        "resourcepack" -> File(File(gameHome, "resourcepacks"), fileName)
+        "shader", "shaderpack" -> File(File(gameHome, "shaderpacks"), fileName)
+        else -> File(File(gameHome, MODS_DIR), fileName)
+    }
+
+    fun destForName(gameHome: File, fileName: String): File {
+        val lower = fileName.lowercase()
+        return when {
+            lower.endsWith(".sshader") -> File(File(gameHome, "shaderpacks"), fileName)
+            lower.endsWith(".zip") -> File(File(gameHome, "resourcepacks"), fileName)
+            else -> File(File(gameHome, MODS_DIR), fileName)
+        }
+    }
+
+    fun isModFileName(name: String): Boolean {
+        val l = name.lowercase()
+        return l.endsWith(".smod") || l.endsWith(".hmod") || l.endsWith(".jar")
+    }
+
+    fun isShaderFileName(name: String): Boolean {
+        val l = name.lowercase()
+        return l.endsWith(".zip") || l.endsWith(".sshader")
+    }
+}

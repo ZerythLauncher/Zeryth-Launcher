@@ -117,6 +117,17 @@ object RustEngineLauncher {
                     Logger.warning(TAG, "Could not stage native mod build $nativeModBuild", it)
                 }
             }
+            // Wardrobe: stage sunrise-appearance.json from this instance's
+            // wardrobe selection (the engine's prepare_game contract), since
+            // Zeryth launches straight into the game, past its launcher.
+            runCatching {
+                val key = RustContentStore.resolveWardrobeKey(
+                    privateDir, account?.username ?: "Steve"
+                )
+                RustContentStore.stageAppearance(engineHome, key)
+            }.onFailure {
+                Logger.warning(TAG, "Could not stage wardrobe appearance", it)
+            }
             // Recorded for non-Activity callers (the engine's documents
             // provider runs in its own process and cannot see the intent
             // extra): StarlingActivity.sharedFolder falls back to this file.
