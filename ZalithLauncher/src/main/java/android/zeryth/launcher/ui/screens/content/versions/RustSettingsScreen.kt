@@ -14,6 +14,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,7 +39,9 @@ import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.ui.base.BaseScreen
 import android.zeryth.launcher.ui.components.AnimatedColumn
+import android.zeryth.launcher.ui.components.AnimatedDirection
 import android.zeryth.launcher.ui.components.ScalingLabel
+import android.zeryth.launcher.ui.components.rememberAnimatedContext
 import android.zeryth.launcher.ui.components.SimpleTextInputField
 import android.zeryth.launcher.ui.components.animated
 import android.zeryth.launcher.ui.components.verticalScrollWithBar
@@ -88,6 +92,7 @@ fun RustSettingsScreen(
     val gameHome = remember(version) { version.getGameDir() }
     var category by remember { mutableStateOf(RustSettingsCategory.OVERVIEW) }
     var settingsQuery by remember { mutableStateOf("") }
+    var pageVisible by remember { mutableStateOf(true) }
     var options by remember { mutableStateOf(RustContentStore.readOptions(gameHome)) }
     val launcherConfig = remember { RustContentStore.readLauncherConfig(gameHome) }
     var configTick by remember { mutableIntStateOf(0) }
@@ -136,6 +141,22 @@ fun RustSettingsScreen(
     ) { isVisible ->
         val tick = configTick
 
+        // ZL2 sub-page transition: replay the animated context on every
+        // category switch (forward slides in from the right, back to the
+        // overview from the left), the same system the other screens use
+        // for enter/exit (rememberAnimatedContext + Modifier.animated).
+        LaunchedEffect(category) {
+            pageVisible = false
+            withFrameNanos { }
+            pageVisible = true
+        }
+        val pageCtx = rememberAnimatedContext(isVisible = pageVisible && isVisible)
+        val pageDirection = if (category == RustSettingsCategory.OVERVIEW) {
+            AnimatedDirection.Left
+        } else {
+            AnimatedDirection.Right
+        }
+
         AnimatedColumn(
             modifier = Modifier
                 .fillMaxWidth()
@@ -147,7 +168,8 @@ fun RustSettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animated(ctx),
+                        .animated(ctx)
+                        .animated(pageCtx, from = pageDirection),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (category != RustSettingsCategory.OVERVIEW) {
@@ -186,7 +208,8 @@ fun RustSettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animated(ctx),
+                        .animated(ctx)
+                        .animated(pageCtx, from = pageDirection),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     when (category) {
