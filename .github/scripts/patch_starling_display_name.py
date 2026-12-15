@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Rename Starling -> Zeryth in user-visible display texts only.
+
+Applied to a pinned Starling checkout in CI (see
+docs/starling-update-checklist.md). Rules:
+- Whole-literal "Starling" -> "Zeryth" only in the audited display files.
+- Exact display phrases (control hub title, setup/exit dialogs, splash).
+- Language-file string *values* (keys like "starling.*" stay), except
+  credits lines, which keep their attribution.
+- Never touches: file/folder names (StarlingVisuals.zip, paths), JNI
+  symbols, URLs/user-agents, log prefixes ("Starling: ..."), identifiers.
+
+Idempotent: running it twice is a no-op the second time. Fails loudly
+when a required replacement is missing (upstream pin drift).
+"""
+import json
+import pathlib
+import sys
+
+ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "starling-src")
+
+def repl(path: pathlib.Path, old: str, new: str, required: bool = True) -> int:
+    if not path.is_file():
+        if required:
+            raise SystemExit(f"patch: missing file {path}")
+        return 0
+    text = path.read_text(encoding="utf-8")
+    hits = text.count(old)
+    already = text.count(new)
+    if hits == 0 and already == 0 and required:
+        raise SystemExit(f"patch: pattern not found in {path}: {old!r} (pin drift?)")
+    if hits:
+        path.write_text(text.replace(old, new), encoding="utf-8")
+        print(f"patch: {path.relative_to(ROOT)}: {old!r} x{hits} -> {new!r}")
+    return hits
+
+CRATES = ROOT / "crates"
+
+# Whole-literal display wordmarks/titles in audited files.
+for rel in [
+    "sunrise-client/src/android_control_theme.rs",
+    "sunrise-client/src/ha_launcher/launcher.rs",
+    "sunrise-client/src/ha_launcher/launcher_pages.rs",
+    "sunrise-client/src/ui_theme.rs",
+]:
+    repl(CRATES / rel, '"Starling"', '"Zeryth"')
+
+# Exact display phrases anywhere in the client crates.
+PHRASES = [
+    ('"Starling Control Hub"', '"Zeryth Control Hub"'),
+    ('"Set up Starling"', '"Set up Zeryth"'),
+    ('"Exit Starling?"', '"Exit Zeryth?"'),
+    ('"Starling is ready"', '"Zeryth is ready"'),
+    ('"Starling\'s build server"', '"Zeryth\'s build server"'),
+    ('"Downloading Starling ', '"Downloading Zeryth '),
+    ("so Starling started with the system driver", "so Zeryth started with the system driver"),
+]
+SEARCH_ROOTS = [
+    CRATES / "sunrise-client/src",
+    CRATES / "sunrise-client-render/src",
+    CRATES / "sunrise-client-gameplay/src",
+    CRATES / "sunrise-client-input/src",
+]
+for old, new in PHRASES:
+    total = 0
+    for base in SEARCH_ROOTS:
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*.rs"):
+            total += repl(path, old, new, required=False)
+    if total == 0:
+        # Already patched?
+        present = any(
+            new in p.read_text(encoding="utf-8", errors="ignore")
+            for base in SEARCH_ROOTS if base.is_dir()
+            for p in base.rglob("*.rs")
+        )
+        if not present:
+            raise SystemExit(f"patch: phrase not found anywhere: {old!r} (pin drift?)")
+        print(f"patch: already applied: {old!r}")
+
+# Language files: values only, keys untouched, credits keep attribution.
+lang_roots = [CRATES / "starling-platform/assets/lang"]
+for base in lang_roots:
+    if not base.is_dir():
+        continue
+    for path in sorted(base.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        flag = {"changed": False}
+        def walk(obj, key_hint=""):
+            if isinstance(obj, dict):
+                return {k: walk(v, k) for k, v in obj.items()}
+            if isinstance(obj, list):
+                return [walk(v, key_hint) for v in obj]
+            if isinstance(obj, str) and "credits" not in key_hint:
+                new = obj.replace("Starling", "Zeryth")
+                if new != obj:
+                    flag["changed"] = True
+                return new
+            return obj
+        data = walk(data)
+        if flag["changed"]:
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            print(f"patch: {path.relative_to(ROOT)}: lang values rebranded")
+
+print("patch: done")
