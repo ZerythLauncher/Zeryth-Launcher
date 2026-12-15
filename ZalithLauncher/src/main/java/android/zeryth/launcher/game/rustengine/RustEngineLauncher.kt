@@ -162,9 +162,55 @@ object RustEngineLauncher {
                         changed = true
                     }
                 }
-                for (key in listOf("profile", "ui_scale_percent", "worker_limit")) {
+                for (key in listOf("profile", "ui_scale_percent", "worker_limit", "render_scale")) {
                     if (cfg.has(key) && cfg.opt(key) !is Number) {
                         cfg.remove(key)
+                        changed = true
+                    }
+                }
+                if (cfg.has("aspect") && cfg.optString("aspect") !in
+                    setOf("native", "wide", "classic", "square")
+                ) {
+                    cfg.remove("aspect")
+                    changed = true
+                }
+                for (key in listOf(
+                    "open_directly", "keypad_controls", "record_performance",
+                    "super_perf_mode", "battery_perf_mode", "max_fps_mode",
+                    "fast_chunk_upload", "experimental_leaf_culling",
+                    "disable_launcher_animations", "disable_game_animations",
+                    "avoid_cutout", "gpu_profile"
+                )) {
+                    if (cfg.has(key) && cfg.opt(key) !is Boolean) {
+                        cfg.remove(key)
+                        changed = true
+                    }
+                }
+                for (key in listOf(
+                    "name", "proxy", "last_name_changed", "custom_profile_name",
+                    "custom_profile_desc", "preset_edit_mode"
+                )) {
+                    if (cfg.has(key) && !cfg.isNull(key) && cfg.opt(key) !is String) {
+                        cfg.remove(key)
+                        changed = true
+                    }
+                }
+                // Theme subfields with wrong types also sink the whole parse.
+                cfg.optJSONObject("theme")?.let { themeObj ->
+                    val badTheme =
+                        (themeObj.has("appearance") &&
+                            themeObj.optString("appearance") !in setOf("dark", "light")) ||
+                        (themeObj.has("background_mode") &&
+                            themeObj.optString("background_mode") !in setOf("solid", "gradient")) ||
+                        (themeObj.has("gradient_direction") &&
+                            themeObj.optString("gradient_direction") !in
+                                setOf("vertical", "horizontal", "diagonal-down", "diagonal-up")) ||
+                        (themeObj.has("use_three_stops") &&
+                            themeObj.opt("use_three_stops") !is Boolean) ||
+                        (themeObj.has("gradient_mid_pos") &&
+                            themeObj.opt("gradient_mid_pos") !is Number)
+                    if (badTheme) {
+                        cfg.remove("theme")
                         changed = true
                     }
                 }
