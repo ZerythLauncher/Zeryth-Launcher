@@ -143,6 +143,7 @@ import android.zeryth.launcher.ui.screens.content.versions.elements.ModStateFilt
 import android.zeryth.launcher.ui.screens.content.versions.elements.ModsConfirmOperation
 import android.zeryth.launcher.ui.screens.content.versions.elements.ModsOperation
 import android.zeryth.launcher.ui.screens.content.versions.elements.ModsUpdateOperation
+import android.zeryth.launcher.ui.screens.content.versions.elements.WarningItem
 import android.zeryth.launcher.ui.screens.content.versions.layouts.VersionChunkBackground
 import android.zeryth.launcher.ui.screens.content.versions.manager.ContentManager
 import android.zeryth.launcher.ui.theme.itemColor
@@ -1299,64 +1300,6 @@ private fun ModIcon(
                 iconUrl = projectInfo.iconUrl,
                 size = iconSize,
                 colorFilter = ColorFilter.colorMatrix(colorMatrix)
-            )
-        }
-    }
-}
-
-/**
- * 在模组列表中穿插的警告文本项
- */
-@Composable
-private fun WarningItem(
-    modifier: Modifier = Modifier,
-    itemColor: Color = itemColor(),
-    itemContentColor: Color = onItemColor(),
-    shape: Shape = MaterialTheme.shapes.large,
-    onClick: () -> Unit = {},
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val scale = remember { Animatable(initialValue = 0.95f) }
-    LaunchedEffect(Unit) {
-        scale.animateTo(targetValue = 1f, animationSpec = getAnimateTween())
-    }
-
-    Surface(
-        modifier = modifier.graphicsLayer(scaleY = scale.value, scaleX = scale.value),
-        onClick = onClick,
-        shape = shape,
-        color = itemColor,
-        contentColor = itemContentColor,
-    ) {
-        Row(
-            modifier = Modifier.padding(all = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier.size(48.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(all = 8.dp),
-                    painter = painterResource(R.drawable.ic_warning_filled),
-                    contentDescription = stringResource(R.string.generic_warning),
-                    tint = MaterialTheme.colorScheme.tertiary
-                )
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                content = content
-            )
-
-            Icon(
-                modifier = Modifier.size(34.dp),
-                painter = painterResource(R.drawable.ic_arrow_right_rounded),
-                contentDescription = stringResource(R.string.versions_modify_select_mc)
             )
         }
     }

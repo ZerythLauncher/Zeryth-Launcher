@@ -40,4 +40,6 @@ data class GameDownloadInfo(
     val legacyFabricAPI: ModVersion? = null,
     val quilt: QuiltVersion? = null,
     val quiltAPI: ModVersion? = null,
+    /** 是否下载并使用 Rust 引擎（UI 已接入，引擎下载/安装流程待实现） */
+    val rustEngine: Boolean = false,
 )

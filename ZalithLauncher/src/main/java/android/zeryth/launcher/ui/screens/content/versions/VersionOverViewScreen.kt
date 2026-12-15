@@ -165,6 +165,7 @@ fun VersionOverViewScreen(
             AnimatedItem { ctx ->
                 VersionQuickActions(
                     modifier = Modifier.animated(ctx),
+                    isRustEngine = version.isRustEngine(),
                     accessFolder = { path ->
                         val folder = if (path.isEmpty()) {
                             version.getGameDir()
@@ -353,24 +354,28 @@ private fun VersionManagementLayout(
                         text = stringResource(R.string.versions_manage_rename_version)
                     )
                 }
-                OutlinedButton(
-                    modifier = Modifier.padding(end = 12.dp),
-                    onClick = onExport
-                ) {
-                    Text(
-                        text = stringResource(R.string.versions_export)
-                    )
-                }
-                OutlinedButton(
-                    modifier = Modifier.padding(end = 12.dp),
-                    enabled = logExists,
-                    onClick = {
-                        onShareLog(logFile)
+                // Rust-engine instances: no modpack export (no Java mods to pack) and
+                // no running log (the Java launcher never runs this version).
+                if (!version.isRustEngine()) {
+                    OutlinedButton(
+                        modifier = Modifier.padding(end = 12.dp),
+                        onClick = onExport
+                    ) {
+                        Text(
+                            text = stringResource(R.string.versions_export)
+                        )
                     }
-                ) {
-                    Text(
-                        text = stringResource(R.string.versions_overview_log)
-                    )
+                    OutlinedButton(
+                        modifier = Modifier.padding(end = 12.dp),
+                        enabled = logExists,
+                        onClick = {
+                            onShareLog(logFile)
+                        }
+                    ) {
+                        Text(
+                            text = stringResource(R.string.versions_overview_log)
+                        )
+                    }
                 }
                 OutlinedButton(
                     onClick = onDelete,
@@ -390,6 +395,7 @@ private fun VersionManagementLayout(
 @Composable
 private fun VersionQuickActions(
     modifier: Modifier = Modifier,
+    isRustEngine: Boolean = false,
     accessFolder: (folderName: String) -> Unit = {}
 ) {
     VersionChunkBackground(
@@ -426,29 +432,33 @@ private fun VersionQuickActions(
                         text = stringResource(R.string.versions_overview_saves_folder)
                     )
                 }
-                OutlinedButton(
-                    modifier = Modifier.padding(end = 12.dp),
-                    onClick = { accessFolder(VersionFolders.RESOURCE_PACK.folderName) }
-                ) {
-                    Text(
-                        text = stringResource(R.string.versions_overview_resource_pack_folder)
-                    )
-                }
-                OutlinedButton(
-                    modifier = Modifier.padding(end = 12.dp),
-                    onClick = { accessFolder(VersionFolders.SHADERS.folderName) }
-                ) {
-                    Text(
-                        text = stringResource(R.string.versions_overview_shaders_pack_folder)
-                    )
-                }
-                OutlinedButton(
-                    modifier = Modifier.padding(end = 12.dp),
-                    onClick = { accessFolder(VersionFolders.MOD.folderName) }
-                ) {
-                    Text(
-                        text = stringResource(R.string.versions_overview_mod_folder)
-                    )
+                // Rust-engine instances manage packs/mods inside the engine, so the
+                // Java-side folders are not offered as quick actions.
+                if (!isRustEngine) {
+                    OutlinedButton(
+                        modifier = Modifier.padding(end = 12.dp),
+                        onClick = { accessFolder(VersionFolders.RESOURCE_PACK.folderName) }
+                    ) {
+                        Text(
+                            text = stringResource(R.string.versions_overview_resource_pack_folder)
+                        )
+                    }
+                    OutlinedButton(
+                        modifier = Modifier.padding(end = 12.dp),
+                        onClick = { accessFolder(VersionFolders.SHADERS.folderName) }
+                    ) {
+                        Text(
+                            text = stringResource(R.string.versions_overview_shaders_pack_folder)
+                        )
+                    }
+                    OutlinedButton(
+                        modifier = Modifier.padding(end = 12.dp),
+                        onClick = { accessFolder(VersionFolders.MOD.folderName) }
+                    ) {
+                        Text(
+                            text = stringResource(R.string.versions_overview_mod_folder)
+                        )
+                    }
                 }
                 OutlinedButton(
                     modifier = Modifier.padding(end = 12.dp),

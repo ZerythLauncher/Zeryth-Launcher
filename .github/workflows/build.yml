@@ -7,6 +7,11 @@ on:
       variant:
         required: true
         type: string
+      build_engine_source:
+        required: false
+        type: boolean
+        default: true
+        description: Build Starling engine libs from source (patched display name, rustc pinned 1.99.1, jniLibs cached) instead of extracting the SHA-256-verified official release libs
     secrets:
       KEY_PASSWORD:
         required: false
@@ -57,6 +62,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          # rust-src: Starling builds its std with the game (emulated TLS, -Zbuild-std).
+          components: rust-src
 
       - name: Cache Rust build
         uses: actions/cache@v4
@@ -80,12 +87,212 @@ jobs:
         run: |
           ndk=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1)
           if [ -z "$ndk" ] || [ ! -f "$ndk/source.properties" ]; then
-            sdkmanager --install "ndk;27.0.12077973"
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973"
             ndk=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
           fi
           echo "Using NDK at $ndk"
           test -f "$ndk/source.properties"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+
+      # Patched-libs cache (#1): on a hit the whole source build below is
+      # skipped. Key hashes the patch script + collector + this workflow, so
+      # any of those changes (or a manual prefix bump on Starling pin
+      # updates, see docs/starling-update-checklist.md) rebuilds.
+      - name: Cache patched Sunrise engine libs
+        if: ${{ inputs.build_engine_source }}
+        id: engine-lib-cache
+        uses: actions/cache@v4
+        with:
+          path: ZalithLauncher/src/main/jniLibs/arm64-v8a
+          key: engine-libs-starling-v0.9.2-${{ hashFiles('.github/workflows/build.yml', '.github/scripts/patch_starling_display_name.py', '.github/scripts/collect_engine_dylibs.py') }}
+
+      - name: Checkout Starling engine source (pinned v0.9.2, Sunrise)
+        if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
+        uses: actions/checkout@v4
+        with:
+          repository: starling-client/starling
+          ref: v0.9.2
+          path: starling-src
+          persist-credentials: false
+
+      - name: Cache Starling Rust target
+        if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache@v4
+        with:
+          path: starling-src/target
+          key: starling-v0.9.2-${{ matrix.arch }}-v3
+          restore-keys: |
+            starling-v0.9.2-${{ matrix.arch }}-
+
+      - name: Install pinned Android NDK for Starling (28.2.13676358)
+        if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
+        run: |
+          if [ ! -d "$ANDROID_HOME/ndk/28.2.13676358" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          fi
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      # The fast profile's 16 codegen units of the game's crate took more than the runner's
+      # 16 GB upstream too: swap on the large temporary disk, three jobs at a time.
+      - name: Make room for the Starling fast build
+        if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
+        run: |
+          sudo swapoff -a || true
+          where=/mnt; size=20G
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP; size=10G; fi
+          sudo fallocate -l "$size" "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          free -h
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+
+      # The arm64 release shape (upstream android.yml): stage the game (mod-API slots),
+      # then android_native_sdk prepare turns the closure's crates into rlib+dylib so the
+      # game builds -C prefer-dynamic, as the shipped APK's several libraries.
+      - name: Patch engine display name (Starling -> Zeryth)
+        if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
+        run: python3 .github/scripts/patch_starling_display_name.py starling-src
+
+      - name: Stage Starling game (arm64 release path)
+        if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' && matrix.arch == 'arm64' }}
+        working-directory: starling-src
+        run: |
+          staged=$(python3 tools/prebuilt_game.py stage "$RUNNER_TEMP/staging" --widen | tail -1)
+          echo "staged: $staged"
+          rsync -a --delete --exclude .git --exclude target "$staged/" ./
+          ls functions.json internals.json loops.json
+          python3 tools/android_native_sdk.py prepare
+
+      - name: Patch engine display name again after staging (Starling -> Zeryth)
+        if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
+        run: python3 .github/scripts/patch_starling_display_name.py starling-src
+
+      # Upstream v0.9.2 was built with rustc 1.99.1 (embedded toolchain
+      # paths); pinning it keeps the native-mod build identity identical.
+      - name: Setup pinned Rust toolchain for Starling engine (1.99.1)
+        if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          components: rust-src
+
+      - name: Build Starling engine libs from source (pinned v0.9.2 Sunrise)
+        if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
+        env:
+          RUSTUP_TOOLCHAIN: "1.99.1"
+        run: |
+          set -euo pipefail
+          case "${{ matrix.arch }}" in
+            all) ABIS="arm64-v8a armeabi-v7a x86 x86_64" ;;
+            arm) ABIS="armeabi-v7a" ;;
+            arm64) ABIS="arm64-v8a" ;;
+            x86) ABIS="x86" ;;
+            x86_64) ABIS="x86_64" ;;
+          esac
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          # Build identity like packaging/android/build_apk.py (build_library).
+          commit=$(git -C starling-src rev-parse HEAD)
+          export SUNRISE_ANDROID_BUILD_COMMIT="$commit"
+          export SUNRISE_GAME_BUILD_ID="$commit"
+          if [ -n "$(git -C starling-src status --porcelain)" ]; then dirty=true; else dirty=false; fi
+          export SUNRISE_ANDROID_BUILD_DIRTY="$dirty"
+          export RUSTC_BOOTSTRAP=1 CARGO_INCREMENTAL=0
+          for abi in $ABIS; do
+            case "$abi" in
+              arm64-v8a) triple=aarch64-linux-android; compiler=aarch64-linux-android; sysroot=aarch64-linux-android ;;
+              armeabi-v7a) triple=armv7-linux-androideabi; compiler=armv7a-linux-androideabi; sysroot=arm-linux-androideabi ;;
+              x86) triple=i686-linux-android; compiler=i686-linux-android; sysroot=i686-linux-android ;;
+              x86_64) triple=x86_64-linux-android; compiler=x86_64-linux-android; sysroot=x86_64-linux-android ;;
+            esac
+            # Emulated TLS (build_apk.py emutls_runtime): the thread-local std leaves
+            # __emutls_get_address to this archive; link it into every library.
+            arch_prefix=$(echo "$sysroot" | cut -d- -f1)
+            emutls_a=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/*/lib/linux/libclang_rt.builtins-${arch_prefix}-android.a | sort -V | tail -1)
+            FLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--build-id=sha1 -Z has-thread-local=yes -C link-arg=$emutls_a"
+            STAGED=""
+            if [ "${{ matrix.arch }}" = "arm64" ] && [ "$abi" = "arm64-v8a" ]; then
+              # Multi-library build: one shared libemutls.so for every dylib (emutls_shared).
+              STAGED=1
+              emu_dir="$PWD/starling-src/target/$triple/emutls"
+              mkdir -p "$emu_dir"
+              member=$("$NDK_BIN/llvm-ar" t "$emutls_a" | grep emutls | head -1)
+              (cd "$emu_dir" && "$NDK_BIN/llvm-ar" x "$emutls_a" "$member")
+              "$NDK_BIN/${compiler}26-clang" -shared -o "$emu_dir/libemutls.so" "$emu_dir/$member" -Wl,-soname,libemutls.so -Wl,-z,max-page-size=16384 -Wl,--build-id=sha1
+              # Shared libemutls FIRST (build_apk.py): the linker takes __emutls_get_address
+              # from it and pulls the rest from the archive, so every dylib shares one
+              # emulated-TLS runtime instead of embedding a conflicting copy of its own.
+              FLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--build-id=sha1 -Z has-thread-local=yes -C link-arg=$emu_dir/libemutls.so -C link-arg=$emutls_a -C prefer-dynamic"
+            fi
+            (cd starling-src && RUSTFLAGS="$FLAGS" cargo ndk -t "$abi" --platform 26 build -Zbuild-std=std,panic_unwind --profile fast -p sunrise-android)
+            OUT="ZalithLauncher/src/main/jniLibs/$abi"
+            mkdir -p "$OUT"
+            built="starling-src/target/$triple/fast/libsunrise_android.so"
+            "$NDK_BIN/llvm-strip" --strip-unneeded -o "$OUT/libsunrise_android.so" "$built"
+            if [ -n "$STAGED" ]; then
+              # The game's other libraries, by DT_NEEDED closure (build_apk.py rust_dylibs).
+              python3 .github/scripts/collect_engine_dylibs.py "$built" "$OUT" "$NDK_BIN"
+              test -f "$OUT/libemutls.so" || { echo "error: libemutls.so not collected (link order?)"; exit 1; }
+            fi
+            for spec in "libstarling_java.so:" "libstarling_javac.so:-DJAVAC"; do
+              name="${spec%%:*}"; flag="${spec#*:}"
+              "$NDK_BIN/${compiler}26-clang" -O2 -fPIE -pie -Wall -Werror $flag -Wl,-z,max-page-size=16384 -o "$OUT/$name" starling-src/packaging/android/native/java_launcher.c -ldl
+            done
+            cp "$NDK_BIN/../sysroot/usr/lib/$sysroot/libc++_shared.so" "$OUT/"
+            if [ "$abi" = "arm64-v8a" ]; then
+              # libadrenotools + hooks (build_apk.py build_adrenotools): custom GPU drivers.
+              AT="starling-src/third_party/libadrenotools"
+              INC="-I$AT/include -I$AT/src -I$AT/src/hook -I$AT/lib/linkernsbypass"
+              NS="$AT/lib/linkernsbypass/android_linker_ns.cpp $AT/lib/linkernsbypass/elf_soname_patcher.cpp"
+              "$NDK_BIN/${compiler}26-clang++" -O2 -shared -fPIC -std=c++17 -fvisibility=hidden -Wall -Wextra $INC -Wl,-z,max-page-size=16384 -o "$OUT/libhook_impl.so" "$AT/src/hook/hook_impl.cpp" $NS -llog -landroid -ldl
+              for spec in "libmain_hook.so:main_hook.c" "libfile_redirect_hook.so:file_redirect_hook.c"; do
+                name="${spec%%:*}"; src="${spec#*:}"
+                "$NDK_BIN/${compiler}26-clang" -O2 -shared -fPIC -fvisibility=hidden -Wall -Wextra $INC -Wl,-z,max-page-size=16384 -Wl,-z,global -o "$OUT/$name" "$AT/src/hook/$src" -L"$OUT" -l:libhook_impl.so -llog
+              done
+              "$NDK_BIN/${compiler}26-clang++" -O2 -shared -fPIC -std=c++17 -Wall -Wextra $INC -Wl,-z,max-page-size=16384 -o "$OUT/libadrenotools.so" "$AT/src/driver.cpp" $NS -llog -landroid -ldl
+            fi
+          done
+
+      # Default engine path (#2): the official v0.9.2 release APK is the same
+      # SHA-256-pinned artifact the data-assets step already trusted; its
+      # lib/arm64-v8a closure (libs sunrise_android + java loaders + emutls +
+      # hooks + adrenotools) replaces the from-source staged build. Set
+      # build_engine_source=true to compile from source instead (e.g. when
+      # patching the engine), which runs the gated steps above.
+      - name: Download pinned official Starling APK (sha256-verified)
+        run: |
+          set -euo pipefail
+          curl -L --fail -o /tmp/starling.apk https://github.com/starling-client/starling/releases/download/v0.9.2/starling-0.9.2-arm64-v8a.apk
+          echo "00918539a2bbf4965812dcd2e72240cc08e6b42d4921a2a558215b0e0219fa01  /tmp/starling.apk" | sha256sum -c -
+
+      - name: Extract official Sunrise engine libs (pinned v0.9.2)
+        if: ${{ !inputs.build_engine_source }}
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.arch }}" != "arm64" ]; then
+            echo "::error::Official prebuilt engine libs are arm64-only; pass build_engine_source=true for arch ${{ matrix.arch }}"
+            exit 1
+          fi
+          OUT="ZalithLauncher/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$OUT"
+          unzip -o -q /tmp/starling.apk 'lib/arm64-v8a/*.so' -d "$OUT"
+          mv "$OUT/lib/arm64-v8a"/*.so "$OUT/"
+          rm -rf "$OUT/lib"
+          for lib in libsunrise_android.so libemutls.so libstarling_java.so libstarling_javac.so libmod_api.so libsunrise_core.so libc++_shared.so; do
+            test -f "$OUT/$lib" || { echo "::error::official engine libs incomplete: $lib missing"; exit 1; }
+          done
+          ls -la "$OUT"
+
+      - name: Fetch Starling data assets (pinned v0.9.2 release, sha256-verified)
+        run: |
+          test -f /tmp/starling.apk
+          mkdir -p ZalithLauncher/src/main/assets/diagnostic-fonts
+          for asset in prepare-kit.zip StarlingVisuals.zip lowbudget.zip; do
+            unzip -p /tmp/starling.apk assets/$asset > ZalithLauncher/src/main/assets/$asset
+          done
+          unzip -o -q /tmp/starling.apk 'assets/diagnostic-fonts/*' -d /tmp/starling-assets
+          cp /tmp/starling-assets/assets/diagnostic-fonts/*.ttf ZalithLauncher/src/main/assets/diagnostic-fonts/
 
       - name: Build APK for ${{ matrix.arch }}
         run: |

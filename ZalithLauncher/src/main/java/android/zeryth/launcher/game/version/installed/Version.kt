@@ -207,6 +207,11 @@ class Version(
     fun isIsolation() = versionConfig.isIsolation()
 
     /**
+     * @return 该版本是否使用 Rust 引擎运行
+     */
+    fun isRustEngine(): Boolean = versionConfig.rustEngine
+
+    /**
      * @return 是否跳过游戏完整性检查
      */
     fun skipGameIntegrityCheck() = versionConfig.skipGameIntegrityCheck()

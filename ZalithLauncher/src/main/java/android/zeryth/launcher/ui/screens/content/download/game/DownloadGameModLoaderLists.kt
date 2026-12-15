@@ -78,6 +78,22 @@ class CurrentAddon {
     var quiltVersion = mutableStateOf<QuiltVersion?>(null)
     var quiltAPIVersion = mutableStateOf<ModVersion?>(null)
 
+    /** 是否选择了 Rust 引擎（选择后与其它 Java 加载器互斥） */
+    var rustEngineSelected = mutableStateOf(false)
+
+    /** 清除所有 Java 加载器选择（Rust 引擎与它们互斥） */
+    fun clearAllLoaderSelections() {
+        optifineVersion.value = null
+        forgeVersion.value = null
+        neoforgeVersion.value = null
+        fabricVersion.value = null
+        fabricAPIVersion.value = null
+        legacyFabricVersion.value = null
+        legacyFabricAPIVersion.value = null
+        quiltVersion.value = null
+        quiltAPIVersion.value = null
+    }
+
     //加载状态
     var optifineState by mutableStateOf<AddonState>(AddonState.None)
     var forgeState by mutableStateOf<AddonState>(AddonState.None)

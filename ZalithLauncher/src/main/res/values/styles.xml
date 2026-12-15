@@ -9,6 +9,9 @@
         <item name="android:windowBackground">@color/background_app</item>
     </style>
 
+    <!-- Starling (Rust engine) game activity theme: black, no title, fullscreen. -->
+    <style name="Starling.Game" parent="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
     <style name="RoundedCornersImageView">
         <item name="cornerFamily">rounded</item>
         <item name="cornerSize">4%</item>

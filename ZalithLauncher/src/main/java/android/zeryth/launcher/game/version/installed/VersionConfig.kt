@@ -113,6 +113,16 @@ class VersionConfig(
     var touchVibrateDuration: Int = 100
     @SerializedName("touchVibrateKind")
     var touchVibrateKind: VibrationHandler.VibrateKind? = null
+    /** 该版本使用 Rust 引擎（Starling/Sunrise）运行而非 Java 引擎 */
+    @SerializedName("rustEngine")
+    var rustEngine: Boolean = false
+    /**
+     * 本实例选择的 Rust 引擎原生模组构建键（files/native/<key>）；
+     * 空 = 不改引擎全局选择（files/native/current 保持原样）。
+     */
+    @SerializedName("nativeModBuild")
+    var nativeModBuild: String = ""
+        get() = getStringNotNull(field)
 
     constructor(
         filePath: File,
@@ -135,6 +145,8 @@ class VersionConfig(
         ramAllocation: Int = -1,
         touchVibrateDuration: Int = 100,
         touchVibrateKind: VibrationHandler.VibrateKind? = null,
+        rustEngine: Boolean = false,
+        nativeModBuild: String = "",
     ) : this(filePath) {
         this.isolationType = isolationType
         this.skipGameIntegrityCheck = skipGameIntegrityCheck
@@ -155,6 +167,8 @@ class VersionConfig(
         this.ramAllocation = ramAllocation
         this.touchVibrateDuration = touchVibrateDuration
         this.touchVibrateKind = touchVibrateKind
+        this.rustEngine = rustEngine
+        this.nativeModBuild = nativeModBuild
     }
 
     fun copy(): VersionConfig = VersionConfig(
@@ -178,6 +192,8 @@ class VersionConfig(
         ramAllocation,
         touchVibrateDuration,
         touchVibrateKind,
+        rustEngine,
+        getStringNotNull(nativeModBuild),
     )
 
     /**
@@ -202,7 +218,9 @@ class VersionConfig(
                 getStringNotNull(serverIp) != getStringNotNull(other.serverIp) ||
                 ramAllocation != other.ramAllocation ||
                 touchVibrateDuration != other.touchVibrateDuration ||
-                touchVibrateKind != other.touchVibrateKind
+                touchVibrateKind != other.touchVibrateKind ||
+                rustEngine != other.rustEngine ||
+                getStringNotNull(nativeModBuild) != getStringNotNull(other.nativeModBuild)
     }
 
     fun save() {

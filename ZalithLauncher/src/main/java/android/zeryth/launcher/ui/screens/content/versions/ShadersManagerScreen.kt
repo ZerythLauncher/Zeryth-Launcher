@@ -129,9 +129,9 @@ private class ShadersManageViewModel(
         contentDir = shadersDir,
         readAll = {
             withContext(Dispatchers.IO) {
-                // 光影包只能是后缀为 .zip 的压缩包
+                // 光影包只能是后缀为 .zip 的压缩包（Rust 引擎另支持 .sshader）
                 shadersDir.listFiles()?.filter {
-                    it.isFile && it.extension.equals("zip", true)
+                    it.isFile && (it.extension.equals("zip", true) || it.extension.equals("sshader", true))
                 }?.map { file ->
                     ShaderPackInfo(
                         file = file,

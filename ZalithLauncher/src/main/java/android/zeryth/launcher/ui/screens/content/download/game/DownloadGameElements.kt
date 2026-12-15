@@ -292,6 +292,69 @@ fun <E> AddonListLayout(
     }
 }
 
+/**
+ * Rust Engine toggle card, styled like a loader card (same surface/header layout)
+ * but with a switch instead of a version dropdown.
+ */
+@Composable
+fun RustEngineCard(
+    modifier: Modifier = Modifier,
+    selected: Boolean,
+    supported: Boolean,
+    onSelectedChange: (Boolean) -> Unit = {},
+    shape: Shape = MaterialTheme.shapes.large,
+    influencedByBackground: Boolean = true,
+    color: Color = cardColor(influencedByBackground),
+    contentColor: Color = onCardColor(),
+    blur: Int = LauncherSettings.backgroundBlur.state,
+) {
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = color,
+        contentColor = contentColor,
+        border = if (selected) {
+            androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .backgroundGlass(blur, color, influencedByBackground)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = supported) { onSelectedChange(!selected) }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Spacer(modifier = Modifier.width(16.dp))
+                Image(
+                    modifier = Modifier.size(34.dp),
+                    painter = painterResource(R.drawable.img_rust_engine),
+                    contentDescription = null
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+
+                AddonTextLayout(
+                    modifier = Modifier.weight(1f),
+                    title = stringResource(R.string.download_game_type_rust_engine),
+                    summary = when {
+                        !supported -> stringResource(R.string.download_game_rust_engine_unavailable)
+                        selected -> stringResource(R.string.download_game_rust_engine_selected)
+                        else -> stringResource(R.string.download_game_addon_available)
+                    }
+                )
+
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+        }
+    }
+}
+
 @Composable
 private fun <E> AddonListHeader(
     modifier: Modifier = Modifier,

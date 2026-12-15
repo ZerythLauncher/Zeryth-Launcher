@@ -67,6 +67,9 @@ import android.zeryth.launcher.ui.screens.content.elements.CategoryIcon
 import android.zeryth.launcher.ui.screens.content.elements.CategoryItem
 import android.zeryth.launcher.ui.screens.content.versions.ModifyVersionScreen
 import android.zeryth.launcher.ui.screens.content.versions.ModsManagerScreen
+import android.zeryth.launcher.ui.screens.content.versions.RustContentLibraryScreen
+import android.zeryth.launcher.ui.screens.content.versions.RustSettingsScreen
+import android.zeryth.launcher.ui.screens.content.versions.SunriseModsScreen
 import android.zeryth.launcher.ui.screens.content.versions.ResourcePackManageScreen
 import android.zeryth.launcher.ui.screens.content.versions.SavesManagerScreen
 import android.zeryth.launcher.ui.screens.content.versions.ScreenshotsManagerScreen
@@ -120,6 +123,7 @@ fun VersionSettingsScreen(
                     isVisible = isVisible,
                     backStack = key.backStack,
                     versionsScreenKey = key.currentKey,
+                    isRustEngine = key.version.isRustEngine(),
                     modifier = Modifier.fillMaxHeight()
                 )
 
@@ -160,10 +164,12 @@ private val settingItems = listOf(
     CategoryItem(NormalNavKey.Versions.Config, { CategoryIcon(R.drawable.ic_build_outlined, R.string.versions_settings_config) }, R.string.versions_settings_config),
     CategoryItem(NormalNavKey.Versions.ModifyVersion, { CategoryIcon(R.drawable.ic_edit_outlined, R.string.versions_modify_version) }, R.string.versions_modify_version),
     CategoryItem(NormalNavKey.Versions.ModsManager, { CategoryIcon(R.drawable.ic_extension_outlined, R.string.mods_manage) }, R.string.mods_manage, division = true),
+    CategoryItem(NormalNavKey.Versions.ContentLibrary, { CategoryIcon(R.drawable.ic_folder_outlined, R.string.versions_settings_content_library) }, R.string.versions_settings_content_library),
     CategoryItem(NormalNavKey.Versions.SavesManager, { CategoryIcon(R.drawable.ic_public, R.string.saves_manage) }, R.string.saves_manage),
     CategoryItem(NormalNavKey.Versions.ResourcePackManager, { CategoryIcon(R.drawable.ic_format_paint_outlined, R.string.resource_pack_manage) }, R.string.resource_pack_manage),
     CategoryItem(NormalNavKey.Versions.ShadersManager, { CategoryIcon(R.drawable.ic_lightbulb, R.string.shader_pack_manage) }, R.string.shader_pack_manage),
     CategoryItem(NormalNavKey.Versions.ScreenshotsManager, { CategoryIcon(R.drawable.ic_photo_library_outlined, R.string.screenshots_manage) }, R.string.screenshots_manage),
+    CategoryItem(NormalNavKey.Versions.RustSettings, { CategoryIcon(R.drawable.ic_settings_filled, R.string.versions_settings_rust_settings) }, R.string.versions_settings_rust_settings),
     CategoryItem(NormalNavKey.Versions.ServerList, { CategoryIcon(R.drawable.ic_dns_outlined, R.string.servers_list) }, R.string.servers_list, division = true),
 )
 
@@ -172,8 +178,25 @@ private fun TabMenu(
     isVisible: Boolean,
     backStack: NavBackStack<TitledNavKey>,
     versionsScreenKey: TitledNavKey?,
+    isRustEngine: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    // Rust-engine instances mirror the Sunrise launcher's sidebar inside the
+    // version manager: Mods (Sunrise registry/.smod), Native Mods, Installed
+    // content library, resource packs/shaders (shared folders, Java screens),
+    // engine settings and skins. Java-only Config/Modify are hidden; Java
+    // instances vice versa hide the Rust-only entries.
+    val items = if (isRustEngine) {
+        settingItems.filterNot { item ->
+            item.key is NormalNavKey.Versions.Config ||
+                item.key is NormalNavKey.Versions.ModifyVersion
+        }
+    } else {
+        settingItems.filterNot {
+            it.key is NormalNavKey.Versions.ContentLibrary ||
+                it.key is NormalNavKey.Versions.RustSettings
+        }
+    }
     val ctx = rememberAnimatedContext(isVisible = isVisible)
 
     val scrollState = rememberScrollState()
@@ -187,7 +210,7 @@ private fun TabMenu(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        settingItems.forEach { item ->
+        items.forEach { item ->
             if (item.division) {
                 HorizontalDivider(
                     modifier = Modifier
@@ -292,6 +315,16 @@ private fun NavigationUI(
                     )
                 }
                 entry(NormalNavKey.Versions.ModsManager) {
+                    if (version.isRustEngine()) {
+                        SunriseModsScreen(
+                            mainScreenKey = mainScreenKey,
+                            versionsScreenKey = versionsScreenKey,
+                            backToMainScreen = backToMainScreen,
+                            version = version,
+                            eventViewModel = eventViewModel,
+                            submitError = submitError
+                        )
+                    } else {
                     ModsManagerScreen(
                         mainScreenKey = mainScreenKey,
                         versionsScreenKey = versionsScreenKey,
@@ -313,6 +346,26 @@ private fun NavigationUI(
                         },
                         eventViewModel = eventViewModel,
                         submitError = submitError
+                    )
+                    }
+                }
+                entry<NormalNavKey.Versions.ContentLibrary> {
+                    RustContentLibraryScreen(
+                        mainScreenKey = mainScreenKey,
+                        versionsScreenKey = versionsScreenKey,
+                        backToMainScreen = backToMainScreen,
+                        version = version,
+                        eventViewModel = eventViewModel,
+                        submitError = submitError
+                    )
+                }
+                entry<NormalNavKey.Versions.RustSettings> {
+                    RustSettingsScreen(
+                        mainScreenKey = mainScreenKey,
+                        versionsScreenKey = versionsScreenKey,
+                        backToMainScreen = backToMainScreen,
+                        version = version,
+                        eventViewModel = eventViewModel
                     )
                 }
                 entry<NormalNavKey.Versions.SavesManager> {

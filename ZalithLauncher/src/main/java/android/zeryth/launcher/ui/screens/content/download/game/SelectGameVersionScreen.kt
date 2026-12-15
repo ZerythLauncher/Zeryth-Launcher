@@ -70,6 +70,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.rustengine.RustEngineSupport
 import android.zeryth.launcher.game.versioninfo.MinecraftVersion
 import android.zeryth.launcher.game.versioninfo.MinecraftVersions
 import android.zeryth.launcher.game.versioninfo.models.isType
@@ -132,6 +133,7 @@ private data class VersionFilter(
     val snapshot: Boolean = false,
     val aprilFools: Boolean = false,
     val old: Boolean = false,
+    val rustEngine: Boolean = false,
     val id: String = ""
 )
 
@@ -338,12 +340,17 @@ private fun SelectGameVersionContent(
 private fun List<MinecraftVersion>.filterVersions(
     versionFilter: VersionFilter
 ) = this.filter { version ->
-    version.isType(
-        release = versionFilter.release,
-        snapshot = versionFilter.snapshot,
-        aprilFools = versionFilter.aprilFools,
-        old = versionFilter.old
-    )
+    // Rust Engine selected: only versions the Rust engine supports (overrides type filters)
+    if (versionFilter.rustEngine) {
+        RustEngineSupport.supports(version.version.id)
+    } else {
+        version.isType(
+            release = versionFilter.release,
+            snapshot = versionFilter.snapshot,
+            aprilFools = versionFilter.aprilFools,
+            old = versionFilter.old
+        )
+    }
 }.filter { version ->
     //Fix：单独过滤版本名称
     val versionId = versionFilter.id
@@ -405,6 +412,13 @@ private fun VersionHeader(
                             onVersionFilterChange(versionFilter.copy(old = versionFilter.old.not()))
                         },
                         text = stringResource(R.string.download_game_type_old)
+                    )
+                    VersionTypeItem(
+                        selected = versionFilter.rustEngine,
+                        onClick = {
+                            onVersionFilterChange(versionFilter.copy(rustEngine = versionFilter.rustEngine.not()))
+                        },
+                        text = stringResource(R.string.download_game_type_rust_engine)
                     )
                 }
 

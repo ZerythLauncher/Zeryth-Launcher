@@ -21,6 +21,8 @@ package android.zeryth.launcher.ui.screens.content.download.game
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -67,6 +70,7 @@ import android.zeryth.launcher.game.addons.modloader.forgelike.neoforge.NeoForge
 import android.zeryth.launcher.game.addons.modloader.optifine.OptiFineVersion
 import android.zeryth.launcher.game.addons.modloader.optifine.OptiFineVersions
 import android.zeryth.launcher.game.download.game.GameDownloadInfo
+import android.zeryth.launcher.game.rustengine.RustEngineSupport
 import android.zeryth.launcher.game.version.installed.VersionsManager.isVersionExists
 import android.zeryth.launcher.game.versioninfo.MinecraftVersion
 import android.zeryth.launcher.ui.base.BaseScreen
@@ -213,6 +217,29 @@ private class AddonsViewModel(
  * 下载游戏页面（选择附加内容）
  * @param refreshErrorCheck 刷新版本名称错误检查
  */
+/**
+ * Dims and touch-blocks a loader card while the Rust Engine option is selected:
+ * Java loaders are incompatible with the Rust engine, so they must be
+ * neither selectable nor expandable in that state.
+ */
+@Composable
+private fun DisabledWhenRustSelected(
+    disabled: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Box(modifier.alpha(if (disabled) 0.38f else 1f)) {
+        content()
+        if (disabled) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clickable(enabled = true) {}
+            )
+        }
+    }
+}
+
 @Composable
 fun DownloadGameWithAddonScreen(
     mainScreenKey: TitledNavKey?,
@@ -238,6 +265,35 @@ fun DownloadGameWithAddonScreen(
         )
     ) { isVisible ->
         val animatedCtx = rememberAnimatedContext(isVisible = isVisible)
+
+        // Rust Engine is mutually exclusive with Java loaders: selecting any loader cancels it
+        val currentAddon = viewModel.currentAddon
+        LaunchedEffect(
+            currentAddon.optifineVersion.value,
+            currentAddon.forgeVersion.value,
+            currentAddon.neoforgeVersion.value,
+            currentAddon.fabricVersion.value,
+            currentAddon.fabricAPIVersion.value,
+            currentAddon.legacyFabricVersion.value,
+            currentAddon.legacyFabricAPIVersion.value,
+            currentAddon.quiltVersion.value,
+            currentAddon.quiltAPIVersion.value
+        ) {
+            if (currentAddon.rustEngineSelected.value && (
+                        currentAddon.optifineVersion.value != null ||
+                                currentAddon.forgeVersion.value != null ||
+                                currentAddon.neoforgeVersion.value != null ||
+                                currentAddon.fabricVersion.value != null ||
+                                currentAddon.fabricAPIVersion.value != null ||
+                                currentAddon.legacyFabricVersion.value != null ||
+                                currentAddon.legacyFabricAPIVersion.value != null ||
+                                currentAddon.quiltVersion.value != null ||
+                                currentAddon.quiltAPIVersion.value != null
+                        )
+            ) {
+                currentAddon.rustEngineSelected.value = false
+            }
+        }
 
         Column(
             modifier = Modifier
@@ -275,7 +331,9 @@ fun DownloadGameWithAddonScreen(
                             quilt = viewModel.currentAddon.quiltVersion.value
                                 .takeIf { loaderSupports.isQuiltSupports },
                             quiltAPI = viewModel.currentAddon.quiltAPIVersion.value
-                                .takeIf { loaderSupports.isQuiltSupports }
+                                .takeIf { loaderSupports.isQuiltSupports },
+                            rustEngine = viewModel.currentAddon.rustEngineSelected.value &&
+                                RustEngineSupport.supports(key.gameVersion)
                         )
                     )
                 }
@@ -290,40 +348,58 @@ fun DownloadGameWithAddonScreen(
                 Spacer(Modifier)
 
                 AnimatedItem { ctx ->
-                    OptiFineList(
-                        modifier = Modifier.animated(ctx),
-                        currentAddon = viewModel.currentAddon,
-                        onValueChanged = { viewModel.refreshIcon() },
-                        addonList = viewModel.addonList
-                    ) { viewModel.reloadOptiFine() }
+                    DisabledWhenRustSelected(
+                        disabled = viewModel.currentAddon.rustEngineSelected.value,
+                        modifier = Modifier.animated(ctx)
+                    ) {
+                        OptiFineList(
+                            modifier = Modifier.fillMaxWidth(),
+                            currentAddon = viewModel.currentAddon,
+                            onValueChanged = { viewModel.refreshIcon() },
+                            addonList = viewModel.addonList
+                        ) { viewModel.reloadOptiFine() }
+                    }
                 }
 
                 AnimatedItem { ctx ->
-                    ForgeList(
-                        modifier = Modifier.animated(ctx),
-                        currentAddon = viewModel.currentAddon,
-                        onValueChanged = { viewModel.refreshIcon() },
-                        addonList = viewModel.addonList
-                    ) { viewModel.reloadForge() }
+                    DisabledWhenRustSelected(
+                        disabled = viewModel.currentAddon.rustEngineSelected.value,
+                        modifier = Modifier.animated(ctx)
+                    ) {
+                        ForgeList(
+                            modifier = Modifier.fillMaxWidth(),
+                            currentAddon = viewModel.currentAddon,
+                            onValueChanged = { viewModel.refreshIcon() },
+                            addonList = viewModel.addonList
+                        ) { viewModel.reloadForge() }
+                    }
                 }
 
                 if (loaderSupports.isNeoForgeSupports) {
                     AnimatedItem { ctx ->
-                        NeoForgeList(
-                            modifier = Modifier.animated(ctx),
-                            currentAddon = viewModel.currentAddon,
-                            onValueChanged = { viewModel.refreshIcon() },
-                            addonList = viewModel.addonList
-                        ) { viewModel.reloadNeoForge() }
+                        DisabledWhenRustSelected(
+                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            modifier = Modifier.animated(ctx)
+                        ) {
+                            NeoForgeList(
+                                modifier = Modifier.fillMaxWidth(),
+                                currentAddon = viewModel.currentAddon,
+                                onValueChanged = { viewModel.refreshIcon() },
+                                addonList = viewModel.addonList
+                            ) { viewModel.reloadNeoForge() }
+                        }
                     }
                 }
 
                 if (loaderSupports.isFabricSupports) {
                     AnimatedItem { ctx ->
+                        DisabledWhenRustSelected(
+                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            modifier = Modifier.animated(ctx)
+                        ) {
                         Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .animated(ctx),
+                                .fillMaxWidth(),
                         ) {
                             val isFabricAPIWarning =
                                 viewModel.currentAddon.fabricVersion.value != null &&
@@ -359,24 +435,33 @@ fun DownloadGameWithAddonScreen(
                                 addonList = viewModel.addonList
                             ) { viewModel.reloadFabric() }
                         }
+                        }
                     }
 
                     AnimatedItem { ctx ->
-                        FabricAPIList(
-                            modifier = Modifier.animated(ctx),
-                            currentAddon = viewModel.currentAddon,
-                            onValueChanged = { viewModel.refreshIcon() },
-                            addonList = viewModel.addonList
-                        ) { viewModel.reloadFabricAPI() }
+                        DisabledWhenRustSelected(
+                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            modifier = Modifier.animated(ctx)
+                        ) {
+                            FabricAPIList(
+                                modifier = Modifier.fillMaxWidth(),
+                                currentAddon = viewModel.currentAddon,
+                                onValueChanged = { viewModel.refreshIcon() },
+                                addonList = viewModel.addonList
+                            ) { viewModel.reloadFabricAPI() }
+                        }
                     }
                 }
 
                 if (loaderSupports.isLegacyFabricSupports) {
                     AnimatedItem { ctx ->
+                        DisabledWhenRustSelected(
+                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            modifier = Modifier.animated(ctx)
+                        ) {
                         Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .animated(ctx),
+                                .fillMaxWidth(),
                         ) {
                             val isFabricAPIWarning =
                                 viewModel.currentAddon.legacyFabricVersion.value != null &&
@@ -412,24 +497,33 @@ fun DownloadGameWithAddonScreen(
                                 addonList = viewModel.addonList
                             ) { viewModel.reloadLegacyFabric() }
                         }
+                        }
                     }
 
                     AnimatedItem { ctx ->
-                        LegacyFabricAPIList(
-                            modifier = Modifier.animated(ctx),
-                            currentAddon = viewModel.currentAddon,
-                            onValueChanged = { viewModel.refreshIcon() },
-                            addonList = viewModel.addonList
-                        ) { viewModel.reloadLegacyFabricAPI() }
+                        DisabledWhenRustSelected(
+                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            modifier = Modifier.animated(ctx)
+                        ) {
+                            LegacyFabricAPIList(
+                                modifier = Modifier.fillMaxWidth(),
+                                currentAddon = viewModel.currentAddon,
+                                onValueChanged = { viewModel.refreshIcon() },
+                                addonList = viewModel.addonList
+                            ) { viewModel.reloadLegacyFabricAPI() }
+                        }
                     }
                 }
 
                 if (loaderSupports.isQuiltSupports) {
                     AnimatedItem { ctx ->
+                        DisabledWhenRustSelected(
+                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            modifier = Modifier.animated(ctx)
+                        ) {
                         Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .animated(ctx),
+                                .fillMaxWidth(),
                         ) {
                             val isQuiltAPIWarning =
                                 viewModel.currentAddon.quiltVersion.value != null &&
@@ -465,16 +559,37 @@ fun DownloadGameWithAddonScreen(
                                 addonList = viewModel.addonList
                             ) { viewModel.reloadQuilt() }
                         }
+                        }
                     }
 
                     AnimatedItem { ctx ->
-                        QuiltAPIList(
-                            modifier = Modifier.animated(ctx),
-                            currentAddon = viewModel.currentAddon,
-                            onValueChanged = { viewModel.refreshIcon() },
-                            addonList = viewModel.addonList
-                        ) { viewModel.reloadQuiltAPI() }
+                        DisabledWhenRustSelected(
+                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            modifier = Modifier.animated(ctx)
+                        ) {
+                            QuiltAPIList(
+                                modifier = Modifier.fillMaxWidth(),
+                                currentAddon = viewModel.currentAddon,
+                                onValueChanged = { viewModel.refreshIcon() },
+                                addonList = viewModel.addonList
+                            ) { viewModel.reloadQuiltAPI() }
+                        }
                     }
+                }
+
+                AnimatedItem { ctx ->
+                    RustEngineCard(
+                        modifier = Modifier.animated(ctx),
+                        selected = viewModel.currentAddon.rustEngineSelected.value,
+                        supported = RustEngineSupport.supports(key.gameVersion),
+                        onSelectedChange = { selected ->
+                            viewModel.currentAddon.rustEngineSelected.value = selected
+                            if (selected) {
+                                viewModel.currentAddon.clearAllLoaderSelections()
+                            }
+                            viewModel.refreshIcon()
+                        }
+                    )
                 }
 
                 Spacer(Modifier)
@@ -610,6 +725,7 @@ private fun VersionIconPreview(
 ) {
     val iconRes = remember(refreshIcon, gameType) {
         when {
+            currentAddon.rustEngineSelected.value -> R.drawable.img_rust_engine
             currentAddon.optifineVersion.value != null && currentAddon.forgeVersion.value != null -> R.drawable.img_anvil //OptiFine & Forge 同时选择
             currentAddon.optifineVersion.value != null -> R.drawable.img_loader_optifine
             currentAddon.forgeVersion.value != null -> R.drawable.img_anvil
@@ -639,6 +755,7 @@ private fun AutoChangeVersionName(
     editedByUser: Boolean,
     changeValue: (String) -> Unit = {}
 ) {
+    val rustEngineName = stringResource(R.string.download_game_type_rust_engine)
     LaunchedEffect(
         currentAddon.optifineVersion.value,
         currentAddon.forgeVersion.value,
@@ -646,6 +763,7 @@ private fun AutoChangeVersionName(
         currentAddon.fabricVersion.value,
         currentAddon.legacyFabricVersion.value,
         currentAddon.quiltVersion.value,
+        currentAddon.rustEngineSelected.value,
     ) {
         if (editedByUser) return@LaunchedEffect
 
@@ -656,6 +774,7 @@ private fun AutoChangeVersionName(
         val modloaderValue = buildString {
             with(currentAddon) {
                 when {
+                    rustEngineSelected.value -> append(rustEngineName)
                     optifineVersion.value != null && forgeVersion.value != null -> {
                         append(formatForge(forgeVersion.value!!))
                         append('-')
