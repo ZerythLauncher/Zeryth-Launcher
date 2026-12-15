@@ -1,110 +1,210 @@
-# Zalith Launcher 2
-![Downloads](https://img.shields.io/github/downloads/ZalithLauncher/ZalithLauncher2/total)
-[![Sponsor](https://img.shields.io/badge/sponsor-30363D?logo=GitHub-Sponsors)](https://afdian.com/a/MovTery)
+# Zeryth Launcher
 
-[English](README_EN_US.md) | [繁體中文](README_ZH_TW.md)
+> ⚠️ **UNOFFICIAL MODIFIED VERSION**
 
+Zeryth Launcher is an unofficial fork of **Zalith Launcher 2**. This project is **not affiliated with or endorsed by** the Zalith Launcher developers, Mojang Studios, or Microsoft.
 
-> [!IMPORTANT]
-> 该项目与 [ZalithLauncher](https://github.com/ZalithLauncher/ZalithLauncher) 属于两个完全不同的项目  
+Built upon the solid foundation of Zalith Launcher 2, Zeryth Launcher aims to provide a refined Minecraft launcher for Android with new features, improved customization, performance enhancements, and a modern user experience. It runs Minecraft: Java Edition through the original ZL2 runtime, and additionally ships an embedded **Rust engine** (Starling/Sunrise) with its launcher areas rebuilt natively inside Zeryth's version manager.
 
-**Zalith Launcher 2** 是一个全新设计、面向 **Android 设备** 的 [Minecraft: Java Edition](https://www.minecraft.net/) 启动器。项目使用 [PojavLauncher](https://github.com/PojavLauncherTeam/PojavLauncher/tree/v3_openjdk/app_pojavlauncher/src/main/jni) 作为启动核心，采用 **Jetpack Compose** 与 **Material Design 3** 构建现代化 UI 体验。  
-我们目前正在搭建自己的官方网站 [zalithlauncher.cn](https://zalithlauncher.cn)  
-此外，我们已注意到有第三方使用“Zalith Launcher”名称搭建了一个看似官方的网站。请注意：**该网站并非我们创建**，其通过冒用名义并植入广告牟利。我们对此类行为**不参与、不认可、不信任**。  
-请务必提高警惕，**谨防个人隐私信息泄露**！
+---
 
+# 📋 What's New In This Fork?
 
-## 🌐 语言与翻译支持
+Zeryth Launcher inherits all features from **Zalith Launcher 2**. This section lists **only the major features, improvements, and changes made specifically for Zeryth Launcher.**
 
-我们正在使用 Weblate 平台翻译 Zalith Launcher 2，欢迎您前往我们的 [Weblate 项目](https://hosted.weblate.org/projects/zalithlauncher2) 参与翻译！  
-感谢每一位语言贡献者的支持，让 Zalith Launcher 2 更加多语、更加全球化！
+## Rust Engine (Starling/Sunrise)
 
+- Embedded Rust engine (**Starling/Sunrise v0.9.2**), built from pinned upstream source with rustc 1.99.1 (matching upstream's build identity) and a small display-name patch ("Zeryth" instead of "Starling" in visible texts). See `docs/starling-update-checklist.md` for the update procedure.
+- The engine's built-in launcher UI is stripped from the launch path: Rust instances launch **straight into the game** in an isolated `:game` process, and **Quit Game returns to Zeryth Launcher**.
+- All former launcher areas live in the Rust instance's **version manager**, styled with Zeryth's own components:
+  - **Mods (store)** — browse the Sunrise registry (icons, details, screenshots, versions), install with size/SHA-256 verification and revocation/refusal handling, install from HTTPS link, import files.
+  - **Installed** — dedicated mod manager (enable toggles via `sunrise-mods.txt`, delete, import).
+  - **Resource Packs / Shaders** — shared folders with the Java manager screens.
+  - **Engine Settings** — Video / Launcher / Theme / Controls / Experimental / Diagnostics built with the exact Java settings cards, global settings search, and ZL2 sub-page animations. Defaults include the ZL2 monochrome theme and a config-repair pass for legacy configs.
+- **Account federation**: Zeryth accounts (Microsoft / Ely.by) sync into the engine's sealed profile store at launch, and engine profiles can be imported back into Zeryth accounts.
+- Native mod store libraries load in-engine (identity pinned to upstream commit + rustc 1.99.1); compiled native builds keep the engine's own loading guards.
+- CI: patched engine libs are cached by pin+patch hash for fast repeat builds; dispatching with `build_engine_source=false` falls back to the SHA-256-verified official release libraries.
 
+## 🚧 Planned Features
 
+- [x] Built-In File Manager
+- [x] Ely.by Login Option
+- [x] Built-In Mobile Glues and Kopper Zink Renderer (plus SimpleFPEWrapper)
+- [x] Built-In Video Player
+- [x] Zalith Launcher 1 Controls Support
+- [ ] Built-In Screen Recorder
+- [ ] Customizable Main Screen Mode
+- [ ] Version Profile System
+- [ ] Zalith Launcher 1 Controls Editor
+- [ ] Crash Analyzer
 
-## 📦 构建方式（开发者）
+> More features will be added as development continues.
 
-> 以下内容适用于希望参与开发或自行构建应用的用户。
+---
 
-### 环境要求
+# 🔗 Upstream Projects
 
-* Android Studio Bumblebee 以上
-* Android SDK：
-    * **最低 API**：26
-    * **目标 API**：35
-* JDK 11
+Zeryth Launcher is based on the work of the following open-source projects:
 
-### 构建步骤
+### Primary Upstream
+- Zalith Launcher 2
+
+Repository:
+https://github.com/ZalithLauncher/ZalithLauncher2
+
+**License:** GPL-3.0
+
+### Rust Engine
+- Starling / Sunrise (pinned v0.9.2, built from source in CI)
+
+Repository:
+https://github.com/starling-client/starling
+
+**License:** see upstream repository (MIT family; see `LICENSES/` upstream)
+
+### Additional Credit
+Zeryth Launcher was also previously based on **Zalith Launcher 2+**, a fork by **Star1xr**.
+
+Repository:
+https://github.com/Star1xr/ZalithLauncher2Plus
+
+Many thanks to Star1xr for their work, which shaped earlier versions of this project.
+
+If you're looking for the original experience, please consider supporting the upstream project.
+
+---
+
+# 🌐 Language & Translation Support
+
+Zeryth Launcher currently inherits translations from Zalith Launcher 2.
+
+Translation improvements are welcome through pull requests.
+
+---
+
+# 📦 Build Instructions (For Developers)
+
+## Requirements
+
+- Android Studio (latest recommended) or a JDK 21 toolchain for Gradle
+- Android SDK
+  - Minimum API Level: 26
+  - Target API Level: 34
+  - Compile SDK: 37
+- Java source compatibility: 17
+- For the Rust engine source build (CI default): Rust **1.99.1** (pinned, matching upstream), Android NDK 28.2.13676358, `cargo-ndk`
+
+## Build Steps
 
 ```bash
-git clone git@github.com:ZalithLauncher/ZalithLauncher2.git
-# 使用 Android Studio 打开项目并进行构建
+git clone https://github.com/ZerythLauncher/Zeryth-Launcher.git
 ```
 
+Open the project in Android Studio and build normally, or use CI (`.github/workflows/`) — push builds produce Release APKs; the engine libraries are built from the pinned Starling source (patched display name, libs cached between runs) with an official-libs fallback via the `build_engine_source` workflow input. See `docs/starling-update-checklist.md` before bumping the engine pin.
 
+---
 
+# 📜 License
 
-## 📜 License
+Copyright © 2026 **Rami1l**
 
-本项目代码遵循 **[GPL-3.0 license](LICENSE)** 开源协议。
+Licensed under the **GNU General Public License v3.0 (GPL-3.0)**.
 
-### 附加条款 (依据 GPLv3 开源协议第七条)  
+This project contains source code derived from:
 
-1. 当你分发该程序的修改版本时，你必须以合理方式修改该程序的名称或版本号，以示其与原始版本不同。(依据 [GPLv3, 7(c)](https://github.com/ZalithLauncher/ZalithLauncher2/blob/969827b/LICENSE#L372-L374))
-   - 修改版本 **不得在名称中包含原程序名称 “ZalithLauncher” 或其缩写 “ZL”，也不得使用与官方名称相近、可能导致混淆的名称**。
-   - 所有修改版本 **必须在程序启动页面或主界面中以明显方式标注其为“非官方修改版”**。
-   - 该程序的应用名称可在 [gradle.properties](./ZalithLauncher/gradle.properties) 中修改。
+- Zalith Launcher 2
+- Starling/Sunrise (Rust engine, built from pinned upstream source)
 
-2. 你不得移除该程序所显示的版权声明。(依据 [GPLv3, 7(b)](https://github.com/ZalithLauncher/ZalithLauncher2/blob/969827b/LICENSE#L368-L370))
+All modifications remain licensed under GPL-3.0 (engine components retain their upstream licenses; see upstream `LICENSES/`).
 
-3. 《用户协议》与《隐私政策》为本项目专有法律文件，**不属于 GPL-3.0 授权范围**：它们仅随官方构建分发，修改版本不得捆绑、复制或仿冒这些文件；未包含这些文件的构建将在启动时跳过协议同意页面。
+See the included `LICENSE` file for the complete license.
 
-## 引用开源项目
+---
 
-本软件使用以下开源库:
+# 📚 Open Source Libraries & Licenses
 
-| Library                               | Copyright                                                                                                     | License              | Official Link                                                                    |
-|---------------------------------------|---------------------------------------------------------------------------------------------------------------|----------------------|----------------------------------------------------------------------------------|
-| androidx-appcompat                    | Copyright © The Android Open Source Project                                                                   | Apache 2.0           | [链接↗](https://developer.android.com/jetpack/androidx/releases/appcompat)         |
-| androidx-constraintlayout-compose     | Copyright © The Android Open Source Project                                                                   | Apache 2.0           | [链接↗](https://developer.android.com/develop/ui/compose/layouts/constraintlayout) |
-| androidx-webkit                       | Copyright © The Android Open Source Project                                                                   | Apache 2.0           | [链接↗](https://developer.android.com/jetpack/androidx/releases/webkit)            |
-| ANGLE                                 | Copyright 2018 The ANGLE Project Authors                                                                      | BSD 3-Clause License | [链接↗](http://angleproject.org/)                                                  |
-| Apache Commons Codec                  | -                                                                                                             | Apache 2.0           | [链接↗](https://commons.apache.org/proper/commons-codec)                           |
-| Apache Commons Compress               | -                                                                                                             | Apache 2.0           | [链接↗](https://commons.apache.org/proper/commons-compress)                        |
-| Apache Commons IO                     | -                                                                                                             | Apache 2.0           | [链接↗](https://commons.apache.org/proper/commons-io)                              |
-| ByteHook                              | Copyright © 2020-2024 ByteDance, Inc.                                                                         | MIT License          | [链接↗](https://github.com/bytedance/bhook)                                        |
-| BuildKeys                             | Copyright © 2026 MovTery                                                                                      | Aoache 2.0           | [链接↗](https://github.com/MovTery/BuildKeys)                                      |
-| Coil Compose                          | Copyright © 2025 Coil Contributors                                                                            | Apache 2.0           | [链接↗](https://github.com/coil-kt/coil)                                           |
-| Coil Gifs                             | Copyright © 2025 Coil Contributors                                                                            | Apache 2.0           | [链接↗](https://github.com/coil-kt/coil)                                           |
-| Coil SVG                              | Copyright © 2025 Coil Contributors                                                                            | Apache 2.0           | [链接↗](https://github.com/coil-kt/coil)                                           |
-| Fishnet                               | Copyright © 2025 Kyant                                                                                        | Apache 2.0           | [链接↗](https://github.com/Kyant0/Fishnet)                                         |
-| gl4es_extra_extra                     | Copyright © 2016-2018 Sebastien Chevalier; Copyright (c) 2013-2016 Ryan Hileman                               | MIT License          | [链接↗](https://github.com/PojavLauncherTeam/gl4es_extra_extra)                    |
-| Gson                                  | Copyright © 2008 Google Inc.                                                                                  | Apache 2.0           | [链接↗](https://github.com/google/gson)                                            |
-| kotlinx.coroutines                    | Copyright © 2000-2020 JetBrains s.r.o.                                                                        | Apache 2.0           | [链接↗](https://github.com/Kotlin/kotlinx.coroutines)                              |
-| ktor-client-content-negotiation       | Copyright © 2000-2023 JetBrains s.r.o.                                                                        | Apache 2.0           | [链接↗](https://ktor.io)                                                           |
-| ktor-client-core                      | Copyright © 2000-2023 JetBrains s.r.o.                                                                        | Apache 2.0           | [链接↗](https://ktor.io)                                                           |
-| ktor-client-okhttp                    | Copyright © 2000-2023 JetBrains s.r.o.                                                                        | Apache 2.0           | [链接↗](https://ktor.io)                                                           |
-| ktor-http                             | Copyright © 2000-2023 JetBrains s.r.o.                                                                        | Apache 2.0           | [链接↗](https://ktor.io)                                                           |
-| ktor-serialization-kotlinx-json       | Copyright © 2000-2023 JetBrains s.r.o.                                                                        | Apache 2.0           | [链接↗](https://ktor.io)                                                           |
-| LWJGL - Lightweight Java Game Library | Copyright © 2012-present Lightweight Java Game Library All rights reserved.                                   | BSD 3-Clause License | [链接↗](https://github.com/LWJGL/lwjgl3)                                           |
-| material-color-utilities              | Copyright 2021 Google LLC                                                                                     | Apache 2.0           | [链接↗](https://github.com/material-foundation/material-color-utilities)           |
-| Maven Artifact                        | Copyright © The Apache Software Foundation                                                                    | Apache 2.0           | [链接↗](https://github.com/apache/maven/tree/maven-3.9.9/maven-artifact)           |
-| Media3                                | Copyright © The Android Open Source Project                                                                   | Apache 2.0           | [链接↗](https://developer.android.com/jetpack/androidx/releases/media3)            |
-| Mesa                                  | Copyright © The Mesa Authors                                                                                  | MIT License          | [链接↗](https://mesa3d.org/)                                                       |
-| MobileGlues                           | Copyright © 2025-2026 MobileGL-Dev                                                                           | LGPL-2.1 License     | [链接↗](https://github.com/MobileGL-Dev/MobileGlues)                         |
-| MMKV                                  | Copyright © 2018 THL A29 Limited, a Tencent company.                                                          | BSD 3-Clause License | [链接↗](https://github.com/Tencent/MMKV)                                           |
-| Navigation 3                          | Copyright © The Android Open Source Project                                                                   | Apache 2.0           | [链接↗](https://developer.android.com/jetpack/androidx/releases/navigation3)       |
-| NG-GL4ES                              | Copyright © 2016-2018 Sebastien Chevalier; Copyright © 2013-2016 Ryan Hileman; Copyright (c) 2025-2026 BZLZHH | MIT License          | [链接↗](https://github.com/BZLZHH/NG-GL4ES)                                        |
-| OkHttp                                | Copyright © 2019 Square, Inc.                                                                                 | Apache 2.0           | [链接↗](https://github.com/square/okhttp)                                          |
-| Okio                                  | Copyright © 2013 Square, Inc.                                                                                 | Apache 2.0           | [链接↗](https://square.github.io/okio/)                                            |
-| OpenNBT                               | Copyright © 2013-2021 Steveice10.                                                                             | MIT License          | [链接↗](https://github.com/GeyserMC/OpenNBT)                                       |
-| Process Phoenix                       | Copyright © 2015 Jake Wharton                                                                                 | Apache 2.0           | [链接↗](https://github.com/JakeWharton/ProcessPhoenix)                             |
-| proxy-client-android                  | -                                                                                                             | LGPL-3.0 License     | [链接↗](https://github.com/TouchController/TouchController)                        |
-| Reorderable                           | Copyright © 2023 Calvin Liang                                                                                 | Apache 2.0           | [链接↗](https://github.com/Calvin-LL/Reorderable)                                  |
-| sdl2-compat                           | Copyright (C) 2026 Sam Lantinga <slouken@libsdl.org>                                                          | Zlib License         | [链接↗](https://github.com/libsdl-org/sdl2-compat)                                 |
-| SDL3                                  | Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>                                                     | Zlib License         | [链接↗](https://github.com/libsdl-org/SDL)                                         |
-| SimpleFPEWrapper                      | Copyright © 2026 MobileGL-Dev                                                                                | LGPL-3.0 License     | [链接↗](https://github.com/MobileGL-Dev/SimpleFPEWrapper)                    |
-| sora-editor                           | Copyright (C) 2020-2026  Rosemoe                                                                              | LGPL-2.1 License     | [链接↗](https://github.com/Rosemoe/sora-editor)                                    |
-| StringFog                             | Copyright © 2016-2023, Megatron King                                                                          | Apache 2.0           | [链接↗](https://github.com/MegatronKing/StringFog)                                 |
-| tm4e (TextMate for Eclipse)           | Copyright © Eclipse Foundation                                                                                | EPL-2.0 License      | [链接↗](https://github.com/eclipse-tm4e/tm4e)                                      |
-| XZ for Java                           | Copyright © The XZ for Java authors and contributors                                                          | 0BSD License         | [链接↗](https://tukaani.org/xz/java.html)                                          |
+Zeryth Launcher inherits numerous open-source libraries from its upstream projects, including:
+
+- PojavLauncher
+- HMCL
+- OpenJDK
+- LWJGL
+- Mesa
+- GL4ES
+- SDL
+- CommonMark
+- Starling/Sunrise Rust engine and crates
+
+Please refer to the upstream projects for the complete list of libraries and their respective licenses.
+
+---
+
+# 🤝 Contributing
+
+Contributions are welcome!
+
+Before contributing:
+
+1. Check existing issues and pull requests.
+2. Follow the project's coding style.
+3. Keep pull requests focused on a single feature or fix.
+4. Document significant changes clearly.
+
+---
+
+# ⚠️ Support & Disclaimer
+
+- This is an **unofficial community fork**.
+- Official support should be requested from the upstream Zalith Launcher projects.
+- Please report bugs through this repository's issue tracker.
+- Use this software at your own risk.
+- Zeryth Launcher is **not affiliated with Mojang Studios, Microsoft, or Zalith Launcher 2.**
+
+Minecraft is a trademark of Mojang Studios.
+
+---
+
+# 🔒 Security & Privacy
+
+- Download releases only from the official Zeryth Launcher repository.
+- Be cautious of unofficial mirrors or modified APKs.
+- Report security issues responsibly through GitHub Issues.
+
+---
+
+# ❤️ Credits
+
+Zeryth Launcher would not exist without the incredible work of the open-source community.
+
+Special thanks to:
+
+- Zalith Launcher 2 Developers
+- Star1xr, author of Zalith Launcher 2+
+- Zalith Launcher Team
+- Starling/Sunrise contributors
+- PojavLauncher Developers
+- HMCL Developers
+- OpenJDK Contributors
+- LWJGL Developers
+- Mesa Team
+- GL4ES Developers
+- SDL Developers
+- Every contributor to the Minecraft Android launcher ecosystem
+
+Thank you for making Minecraft on Android possible.
+
+---
+
+# 🔗 Contact & Links
+
+**Zeryth Launcher**
+https://github.com/ZerythLauncher/Zeryth-Launcher
+
+**Primary Upstream (Zalith Launcher 2)**
+https://github.com/ZalithLauncher/ZalithLauncher2
+
+---
+
+**Zeryth Launcher** is an independent community fork created to extend and improve the Zalith Launcher experience while respecting and preserving the work of its upstream projects.
+
+Made with ❤️ by **Rami1l**
