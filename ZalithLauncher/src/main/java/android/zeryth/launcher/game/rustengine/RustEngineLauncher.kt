@@ -128,6 +128,22 @@ object RustEngineLauncher {
             }.onFailure {
                 Logger.warning(TAG, "Could not stage wardrobe appearance", it)
             }
+            // Strip the engine launcher UI from the launch path: with an
+            // owner account (Microsoft/Ely federated into the engine store)
+            // the engine's start() goes straight to the game when
+            // `open_directly` is set or the `launcher-play` marker exists.
+            // Zeryth's version manager now hosts every launcher area.
+            runCatching {
+                val cfg = RustContentStore.readLauncherConfig(engineHome)
+                if (!cfg.optBoolean("open_directly", false)) {
+                    cfg.put("open_directly", true)
+                    RustContentStore.writeLauncherConfig(engineHome, cfg)
+                }
+                File(privateDir, "launcher-open").delete()
+                File(privateDir, "launcher-play").writeBytes(ByteArray(0))
+            }.onFailure {
+                Logger.warning(TAG, "Could not stage direct-to-game launch", it)
+            }
             // Recorded for non-Activity callers (the engine's documents
             // provider runs in its own process and cannot see the intent
             // extra): StarlingActivity.sharedFolder falls back to this file.

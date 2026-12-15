@@ -69,7 +69,6 @@ import android.zeryth.launcher.ui.screens.content.versions.ModifyVersionScreen
 import android.zeryth.launcher.ui.screens.content.versions.ModsManagerScreen
 import android.zeryth.launcher.ui.screens.content.versions.RustContentLibraryScreen
 import android.zeryth.launcher.ui.screens.content.versions.RustSettingsScreen
-import android.zeryth.launcher.ui.screens.content.versions.RustSkinsScreen
 import android.zeryth.launcher.ui.screens.content.versions.SunriseModsScreen
 import android.zeryth.launcher.ui.screens.content.versions.ResourcePackManageScreen
 import android.zeryth.launcher.ui.screens.content.versions.SavesManagerScreen
@@ -171,7 +170,6 @@ private val settingItems = listOf(
     CategoryItem(NormalNavKey.Versions.ShadersManager, { CategoryIcon(R.drawable.ic_lightbulb, R.string.shader_pack_manage) }, R.string.shader_pack_manage),
     CategoryItem(NormalNavKey.Versions.ScreenshotsManager, { CategoryIcon(R.drawable.ic_photo_library_outlined, R.string.screenshots_manage) }, R.string.screenshots_manage),
     CategoryItem(NormalNavKey.Versions.RustSettings, { CategoryIcon(R.drawable.ic_settings_filled, R.string.versions_settings_rust_settings) }, R.string.versions_settings_rust_settings),
-    CategoryItem(NormalNavKey.Versions.RustSkins, { CategoryIcon(R.drawable.ic_person_outlined, R.string.versions_settings_rust_skins) }, R.string.versions_settings_rust_skins),
     CategoryItem(NormalNavKey.Versions.ServerList, { CategoryIcon(R.drawable.ic_dns_outlined, R.string.servers_list) }, R.string.servers_list, division = true),
 )
 
@@ -196,8 +194,7 @@ private fun TabMenu(
     } else {
         settingItems.filterNot {
             it.key is NormalNavKey.Versions.ContentLibrary ||
-                it.key is NormalNavKey.Versions.RustSettings ||
-                it.key is NormalNavKey.Versions.RustSkins
+                it.key is NormalNavKey.Versions.RustSettings
         }
     }
     val ctx = rememberAnimatedContext(isVisible = isVisible)
@@ -369,15 +366,6 @@ private fun NavigationUI(
                         backToMainScreen = backToMainScreen,
                         version = version,
                         eventViewModel = eventViewModel
-                    )
-                }
-                entry<NormalNavKey.Versions.RustSkins> {
-                    RustSkinsScreen(
-                        mainScreenKey = mainScreenKey,
-                        versionsScreenKey = versionsScreenKey,
-                        backToMainScreen = backToMainScreen,
-                        version = version,
-                        submitError = submitError
                     )
                 }
                 entry<NormalNavKey.Versions.SavesManager> {

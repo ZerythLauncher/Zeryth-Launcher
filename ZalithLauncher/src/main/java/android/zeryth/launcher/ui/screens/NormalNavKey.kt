@@ -157,10 +157,6 @@ sealed interface NormalNavKey : TitledNavKey {
         @Serializable data object RustSettings : Versions {
             @Contextual override val title: AndroidStringText = androidText(R.string.versions_settings_rust_settings)
         }
-        /** Rust 引擎皮肤屏幕（仅 Rust 引擎版本可见） */
-        @Serializable data object RustSkins : Versions {
-            @Contextual override val title: AndroidStringText = androidText(R.string.versions_settings_rust_skins)
-        }
     }
 
     /** 导出整合包屏幕 */
