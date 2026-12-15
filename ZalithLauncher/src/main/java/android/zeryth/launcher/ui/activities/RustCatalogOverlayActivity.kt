@@ -1,0 +1,72 @@
+package android.zeryth.launcher.ui.activities
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import android.zeryth.launcher.R
+import android.zeryth.launcher.ui.toAndroidString
+import android.zeryth.launcher.ui.screens.content.versions.RustModStoreContent
+import android.zeryth.launcher.ui.theme.ZalithLauncherTheme
+import java.io.File
+
+/**
+ * In-game Catalog replacement: a translucent ZL2-styled Compose overlay
+ * hosted over the running game (launched from the engine's catalog button
+ * via StarlingActivity.openZerythCatalog). Shows the same store UI as the
+ * version manager's Mods tab; finishing returns to the game.
+ */
+class RustCatalogOverlayActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val routedHome = intent?.getStringExtra("zeryth_rust_home")
+        if (routedHome.isNullOrEmpty()) {
+            finish()
+            return
+        }
+        val gameHome = File(routedHome)
+
+        setContent {
+            var errorMessage by remember { mutableStateOf<String?>(null) }
+
+            ZalithLauncherTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.surface
+                ) {
+                    RustModStoreContent(
+                        gameHome = gameHome,
+                        eventViewModel = null,
+                        submitError = {
+                            errorMessage = it.message.toAndroidString(applicationContext)
+                        },
+                        onClose = { finish() }
+                    )
+                }
+                errorMessage?.let { message ->
+                    AlertDialog(
+                        onDismissRequest = { errorMessage = null },
+                        text = { Text(text = message) },
+                        confirmButton = {
+                            TextButton(onClick = { errorMessage = null }) {
+                                Text(text = stringResource(R.string.generic_close))
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}

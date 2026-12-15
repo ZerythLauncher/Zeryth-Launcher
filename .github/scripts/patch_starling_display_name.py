@@ -93,13 +93,13 @@ repl(
     "        sunrise_client::ha_launcher::backend::initialize(folder.into());",
 )
 
-# In-game Catalog redirects to the hosting launcher's store (Android only):
+# In-game Catalog opens the hosting launcher Compose overlay (Android only):
 # open_catalog_on hands off via JNI instead of showing the engine catalog.
 # Anchor survives replacement, so guard on the new fn's presence instead
 # of the generic repl (which would insert it twice on the second pass).
 _android_rs = CRATES / "sunrise-client/src/android.rs"
 _android_text = _android_rs.read_text(encoding="utf-8")
-if "pub fn open_zeryth_store" not in _android_text:
+if "pub fn open_zeryth_catalog" not in _android_text:
     _anchor = "pub fn finish_and_exit() -> ! {"
     if _anchor not in _android_text:
         raise SystemExit(f"patch: anchor not found in {_android_rs} (pin drift?)")
@@ -108,16 +108,16 @@ if "pub fn open_zeryth_store" not in _android_text:
             _anchor,
             "/// Zeryth integration: hand off to the hosting launcher's mod store\n"
             "/// instead of showing the engine's own catalog screen.\n"
-            "pub fn open_zeryth_store() {\n"
+            "pub fn open_zeryth_catalog() {\n"
             "    with_activity(|env, activity| {\n"
-            "        env.call_method(activity, \"openZerythStore\", \"()V\", &[]).map(drop)\n"
+            "        env.call_method(activity, \"openZerythCatalog\", \"()V\", &[]).map(drop)\n"
             "    });\n"
             "}\n\n" + _anchor,
             1,
         ),
         encoding="utf-8",
     )
-    print(f"patch: {_android_rs.relative_to(ROOT)}: open_zeryth_store inserted")
+    print(f"patch: {_android_rs.relative_to(ROOT)}: open_zeryth_catalog inserted")
 repl(
     CRATES / "sunrise-client-gameplay/src/game/starling/mod_catalog.rs",
     "    pub(super) fn open_catalog_on(&mut self, shelf: Shelf) {\n"
@@ -130,7 +130,7 @@ repl(
     "        #[cfg(target_os = \"android\")]\n"
     "        {\n"
     "            self.client.catalog.shelf = shelf;\n"
-    "            sunrise_client::android::open_zeryth_store();\n"
+    "            sunrise_client::android::open_zeryth_catalog();\n"
     "            return;\n"
     "        }\n"
     "        self.client.catalog.shelf = shelf;\n"

@@ -157,10 +157,6 @@ public class StarlingActivity extends NativeActivity {
     /** The game holds the pointer (capturePointer); on the UI thread only. */
     private boolean pointerWanted;
 
-    /** Zeryth integration: set when openZerythStore already forwarded to the
-     *  hosting launcher, so GameActivity.finish() does not forward again. */
-    protected boolean zerythForwardHandled = false;
-
     /** Zeryth integration: set by restart() so finish() does not forward to
      *  the hosting launcher while the engine restarts into its own screens. */
     protected boolean zerythRestarting = false;
@@ -829,32 +825,29 @@ public class StarlingActivity extends NativeActivity {
     }
 
     /**
-     * Zeryth integration: the in-game Catalog button hands off to the
-     * hosting launcher's mod store for this instance (deep link via the
-     * zeryth_open_rust_store extra), then finishes this activity. The
-     * engine process ends itself afterwards as usual; ZL2 stays alive.
+     * Zeryth integration: the in-game Catalog button shows the hosting
+     * launcher's Compose store as an overlay activity over the game
+     * (instead of the engine's own catalog screen). The game activity
+     * stays underneath; finishing the overlay returns to the game.
      */
-    public void openZerythStore() {
+    public void openZerythCatalog() {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
                 try {
+                    Intent overlay = new Intent(StarlingActivity.this,
+                            android.zeryth.launcher.ui.activities.RustCatalogOverlayActivity.class);
                     String routedHome = getIntent() != null
                             ? getIntent().getStringExtra("zeryth_rust_home")
                             : null;
-                    Intent back = new Intent(StarlingActivity.this,
-                            android.zeryth.launcher.ui.activities.MainActivity.class);
                     if (routedHome != null) {
-                        back.putExtra("zeryth_open_rust_store", routedHome);
+                        overlay.putExtra("zeryth_rust_home", routedHome);
                     }
-                    back.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    zerythForwardHandled = true;
-                    startActivity(back);
+                    startActivity(overlay);
                 } catch (Exception ignored) {
-                    // Falling through to finish() still returns via GameActivity.
+                    // The engine's own catalog remains unavailable; the
+                    // game underneath is unaffected either way.
                 }
-                finish();
             }
         });
     }
