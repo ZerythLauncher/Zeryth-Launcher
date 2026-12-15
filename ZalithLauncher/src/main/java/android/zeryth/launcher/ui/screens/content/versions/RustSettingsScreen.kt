@@ -48,6 +48,7 @@ import android.zeryth.launcher.ui.screens.content.settings.layouts.CardPosition
 import android.zeryth.launcher.ui.screens.content.settings.layouts.IntSliderSettingsCard
 import android.zeryth.launcher.ui.screens.content.settings.layouts.ListSettingsCard
 import android.zeryth.launcher.ui.screens.content.settings.layouts.SettingsCard
+import android.zeryth.launcher.ui.screens.content.settings.layouts.SettingsCardColumn
 import android.zeryth.launcher.ui.screens.content.settings.layouts.SwitchSettingsCard
 import android.zeryth.launcher.viewmodel.EventViewModel
 import kotlinx.coroutines.Dispatchers
@@ -60,13 +61,11 @@ private enum class RustSettingsCategory {
     OVERVIEW, VIDEO, LAUNCHER, CONTROLS, EXPERIMENTAL, DIAGNOSTICS, ACCOUNT
 }
 
-private fun cardPosition(index: Int, count: Int): CardPosition = CardPosition.Single
-
 /**
  * Engine settings for Rust instances, built with the exact same layout as
  * the Java version settings (see VersionConfigScreen): AnimatedColumn on the
- * page background (no outer container, so cards stand out as individuals —
- * every card is CardPosition.Single with spaced gaps) of
+ * page background (no outer container, so the group stands out; the
+ * overview keeps standalone Single cards) of
  * SwitchSettingsCard / IntSliderSettingsCard / ListSettingsCard.
  * Video/Controls edit `options.txt`; Launcher/Experimental edit
  * `android-launcher.json` (unknown keys preserved).
@@ -219,7 +218,7 @@ fun RustSettingsScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     visibleCards.forEachIndexed { index, (cat, texts) ->
                                         SettingsCard(
-                                            position = cardPosition(index, visibleCards.size),
+                                            position = CardPosition.Single,
                                             title = stringResource(texts.first),
                                             summary = stringResource(texts.second),
                                             onClick = { category = cat },
@@ -237,18 +236,18 @@ fun RustSettingsScreen(
                         }
 
                         RustSettingsCategory.VIDEO -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SettingsCardColumn {
                                 IntSliderSettingsCard(
                                     value = optInt("renderDistance", 12).coerceIn(2, 32),
                                     title = stringResource(R.string.rust_settings_render_distance),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Top,
                                     valueRange = 2f..32f,
                                     onValueChange = { putOption("renderDistance", it.toString()) }
                                 )
                                 IntSliderSettingsCard(
                                     value = optInt("simulationDistance", 12).coerceIn(2, 32),
                                     title = stringResource(R.string.rust_settings_simulation_distance),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     valueRange = 2f..32f,
                                     onValueChange = { putOption("simulationDistance", it.toString()) }
                                 )
@@ -257,7 +256,7 @@ fun RustSettingsScreen(
                                     currentId = optInt("maxFps", 260).coerceAtMost(260).toString(),
                                     defaultId = "260",
                                     title = stringResource(R.string.rust_settings_max_fps),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     getItemText = { fps ->
                                         if (fps == "260") stringResource(R.string.rust_settings_unlimited)
                                         else "$fps FPS"
@@ -270,7 +269,7 @@ fun RustSettingsScreen(
                                     currentId = options["graphicsPreset"] ?: "fancy",
                                     defaultId = "fancy",
                                     title = stringResource(R.string.rust_settings_graphics),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     getItemText = { it.replaceFirstChar { c -> c.uppercase() } },
                                     getItemId = { it },
                                     onValueChange = { putOption("graphicsPreset", it) }
@@ -280,7 +279,7 @@ fun RustSettingsScreen(
                                     currentId = optInt("particles", 0).toString(),
                                     defaultId = "0",
                                     title = stringResource(R.string.rust_settings_particles),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     getItemText = { p ->
                                         listOf("All", "Decreased", "Minimal")[p.toIntOrNull() ?: 0]
                                     },
@@ -292,7 +291,7 @@ fun RustSettingsScreen(
                                     currentId = options["renderClouds"] ?: "true",
                                     defaultId = "true",
                                     title = stringResource(R.string.rust_settings_clouds),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     getItemText = { c ->
                                         when (c) {
                                             "false" -> "Off"
@@ -306,7 +305,7 @@ fun RustSettingsScreen(
                                 IntSliderSettingsCard(
                                     value = optInt("mipmapLevels", 4).coerceIn(0, 4),
                                     title = stringResource(R.string.rust_settings_mipmap),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     valueRange = 0f..4f,
                                     onValueChange = { putOption("mipmapLevels", it.toString()) }
                                 )
@@ -315,7 +314,7 @@ fun RustSettingsScreen(
                                     currentId = optInt("guiScale", 0).toString(),
                                     defaultId = "0",
                                     title = stringResource(R.string.rust_settings_gui_scale),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     getItemText = { g -> if (g == "0") "Auto" else g },
                                     getItemId = { it },
                                     onValueChange = { putOption("guiScale", it) }
@@ -323,14 +322,14 @@ fun RustSettingsScreen(
                                 IntSliderSettingsCard(
                                     value = optInt("fov", 70).coerceIn(30, 110),
                                     title = stringResource(R.string.rust_settings_fov),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     valueRange = 30f..110f,
                                     onValueChange = { putOption("fov", it.toString()) }
                                 )
                                 IntSliderSettingsCard(
                                     value = (optDouble("gamma", 0.5) * 100).toInt().coerceIn(0, 100),
                                     title = stringResource(R.string.rust_settings_gamma),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     valueRange = 0f..100f,
                                     valueText = { "%.1f".format(it / 100f) },
                                     onValueChange = { putOption("gamma", "%.1f".format(it / 100f)) }
@@ -339,37 +338,37 @@ fun RustSettingsScreen(
                                     checked = optBool("enableVsync", true),
                                     onCheckedChange = { putOption("enableVsync", it.toString()) },
                                     title = stringResource(R.string.rust_settings_vsync),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = optBool("ao", true),
                                     onCheckedChange = { putOption("ao", it.toString()) },
                                     title = stringResource(R.string.rust_settings_smooth_lighting),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = optBool("entityShadows", true),
                                     onCheckedChange = { putOption("entityShadows", it.toString()) },
                                     title = stringResource(R.string.rust_settings_entity_shadows),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = optBool("vignette", true),
                                     onCheckedChange = { putOption("vignette", it.toString()) },
                                     title = stringResource(R.string.rust_settings_vignette),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Bottom
                                 )
                             }
                         }
 
                         RustSettingsCategory.LAUNCHER -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SettingsCardColumn {
                                 ListSettingsCard(
                                     items = listOf("vulkan-compatibility", "vulkan", "open-gl"),
                                     currentId = cfgString("renderer", "vulkan-compatibility"),
                                     defaultId = "vulkan-compatibility",
                                     title = stringResource(R.string.rust_settings_renderer),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Top,
                                     getItemText = { r ->
                                         when (r) {
                                             "vulkan" -> "Vulkan / GPU batching"
@@ -388,13 +387,13 @@ fun RustSettingsScreen(
                                     currentId = cfgString("orientation", "landscape"),
                                     defaultId = "landscape",
                                     title = stringResource(R.string.rust_settings_orientation),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     getItemText = { it.replaceFirstChar { c -> c.uppercase() } },
                                     getItemId = { it },
                                     onValueChange = { v -> putConfig { put("orientation", v) } }
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     title = stringResource(R.string.rust_settings_profile),
                                     summary = launcherConfig.optInt("profile", 0).toString(),
                                     onClick = {}
@@ -403,7 +402,7 @@ fun RustSettingsScreen(
                                 IntSliderSettingsCard(
                                     value = if (uiScale == 0) 100 else uiScale.coerceIn(50, 200),
                                     title = stringResource(R.string.rust_settings_ui_scale),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     valueRange = 50f..200f,
                                     suffix = "%",
                                     onValueChange = { v -> putConfig { put("ui_scale_percent", v) } }
@@ -418,7 +417,7 @@ fun RustSettingsScreen(
                                     currentId = theme.optString("preset", "obsidian-violet"),
                                     defaultId = "obsidian-violet",
                                     title = stringResource(R.string.rust_settings_theme_preset),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     getItemText = { it.replace('-', ' ').replaceFirstChar { c -> c.uppercase() } },
                                     getItemId = { it },
                                     onValueChange = { v ->
@@ -434,7 +433,7 @@ fun RustSettingsScreen(
                                     currentId = theme.optString("appearance", "dark"),
                                     defaultId = "dark",
                                     title = stringResource(R.string.rust_settings_theme_appearance),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     getItemText = { it.replaceFirstChar { c -> c.uppercase() } + " Mode" },
                                     getItemId = { it },
                                     onValueChange = { v ->
@@ -449,19 +448,19 @@ fun RustSettingsScreen(
                                     checked = cfgBool("keypad_controls", false),
                                     onCheckedChange = { v -> putConfig { put("keypad_controls", v) } },
                                     title = stringResource(R.string.rust_settings_keypad),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = cfgBool("record_performance", false),
                                     onCheckedChange = { v -> putConfig { put("record_performance", v) } },
                                     title = stringResource(R.string.rust_settings_record_performance),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 val workers = launcherConfig.optInt("worker_limit", 0)
                                 IntSliderSettingsCard(
                                     value = workers.coerceIn(0, 16),
                                     title = stringResource(R.string.rust_settings_worker_limit),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Bottom,
                                     valueRange = 0f..16f,
                                     valueText = { if (it.toInt() == 0) "Auto" else it.toInt().toString() },
                                     onValueChange = { v -> putConfig { put("worker_limit", v) } }
@@ -470,11 +469,11 @@ fun RustSettingsScreen(
                         }
 
                         RustSettingsCategory.CONTROLS -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SettingsCardColumn {
                                 IntSliderSettingsCard(
                                     value = (optDouble("mouseSensitivity", 0.5) * 100).toInt().coerceIn(0, 100),
                                     title = stringResource(R.string.rust_settings_sensitivity),
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Top,
                                     valueRange = 0f..100f,
                                     suffix = "%",
                                     valueText = { "${it.toInt()}%" },
@@ -484,100 +483,100 @@ fun RustSettingsScreen(
                                     checked = optBool("toggleCrouch", false),
                                     onCheckedChange = { putOption("toggleCrouch", it.toString()) },
                                     title = stringResource(R.string.rust_controls_toggle_crouch),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = optBool("toggleSprint", false),
                                     onCheckedChange = { putOption("toggleSprint", it.toString()) },
                                     title = stringResource(R.string.rust_controls_toggle_sprint),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = optBool("toggleAttack", false),
                                     onCheckedChange = { putOption("toggleAttack", it.toString()) },
                                     title = stringResource(R.string.rust_controls_toggle_attack),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = optBool("toggleUse", false),
                                     onCheckedChange = { putOption("toggleUse", it.toString()) },
                                     title = stringResource(R.string.rust_controls_toggle_use),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = optBool("autoJump", false),
                                     onCheckedChange = { putOption("autoJump", it.toString()) },
                                     title = stringResource(R.string.rust_controls_auto_jump),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = optBool("invertYMouse", false),
                                     onCheckedChange = { putOption("invertYMouse", it.toString()) },
                                     title = stringResource(R.string.rust_controls_invert_y),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Bottom
                                 )
                             }
                         }
 
                         RustSettingsCategory.EXPERIMENTAL -> {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SettingsCardColumn {
                                 SwitchSettingsCard(
                                     checked = cfgBool("experimental_leaf_culling", false),
                                     onCheckedChange = { v -> putConfig { put("experimental_leaf_culling", v) } },
                                     title = stringResource(R.string.rust_exp_leaf_culling),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Top
                                 )
                                 SwitchSettingsCard(
                                     checked = cfgBool("super_perf_mode", false),
                                     onCheckedChange = { v -> putConfig { put("super_perf_mode", v) } },
                                     title = stringResource(R.string.rust_exp_super_perf),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = cfgBool("battery_perf_mode", false),
                                     onCheckedChange = { v -> putConfig { put("battery_perf_mode", v) } },
                                     title = stringResource(R.string.rust_exp_battery_perf),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = cfgBool("max_fps_mode", false),
                                     onCheckedChange = { v -> putConfig { put("max_fps_mode", v) } },
                                     title = stringResource(R.string.rust_exp_max_fps_mode),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = cfgBool("fast_chunk_upload", true),
                                     onCheckedChange = { v -> putConfig { put("fast_chunk_upload", v) } },
                                     title = stringResource(R.string.rust_exp_fast_chunk_upload),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = cfgBool("disable_launcher_animations", false),
                                     onCheckedChange = { v -> putConfig { put("disable_launcher_animations", v) } },
                                     title = stringResource(R.string.rust_exp_disable_launcher_anim),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = cfgBool("disable_game_animations", false),
                                     onCheckedChange = { v -> putConfig { put("disable_game_animations", v) } },
                                     title = stringResource(R.string.rust_exp_disable_game_anim),
-                                    position = CardPosition.Single
+                                    position = CardPosition.Bottom
                                 )
                             }
                         }
 
                         RustSettingsCategory.DIAGNOSTICS -> {
                             val metrics = context.resources.displayMetrics
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SettingsCardColumn {
                                 SettingsCard(
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Top,
                                     title = stringResource(R.string.rust_diag_device),
                                     summary = "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · " +
                                         "${metrics.widthPixels}×${metrics.heightPixels}",
                                     onClick = {}
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     title = stringResource(R.string.rust_diag_vulkan),
                                     summary = stringResource(
                                         if (RustEngineLauncher.supportsVulkan(context)) {
@@ -589,7 +588,7 @@ fun RustSettingsScreen(
                                     onClick = {}
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     title = stringResource(R.string.rust_diag_open_folder),
                                     summary = gameHome.absolutePath,
                                     onClick = {
@@ -609,7 +608,7 @@ fun RustSettingsScreen(
                                     }
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Bottom,
                                     title = stringResource(R.string.rust_diag_open_logs),
                                     onClick = {
                                         val logs = PathManager.getLauncherLogsDir(context)
@@ -657,9 +656,9 @@ fun RustSettingsScreen(
                                     }
                                 }.getOrNull()
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SettingsCardColumn {
                                 SettingsCard(
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Top,
                                     title = stringResource(R.string.rust_account_current),
                                     summary = (account?.username ?: "Steve") +
                                         if (account != null && account.isMicrosoftAccount()) " (Microsoft)"
@@ -668,14 +667,14 @@ fun RustSettingsScreen(
                                     onClick = {}
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Middle,
                                     title = stringResource(R.string.rust_account_engine_profile),
                                     summary = engineProfile
                                         ?: stringResource(R.string.rust_account_engine_none),
                                     onClick = {}
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Single,
+                                    position = CardPosition.Bottom,
                                     title = stringResource(R.string.rust_account_manage_note),
                                     onClick = {}
                                 )
