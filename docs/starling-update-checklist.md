@@ -127,6 +127,41 @@ Launcher-side counterparts (in this repo, review on update):
    - A content mod installs/enables from the store tab; game launches
      straight in (no launcher screen) with a Microsoft/Ely account.
 
+## New upstream content/settings in surfaces we replaced
+
+Our Compose hub/catalog/settings mirror upstream UI by hand, so new
+upstream content ports in three different ways:
+
+- **Automatic (data-driven, no port needed):** Sunrise mod-store registry
+  entries and Modrinth packs/shaders are fetched at runtime — new drops
+  appear on their own. Engine data assets (default touch layouts/presets,
+  themes) come with the pinned release APK. The Rust layout editor is still
+  engine code (“Customize Controls” delegates to it), so editor features
+  arrive with the engine pin bump.
+- **Preserved but not exposed (safe, no data loss):** `options.txt` /
+  `sunrise-graphics.txt` round-trip as whole key maps, and
+  `sunrise-touch.json` / `android-launcher.json` round-trip as whole
+  JSON (clone-on-write), so new upstream keys survive our screens untouched.
+  Preset apply is whole-file JSON with a small preserved-keys list, so new
+  fields inside preset files also survive.
+- **Manual port (new UI surface):** a new hub tab/option, touch-settings
+  field, options/graphics key, or catalog shelf in upstream does **not**
+  appear in our Compose screens until ported. On each pin bump, diff the
+  surface-defining files between tags:
+  - `crates/sunrise-client/src/android_control_ui.rs` +
+    `android_control_theme.rs` (hub tabs/actions),
+  - `crates/sunrise-client-render/src/android_controls*` (touch-settings
+    schema for `sunrise-touch.json`),
+  - `crates/sunrise-level/src/options_file.rs` (options defaults) and the
+    `sunrise-graphics.txt` defaults,
+  - `crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs`
+    (catalog shelves/kinds — consumed via `open_catalog_on`).
+  For each new field: add the accessor in `RustContentStore.kt` (same file,
+  same key/format), add the Compose card in `RustHubContent.kt` /
+  `RustSettingsScreen.kt` in the existing card pattern, and add strings.
+  If upstream renamed/retyped an existing key, migrate in the store layer
+  (old → new) in the same commit as the anchor fixes from step 4.
+
 ## Rollback
 
 Set `build_engine_source: false` when dispatching (or revert the pin
