@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package android.zeryth.launcher.ui.screens.content.versions
 
 import android.content.Intent
