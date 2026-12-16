@@ -465,7 +465,9 @@ fun RustModStoreContent(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         state = scrollState
                     ) {
-                        if (registry == null && registryError == null) {
+                        if ((!isModrinthMode && registry == null && registryError == null) ||
+                            (isModrinthMode && modrinthLoading)
+                        ) {
                             item(key = "registry_loading") {
                                 Box(
                                     modifier = Modifier
