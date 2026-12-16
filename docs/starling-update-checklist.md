@@ -162,6 +162,31 @@ upstream content ports in three different ways:
   If upstream renamed/retyped an existing key, migrate in the store layer
   (old → new) in the same commit as the anchor fixes from step 4.
 
+## When upstream changes conflict with our fixes
+
+Every fix is a presence-guarded patch block, so conflicts fail loudly
+(`SystemExit: … (pin drift?)`, red CI) instead of silently mis-patching.
+Three cases, decided per fix:
+
+- **Anchor drift (code moved/renamed):** the script stops at the exact
+  file+anchor. Re-read the new upstream code, re-anchor, and confirm the
+  surrounding semantics are unchanged (not just that the text matches
+  somewhere). Anchors: display literals, `finish_and_exit`, onStorage
+  chain, hub toggle snippet, `open_catalog_on` signature, `hub_before`,
+  `mobile_frame`, `pauseOnLostFocus` line, `focus_lost` assignment.
+- **Upstream fixed the same bug:** drop that patch block instead of
+  keeping a redundant one (double `backend::initialize`, double
+  consumption, etc. are worse than useless). Candidates: routed-folder
+  theme init, focus/pause handling. Verify with the matching device
+  check from step 7 that the stock behavior is now correct.
+- **Upstream changed semantics/APIs our fix relies on:** rework the
+  patch to the new API. Watch: hub internals (`hub_state`, hub toggle,
+  `open_editor`), catalog `Shelf`/`open_catalog_on`, touch-settings
+  load path (`Settings::load_from`, `Graphics::load`), focus events.
+  Each fix has a dedicated device check in step 7 (theme stays default,
+  hub close doesn't land on Pause, editor opens immediately, custom
+  input dispatches, catalog opens) — all must pass after rework.
+
 ## Rollback
 
 Set `build_engine_source: false` when dispatching (or revert the pin
