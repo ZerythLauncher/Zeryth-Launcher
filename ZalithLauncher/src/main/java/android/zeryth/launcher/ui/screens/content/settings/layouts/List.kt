@@ -79,7 +79,8 @@ private fun <E> BaseListSettingsCard(
     enabled: Boolean = true,
     itemListPadding: PaddingValues = PaddingValues(start = 8.dp, end = 8.dp, bottom = 8.dp),
     titleStyle: TextStyle = MaterialTheme.typography.titleSmall,
-    summaryStyle: TextStyle = MaterialTheme.typography.labelSmall
+    summaryStyle: TextStyle = MaterialTheme.typography.labelSmall,
+    innerPadding: PaddingValues = PaddingValues(all = 16.dp)
 ) {
     require(items.isNotEmpty()) { "Items list cannot be empty" }
 
@@ -105,7 +106,7 @@ private fun <E> BaseListSettingsCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(enabled = enabled) { onExpandChange(!expanded) }
-                        .padding(all = 16.dp)
+                        .padding(innerPadding)
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
@@ -187,7 +188,8 @@ fun <E> ListSettingsCard(
     itemListPadding: PaddingValues = PaddingValues(start = 8.dp, end = 8.dp, bottom = 8.dp),
     onValueChange: (E) -> Unit = {},
     titleStyle: TextStyle = MaterialTheme.typography.titleSmall,
-    summaryStyle: TextStyle = MaterialTheme.typography.labelSmall
+    summaryStyle: TextStyle = MaterialTheme.typography.labelSmall,
+    innerPadding: PaddingValues = PaddingValues(all = 16.dp)
 ) {
     require(items.isNotEmpty()) { "Items list cannot be empty" }
 
@@ -237,7 +239,8 @@ fun <E> ListSettingsCard(
         enabled = enabled,
         itemListPadding = itemListPadding,
         titleStyle = titleStyle,
-        summaryStyle = summaryStyle
+        summaryStyle = summaryStyle,
+        innerPadding = innerPadding
     )
 }
 

@@ -21,6 +21,7 @@ package android.zeryth.launcher.ui.screens.content.settings.layouts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -76,7 +77,7 @@ fun IntSliderSettingsCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(all = 16.dp),
+                .padding(innerPadding),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Column(

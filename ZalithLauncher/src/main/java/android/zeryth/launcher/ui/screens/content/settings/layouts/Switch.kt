@@ -20,6 +20,7 @@ package android.zeryth.launcher.ui.screens.content.settings.layouts
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,6 +52,7 @@ fun SwitchSettingsCard(
     summaryStyle: TextStyle = MaterialTheme.typography.labelSmall,
     trailingIcon: @Composable (RowScope.() -> Unit)? = null,
     columnLayout: @Composable (ColumnScope.() -> Unit)? = null,
+    innerPadding: PaddingValues = PaddingValues(all = 16.dp),
 ) {
     SettingsCard(
         modifier = modifier,
@@ -63,7 +65,7 @@ fun SwitchSettingsCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(all = 16.dp),
+                .padding(innerPadding),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -116,6 +118,7 @@ fun SwitchSettingsCard(
     summaryStyle: TextStyle = MaterialTheme.typography.labelSmall,
     trailingIcon: @Composable (RowScope.() -> Unit)? = null,
     columnLayout: @Composable (ColumnScope.() -> Unit)? = null,
+    innerPadding: PaddingValues = PaddingValues(all = 16.dp),
 ) {
     SwitchSettingsCard(
         checked = unit.state,

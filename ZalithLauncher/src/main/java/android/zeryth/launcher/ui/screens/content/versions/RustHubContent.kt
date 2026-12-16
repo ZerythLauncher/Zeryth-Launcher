@@ -1,5 +1,7 @@
 package android.zeryth.launcher.ui.screens.content.versions
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -13,7 +15,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -77,7 +81,7 @@ fun RustHubContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) }
-    var tabMenuExpanded by remember { mutableStateOf(false) }
+    var sidebarExpanded by remember { mutableStateOf(true) }
     var showCustomPicker by remember { mutableStateOf(false) }
 
     var touch by remember { mutableStateOf(RustContentStore.readTouchConfig(gameHome)) }
@@ -157,7 +161,18 @@ fun RustHubContent(
                 .fillMaxHeight(0.92f),
             paddingValues = PaddingValues()
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                HubSidebar(
+                    expanded = sidebarExpanded,
+                    tab = tab,
+                    onSelect = { tab = it },
+                    onToggle = { sidebarExpanded = !sidebarExpanded }
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
                 CardTitleLayout(
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -182,41 +197,6 @@ fun RustHubContent(
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
-                        Box {
-                            IconTextButton(
-                                onClick = { tabMenuExpanded = true },
-                                painter = painterResource(R.drawable.ic_arrow_drop_down_rounded),
-                                text = stringResource(
-                                    when (tab) {
-                                        1 -> R.string.rust_hub_tab_controls
-                                        2 -> R.string.rust_hub_tab_aiming
-                                        3 -> R.string.rust_hub_tab_buttons
-                                        4 -> R.string.rust_hub_tab_advanced
-                                        else -> R.string.rust_hub_tab_recommended
-                                    }
-                                )
-                            )
-                            DropdownMenu(
-                                expanded = tabMenuExpanded,
-                                onDismissRequest = { tabMenuExpanded = false }
-                            ) {
-                                listOf(
-                                    0 to R.string.rust_hub_tab_recommended,
-                                    1 to R.string.rust_hub_tab_controls,
-                                    2 to R.string.rust_hub_tab_aiming,
-                                    3 to R.string.rust_hub_tab_buttons,
-                                    4 to R.string.rust_hub_tab_advanced
-                                ).forEach { (index, labelRes) ->
-                                    DropdownMenuItem(
-                                        text = { Text(text = stringResource(labelRes)) },
-                                        onClick = {
-                                            tab = index
-                                            tabMenuExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
                         IconButton(onClick = onClose) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_close),
@@ -235,18 +215,18 @@ fun RustHubContent(
                 ) {
                     when (tab) {
                         0 -> {
-                            SettingsCardColumn {
-                                IntSliderSettingsCard(
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                HubSliderCard(
                                     value = (graphics["resolutionScale"]?.toIntOrNull() ?: 100)
                                         .coerceIn(25, 200),
                                     title = stringResource(R.string.rust_settings_resolution_scale),
-                                    position = CardPosition.Top,
+                                    position = CardPosition.Single,
                                     valueRange = 25f..200f,
                                     suffix = "%",
                                     onValueChange = { putGraphics("resolutionScale", it.toString()) }
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     content = {
                                         FlowRow(
                                             modifier = Modifier
@@ -266,45 +246,45 @@ fun RustHubContent(
                                         }
                                     }
                                 )
-                                IntSliderSettingsCard(
+                                HubSliderCard(
                                     value = (touchDouble("sensitivity", 1.0) * 100).toInt()
                                         .coerceIn(0, 200),
                                     title = stringResource(R.string.rust_settings_touch_sensitivity),
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     valueRange = 0f..200f,
                                     suffix = "%",
                                     onValueChange = { v -> putTouch { put("sensitivity", v / 100.0) } }
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("virtual_mouse_enabled", false),
                                     onCheckedChange = { v -> putTouch { put("virtual_mouse_enabled", v) } },
                                     title = stringResource(R.string.rust_hub_virtual_mouse),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                IntSliderSettingsCard(
+                                HubSliderCard(
                                     value = (touchDouble("virtual_mouse_sensitivity", 1.0) * 100)
                                         .toInt().coerceIn(0, 200),
                                     title = stringResource(R.string.rust_hub_vm_sensitivity),
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     valueRange = 0f..200f,
                                     suffix = "%",
                                     onValueChange = { v ->
                                         putTouch { put("virtual_mouse_sensitivity", v / 100.0) }
                                     }
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("keyboard_button", false),
                                     onCheckedChange = { v -> putTouch { put("keyboard_button", v) } },
                                     title = stringResource(R.string.rust_hub_keyboard_button),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = optBool("pauseOnLostFocus", false),
                                     onCheckedChange = { putOption("pauseOnLostFocus", it.toString()) },
                                     title = stringResource(R.string.rust_hub_pause_background),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = if (launcherConfig.has("disable_game_animations")) {
                                         launcherConfig.optBoolean("disable_game_animations", false)
                                     } else {
@@ -314,14 +294,14 @@ fun RustHubContent(
                                         putConfig { put("disable_game_animations", v) }
                                     },
                                     title = stringResource(R.string.rust_hub_game_animations),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                ListSettingsCard(
+                                HubListCard(
                                     items = listOf("mcpe", "goy-control"),
                                     currentId = touchString("control_style", "mcpe"),
                                     defaultId = "mcpe",
                                     title = stringResource(R.string.rust_settings_control_style),
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     getItemText = { s ->
                                         if (s == "goy-control") "GoyControl" else "MCPE (Default)"
                                     },
@@ -329,7 +309,7 @@ fun RustHubContent(
                                     onValueChange = { v -> putTouch { put("control_style", v) } }
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Bottom,
+                                    position = CardPosition.Single,
                                     title = stringResource(R.string.rust_hub_customize),
                                     onClick = onCustomize
                                 )
@@ -347,35 +327,35 @@ fun RustHubContent(
                         }
 
                         1 -> {
-                            SettingsCardColumn {
-                                IntSliderSettingsCard(
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                HubSliderCard(
                                     value = (optInt("mouseSensitivity", 50)).coerceIn(0, 100),
                                     title = stringResource(R.string.rust_settings_sensitivity),
-                                    position = CardPosition.Top,
+                                    position = CardPosition.Single,
                                     valueRange = 0f..100f,
                                     suffix = "%",
                                     onValueChange = {
                                         putOption("mouseSensitivity", (it / 100f).toString())
                                     }
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("invert_y", false),
                                     onCheckedChange = { v -> putTouch { put("invert_y", v) } },
                                     title = stringResource(R.string.rust_controls_invert_y),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("split_controls", false),
                                     onCheckedChange = { v -> putTouch { put("split_controls", v) } },
                                     title = stringResource(R.string.rust_settings_split_controls),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                ListSettingsCard(
+                                HubListCard(
                                     items = listOf("crosshair", "tap", "dpad"),
                                     currentId = touchString("mode", "crosshair"),
                                     defaultId = "crosshair",
                                     title = stringResource(R.string.rust_hub_movement_mode),
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     getItemText = { m ->
                                         when (m) {
                                             "tap" -> "Joystick & tap to interact"
@@ -386,7 +366,7 @@ fun RustHubContent(
                                     getItemId = { it },
                                     onValueChange = { v -> putTouch { put("mode", v) } }
                                 )
-                                ListSettingsCard(
+                                HubListCard(
                                     items = listOf(
                                         "follow-finger", "mid-bottom-left",
                                         "right-side-anywhere", "absolute-fixed"
@@ -396,7 +376,7 @@ fun RustHubContent(
                                         ?.takeIf { it.isNotBlank() } ?: "follow-finger",
                                     defaultId = "follow-finger",
                                     title = stringResource(R.string.rust_settings_joystick_zone),
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     getItemText = { z ->
                                         when (z) {
                                             "mid-bottom-left" -> "Mid-Bottom Left"
@@ -414,152 +394,152 @@ fun RustHubContent(
                                         }
                                     }
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("left_handed", false),
                                     onCheckedChange = { v -> putTouch { put("left_handed", v) } },
                                     title = stringResource(R.string.rust_settings_left_handed),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("toggle_sprint", false),
                                     onCheckedChange = { v -> putTouch { put("toggle_sprint", v) } },
                                     title = stringResource(R.string.rust_controls_toggle_sprint),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("inventory_controls", false),
                                     onCheckedChange = { v -> putTouch { put("inventory_controls", v) } },
                                     title = stringResource(R.string.rust_settings_inventory_controls),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = optBool("autoJump", false),
                                     onCheckedChange = { putOption("autoJump", it.toString()) },
                                     title = stringResource(R.string.rust_controls_auto_jump),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("show_control_hub", true),
                                     onCheckedChange = { v -> putTouch { put("show_control_hub", v) } },
                                     title = stringResource(R.string.rust_settings_control_hub),
-                                    position = CardPosition.Bottom
+                                    position = CardPosition.Single
                                 )
                             }
                         }
 
                         2 -> {
-                            SettingsCardColumn {
-                                IntSliderSettingsCard(
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                HubSliderCard(
                                     value = (touchDouble("sensitivity_horizontal", 1.0) * 100)
                                         .toInt().coerceIn(0, 200),
                                     title = stringResource(R.string.rust_hub_sensitivity_h),
-                                    position = CardPosition.Top,
+                                    position = CardPosition.Single,
                                     valueRange = 0f..200f,
                                     suffix = "%",
                                     onValueChange = { v ->
                                         putTouch { put("sensitivity_horizontal", v / 100.0) }
                                     }
                                 )
-                                IntSliderSettingsCard(
+                                HubSliderCard(
                                     value = (touchDouble("sensitivity_vertical", 1.0) * 100)
                                         .toInt().coerceIn(0, 200),
                                     title = stringResource(R.string.rust_hub_sensitivity_v),
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     valueRange = 0f..200f,
                                     suffix = "%",
                                     onValueChange = { v ->
                                         putTouch { put("sensitivity_vertical", v / 100.0) }
                                     }
                                 )
-                                IntSliderSettingsCard(
+                                HubSliderCard(
                                     value = (touchDouble("virtual_mouse_pointer_scale", 1.0) * 100)
                                         .toInt().coerceIn(50, 200),
                                     title = stringResource(R.string.rust_hub_pointer_size),
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     valueRange = 50f..200f,
                                     suffix = "%",
                                     onValueChange = { v ->
                                         putTouch { put("virtual_mouse_pointer_scale", v / 100.0) }
                                     }
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("gyroscope", false),
                                     onCheckedChange = { v -> putTouch { put("gyroscope", v) } },
                                     title = stringResource(R.string.rust_hub_gyroscope),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                IntSliderSettingsCard(
+                                HubSliderCard(
                                     value = (touchDouble("gyro_sensitivity", 1.0) * 100)
                                         .toInt().coerceIn(0, 200),
                                     title = stringResource(R.string.rust_hub_gyro_sensitivity),
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     valueRange = 0f..200f,
                                     suffix = "%",
                                     onValueChange = { v ->
                                         putTouch { put("gyro_sensitivity", v / 100.0) }
                                     }
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("attack_button_look", false),
                                     onCheckedChange = { v -> putTouch { put("attack_button_look", v) } },
                                     title = stringResource(R.string.rust_hub_attack_look),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("crosshair_gestures", false),
                                     onCheckedChange = { v -> putTouch { put("crosshair_gestures", v) } },
                                     title = stringResource(R.string.rust_hub_crosshair_gestures),
-                                    position = CardPosition.Bottom
+                                    position = CardPosition.Single
                                 )
                             }
                         }
 
                         3 -> {
-                            SettingsCardColumn {
-                                IntSliderSettingsCard(
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                HubSliderCard(
                                     value = (touchDouble("button_scale", 1.0) * 100)
                                         .toInt().coerceIn(50, 200),
                                     title = stringResource(R.string.rust_settings_hud_scale),
-                                    position = CardPosition.Top,
+                                    position = CardPosition.Single,
                                     valueRange = 50f..200f,
                                     suffix = "%",
                                     onValueChange = { v ->
                                         putTouch { put("button_scale", v / 100.0) }
                                     }
                                 )
-                                IntSliderSettingsCard(
+                                HubSliderCard(
                                     value = touchDouble("circle_size", 32.0).toInt().coerceIn(16, 64),
                                     title = stringResource(R.string.rust_hub_circle_size),
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     valueRange = 16f..64f,
                                     onValueChange = { v -> putTouch { put("circle_size", v.toDouble()) } }
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("offhand_button", false),
                                     onCheckedChange = { v -> putTouch { put("offhand_button", v) } },
                                     title = stringResource(R.string.rust_hub_offhand),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("shield_button", false),
                                     onCheckedChange = { v -> putTouch { put("shield_button", v) } },
                                     title = stringResource(R.string.rust_hub_shield),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("sprint_button", false),
                                     onCheckedChange = { v -> putTouch { put("sprint_button", v) } },
                                     title = stringResource(R.string.rust_hub_sprint_button),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("contextual_interact", false),
                                     onCheckedChange = { v -> putTouch { put("contextual_interact", v) } },
                                     title = stringResource(R.string.rust_hub_contextual),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Bottom,
+                                    position = CardPosition.Single,
                                     title = stringResource(R.string.rust_hub_visibility_preset),
                                     onClick = {
                                         scope.launch {
@@ -575,53 +555,53 @@ fun RustHubContent(
                         }
 
                         else -> {
-                            SettingsCardColumn {
-                                SwitchSettingsCard(
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                HubSwitchCard(
                                     checked = touchBool("vibrate", true),
                                     onCheckedChange = { v -> putTouch { put("vibrate", v) } },
                                     title = stringResource(R.string.rust_hub_vibrate),
-                                    position = CardPosition.Top
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("ui_vibrate", false),
                                     onCheckedChange = { v -> putTouch { put("ui_vibrate", v) } },
                                     title = stringResource(R.string.rust_hub_ui_vibrate),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("avoid_cutout", true),
                                     onCheckedChange = { v -> putTouch { put("avoid_cutout", v) } },
                                     title = stringResource(R.string.rust_hub_avoid_cutout),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("dynamic_joystick", false),
                                     onCheckedChange = { v -> putTouch { put("dynamic_joystick", v) } },
                                     title = stringResource(R.string.rust_hub_dynamic_joystick),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                SwitchSettingsCard(
+                                HubSwitchCard(
                                     checked = touchBool("snap_to_grid", false),
                                     onCheckedChange = { v -> putTouch { put("snap_to_grid", v) } },
                                     title = stringResource(R.string.rust_hub_snap_grid),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Single
                                 )
-                                IntSliderSettingsCard(
+                                HubSliderCard(
                                     value = (touchDouble("horizontal_margin", 0.0) * 100)
                                         .toInt().coerceIn(0, 50),
                                     title = stringResource(R.string.rust_hub_margin_x),
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     valueRange = 0f..50f,
                                     suffix = "%",
                                     onValueChange = { v ->
                                         putTouch { put("horizontal_margin", v / 100.0) }
                                     }
                                 )
-                                IntSliderSettingsCard(
+                                HubSliderCard(
                                     value = (touchDouble("vertical_margin", 0.0) * 100)
                                         .toInt().coerceIn(0, 50),
                                     title = stringResource(R.string.rust_hub_margin_y),
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     valueRange = 0f..50f,
                                     suffix = "%",
                                     onValueChange = { v ->
@@ -629,7 +609,7 @@ fun RustHubContent(
                                     }
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     content = {
                                         Column(
                                             modifier = Modifier
@@ -665,12 +645,12 @@ fun RustHubContent(
                                     }
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     title = stringResource(R.string.rust_hub_send_custom),
                                     onClick = { showCustomPicker = true }
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Middle,
+                                    position = CardPosition.Single,
                                     title = stringResource(R.string.rust_hub_force_kill),
                                     onClick = {
                                         android.os.Process.killProcess(
@@ -679,7 +659,7 @@ fun RustHubContent(
                                     }
                                 )
                                 SettingsCard(
-                                    position = CardPosition.Bottom,
+                                    position = CardPosition.Single,
                                     title = stringResource(R.string.rust_hub_open_logs),
                                     onClick = {
                                         val logs = PathManager.getLauncherLogsDir(context)
@@ -694,6 +674,7 @@ fun RustHubContent(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -867,15 +848,15 @@ private fun HubPresetsSection(
         text = stringResource(R.string.rust_hub_presets),
         style = MaterialTheme.typography.labelLarge
     )
-    SettingsCardColumn {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         presets.forEachIndexed { index, preset ->
             val isActive = preset.id == activeId
             SettingsCard(
                 position = when {
                     presets.size <= 1 -> CardPosition.Single
-                    index == 0 -> CardPosition.Top
-                    index == presets.size - 1 -> CardPosition.Bottom
-                    else -> CardPosition.Middle
+                    index == 0 -> CardPosition.Single
+                    index == presets.size - 1 -> CardPosition.Single
+                    else -> CardPosition.Single
                 },
                 title = preset.name,
                 summary = preset.description +
@@ -923,7 +904,7 @@ private fun HubPresetsSection(
             )
         }
         SettingsCard(
-            position = CardPosition.Bottom,
+            position = CardPosition.Single,
             content = {
                 FlowRow(
                     modifier = Modifier
@@ -1135,4 +1116,172 @@ private fun HubPresetsSection(
             }
         )
     }
+}
+
+private val HUB_TABS = listOf(
+    Triple(0, R.string.rust_hub_tab_recommended, R.drawable.ic_dashboard_outlined),
+    Triple(1, R.string.rust_hub_tab_controls, R.drawable.ic_menu_custom_controls),
+    Triple(2, R.string.rust_hub_tab_aiming, R.drawable.img_mouse_pointer_crosshair),
+    Triple(3, R.string.rust_hub_tab_buttons, R.drawable.ic_extension_outlined),
+    Triple(4, R.string.rust_hub_tab_advanced, R.drawable.ic_build_outlined)
+)
+
+/**
+ * Left tab sidebar: expanded shows icon+label rows; collapsed shrinks to a
+ * single rounded bump holding the expand icon (plus the active tab's icon).
+ */
+@Composable
+private fun HubSidebar(
+    expanded: Boolean,
+    tab: Int,
+    onSelect: (Int) -> Unit,
+    onToggle: () -> Unit
+) {
+    if (expanded) {
+        Column(
+            modifier = Modifier
+                .width(180.dp)
+                .fillMaxHeight()
+                .padding(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End
+            ) {
+                IconButton(onClick = onToggle) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_arrow_left_rounded),
+                        contentDescription = stringResource(R.string.generic_collapse)
+                    )
+                }
+            }
+            HUB_TABS.forEach { (index, labelRes, iconRes) ->
+                val selected = tab == index
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .background(
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                androidx.compose.ui.graphics.Color.Transparent
+                            },
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onSelect(index) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = stringResource(labelRes),
+                            modifier = Modifier.padding(start = 10.dp),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .width(56.dp)
+                .fillMaxHeight()
+                .padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .background(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(50)
+                    )
+                    .clickable { onToggle() }
+                    .padding(12.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_right_rounded),
+                    contentDescription = stringResource(R.string.generic_expand),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            val currentIcon = HUB_TABS.firstOrNull { it.first == tab }?.third
+                ?: R.drawable.ic_dashboard_outlined
+            Icon(
+                painter = painterResource(currentIcon),
+                contentDescription = null,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+private val HUB_CARD_PADDING = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+
+@Composable
+private fun HubSwitchCard(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    title: String,
+    position: CardPosition
+) {
+    SwitchSettingsCard(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        title = title,
+        position = position,
+        innerPadding = HUB_CARD_PADDING
+    )
+}
+
+@Composable
+private fun HubSliderCard(
+    value: Int,
+    title: String,
+    position: CardPosition,
+    valueRange: ClosedFloatingPointRange<Float>,
+    suffix: String? = null,
+    valueText: ((Float) -> String)? = null,
+    onValueChange: (Int) -> Unit
+) {
+    IntSliderSettingsCard(
+        value = value,
+        title = title,
+        position = position,
+        valueRange = valueRange,
+        suffix = suffix,
+        valueText = valueText,
+        onValueChange = onValueChange,
+        innerPadding = HUB_CARD_PADDING
+    )
+}
+
+@Composable
+private fun <E> HubListCard(
+    items: List<E>,
+    currentId: String,
+    defaultId: String,
+    title: String,
+    position: CardPosition,
+    getItemText: @Composable (E) -> String,
+    getItemId: (E) -> String,
+    onValueChange: (E) -> Unit
+) {
+    ListSettingsCard(
+        items = items,
+        currentId = currentId,
+        defaultId = defaultId,
+        title = title,
+        position = position,
+        getItemText = getItemText,
+        getItemId = getItemId,
+        onValueChange = onValueChange,
+        innerPadding = HUB_CARD_PADDING
+    )
 }
