@@ -176,6 +176,7 @@
         <activity
             android:name="android.zeryth.launcher.ui.activities.RustCatalogOverlayActivity"
             android:exported="false"
+            android:windowLayoutInDisplayCutoutMode="always"
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender" />
