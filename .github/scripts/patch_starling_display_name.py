@@ -332,37 +332,41 @@ if "take_touch_reload_requested" not in _mobile_text:
 # input tokens) would otherwise wait for the next tap after the hub closes.
 _mobile_text = _mobile.read_text(encoding="utf-8")
 if "consume hub requests per frame" not in _mobile_text:
-    _frame_anchor = (
-        "    pub(in crate::game) fn mobile_frame(&mut self, events: &dyn super::event_loop::EventLoopCtl) {\n"
-        "        self.mobile_init();\n"
+    # Staging (--widen) rewrites the signature visibility (and possibly the
+    # receiver name), so anchor on the fn name + mobile_init() call instead
+    # of the exact pristine signature.
+    _frame_re = _re.compile(
+        r"fn mobile_frame\([^\n]*\{\n"
+        r"(?P<indent>[ \t]*)(?P<recv>self|this)\.mobile_init\(\);\n"
     )
-    if _mobile_text.count(_frame_anchor) != 1:
+    _frame_matches = list(_frame_re.finditer(_mobile_text))
+    if len(_frame_matches) != 1:
         raise SystemExit(f"patch: mobile_frame anchor not unique/found in {_mobile} (pin drift?)")
+    _fm = _frame_matches[0]
+    _recv = _fm.group("recv")
+    _block = (
+        "        // Zeryth integration: consume hub requests per frame.\n"
+        "        if sunrise_client::android::take_touch_reload_requested() {\n"
+        "            let fresh =\n"
+        "                sunrise_client::android_controls::Settings::load_from(\n"
+        "                    &Self::game_dir().join(\"sunrise-touch.json\"),\n"
+        "                );\n"
+        "            self.client.settings.touch = fresh.clone();\n"
+        "            self.client.mobile.controls.settings = fresh;\n"
+        "            self.client.settings.sunrise =\n"
+        "                sunrise_client::graphics::Graphics::load(&Self::game_dir());\n"
+        "        }\n"
+        "        if sunrise_client::android::take_editor_requested() {\n"
+        "            self.client.mobile.controls.open_editor();\n"
+        "            self.android_sync_pointer();\n"
+        "        }\n"
+        "        if let Some(token) = sunrise_client::android::take_custom_input() {\n"
+        "            self.android_sync_pointer();\n"
+        "            self.android_custom_token_tap(&token);\n"
+        "        }\n"
+    ).replace("self.", _recv + ".")
     _mobile.write_text(
-        _mobile_text.replace(
-            _frame_anchor,
-            _frame_anchor
-            + "        // Zeryth integration: consume hub requests per frame.\n"
-            "        if sunrise_client::android::take_touch_reload_requested() {\n"
-            "            let fresh =\n"
-            "                sunrise_client::android_controls::Settings::load_from(\n"
-            "                    &Self::game_dir().join(\"sunrise-touch.json\"),\n"
-            "                );\n"
-            "            self.client.settings.touch = fresh.clone();\n"
-            "            self.client.mobile.controls.settings = fresh;\n"
-            "            self.client.settings.sunrise =\n"
-            "                sunrise_client::graphics::Graphics::load(&Self::game_dir());\n"
-            "        }\n"
-            "        if sunrise_client::android::take_editor_requested() {\n"
-            "            self.client.mobile.controls.open_editor();\n"
-            "            self.android_sync_pointer();\n"
-            "        }\n"
-            "        if let Some(token) = sunrise_client::android::take_custom_input() {\n"
-            "            self.android_sync_pointer();\n"
-            "            self.android_custom_token_tap(&token);\n"
-            "        }\n",
-            1,
-        ),
+        _mobile_text[: _fm.end()] + _block + _mobile_text[_fm.end() :],
         encoding="utf-8",
     )
     print(f"patch: {_mobile.relative_to(ROOT)}: per-frame hub request consumption inserted")
