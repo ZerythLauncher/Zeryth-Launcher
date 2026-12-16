@@ -168,27 +168,6 @@ public class StarlingActivity extends NativeActivity {
         }
     }
 
-    /** Zeryth integration: ask the engine to reload sunrise-touch.json (set by
-     *  the Compose hub overlay on close; consumed at the touch-input site). */
-    private static native void nativeReloadTouch();
-
-    /** Zeryth integration: ask the engine to open its layout editor. */
-    private static native void nativeOpenHubEditor();
-
-    public static void requestTouchReload() {
-        try {
-            nativeReloadTouch();
-        } catch (Throwable ignored) {
-        }
-    }
-
-    public static void requestHubEditor() {
-        try {
-            nativeOpenHubEditor();
-        } catch (Throwable ignored) {
-        }
-    }
-
     /** Android took back the pointer the game had captured (android_lib.rs). */
     private static native void onPointerCaptureLost();
 
