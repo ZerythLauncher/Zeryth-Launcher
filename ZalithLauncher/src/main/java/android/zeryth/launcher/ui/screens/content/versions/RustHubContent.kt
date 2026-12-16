@@ -1,15 +1,6 @@
 package android.zeryth.launcher.ui.screens.content.versions
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,7 +29,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,8 +49,11 @@ import android.zeryth.launcher.R
 import io.github.juanluci.starling.StarlingActivity
 import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.path.PathManager
+import android.zeryth.launcher.ui.components.AnimatedDirection
 import android.zeryth.launcher.ui.components.CardTitleLayout
 import android.zeryth.launcher.ui.components.ScalingActionButton
+import android.zeryth.launcher.ui.components.animated
+import android.zeryth.launcher.ui.components.rememberAnimatedContext
 import android.zeryth.launcher.ui.screens.content.settings.layouts.CardPosition
 import android.zeryth.launcher.ui.screens.content.settings.layouts.IntSliderSettingsCard
 import android.zeryth.launcher.ui.screens.content.settings.layouts.ListSettingsCard
@@ -90,7 +86,25 @@ fun RustHubContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) }
-    var sidebarExpanded by remember { mutableStateOf(true) }
+    var prevTab by remember { mutableIntStateOf(0) }
+    var pageVisible by remember { mutableStateOf(true) }
+    var pageDirection by remember { mutableStateOf(AnimatedDirection.Right) }
+
+    // ZL2 default page transition (SwapTimeline via rememberAnimatedContext):
+    // replay on every tab switch, sliding in from the right when moving to a
+    // later tab and from the left when moving back.
+    LaunchedEffect(tab) {
+        pageDirection = if (tab <= prevTab) {
+            AnimatedDirection.Left
+        } else {
+            AnimatedDirection.Right
+        }
+        prevTab = tab
+        pageVisible = false
+        withFrameNanos { }
+        pageVisible = true
+    }
+    val pageCtx = rememberAnimatedContext(isVisible = pageVisible)
     var showCustomPicker by remember { mutableStateOf(false) }
 
     var touch by remember { mutableStateOf(RustContentStore.readTouchConfig(gameHome)) }
@@ -169,11 +183,8 @@ fun RustHubContent(
         0.22f
     )
 
-    val sidebarWidth by animateDpAsState(
-        targetValue = if (sidebarExpanded) 176.dp else 64.dp,
-        animationSpec = getAnimateTween(),
-        label = "hubSidebarWidth"
-    )
+    val currentTabLabel = HUB_TABS.firstOrNull { it.first == tab }
+        ?.let { stringResource(it.second) } ?: ""
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -186,16 +197,12 @@ fun RustHubContent(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             VersionChunkBackground(
-                modifier = Modifier
-                    .width(sidebarWidth)
-                    .fillMaxHeight(),
+                modifier = Modifier.width(54.dp),
                 paddingValues = PaddingValues(4.dp)
             ) {
                 HubSidebar(
-                    expanded = sidebarExpanded,
                     tab = tab,
-                    onSelect = { tab = it },
-                    onToggle = { sidebarExpanded = !sidebarExpanded }
+                    onSelect = { tab = it }
                 )
             }
             VersionChunkBackground(
@@ -211,22 +218,24 @@ fun RustHubContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp)
-                            .padding(top = 4.dp, bottom = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(start = 8.dp)
+                                .padding(start = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = stringResource(R.string.rust_hub_title),
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = stringResource(R.string.rust_hub_subtitle),
-                                style = MaterialTheme.typography.bodySmall
+                                text = currentTabLabel,
+                                modifier = Modifier.padding(start = 8.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         IconButton(onClick = onClose) {
@@ -238,26 +247,19 @@ fun RustHubContent(
                     }
                 }
 
-                AnimatedContent(
-                    targetState = tab,
-                    transitionSpec = {
-                        val dir = if (targetState > initialState) 1 else -1
-                        (fadeIn(getAnimateTween()) +
-                            slideInHorizontally(getAnimateTween()) { dir * it / 3 }) togetherWith
-                            (fadeOut(getAnimateTween()) +
-                                slideOutHorizontally(getAnimateTween()) { dir * it / 3 })
-                    },
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                ) { pageTab ->
+                ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .animated(pageCtx, from = pageDirection)
                         .verticalScroll(rememberScrollState())
                         .padding(all = 10.dp)
                 ) {
-                    when (pageTab) {
+                    when (tab) {
                         0 -> {
                             SettingsCardColumn {
                                 HubSliderCard(
@@ -1219,137 +1221,43 @@ private val HUB_TABS = listOf(
 )
 
 /**
- * Left tab sidebar in its own container: expanded shows icon+label rows;
- * collapsed shrinks (animated at the call site) to a single rounded bump
- * holding the expand icon plus the active tab's icon. Content cross-fades
- * between the two states and the selection highlight animates its color.
+ * Left tab rail in its own container: icons only (active tab tinted, no
+ * selection background). Height wraps the icons in its container.
  */
 @Composable
 private fun HubSidebar(
-    expanded: Boolean,
     tab: Int,
-    onSelect: (Int) -> Unit,
-    onToggle: () -> Unit
+    onSelect: (Int) -> Unit
 ) {
-    AnimatedContent(
-        targetState = expanded,
-        transitionSpec = {
-            (fadeIn(getAnimateTween()) +
-                slideInHorizontally(getAnimateTween()) { offset ->
-                    if (targetState) -offset / 4 else offset / 4
-                }) togetherWith
-                (fadeOut(getAnimateTween()) +
-                    slideOutHorizontally(getAnimateTween()) { offset ->
-                        if (targetState) -offset / 4 else offset / 4
-                    }) using SizeTransform(clip = false)
-        },
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight()
-            .padding(6.dp),
-        label = "hubSidebarContent"
-    ) { isExpanded ->
-        if (isExpanded) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    IconButton(onClick = onToggle) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_arrow_left_rounded),
-                            contentDescription = stringResource(R.string.generic_collapse)
-                        )
-                    }
-                }
-                HUB_TABS.forEach { (index, labelRes, iconRes) ->
-                    val selected = tab == index
-                    val rowColor by animateColorAsState(
-                        targetValue = if (selected) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            androidx.compose.ui.graphics.Color.Transparent
-                        },
-                        animationSpec = getAnimateTween(),
-                        label = "hubTabSelection"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp)
-                            .background(color = rowColor, shape = RoundedCornerShape(12.dp))
-                            .clickable { onSelect(index) }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                painter = painterResource(iconRes),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = stringResource(labelRes),
-                                modifier = Modifier.padding(start = 10.dp),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        HUB_TABS.forEach { (index, _, iconRes) ->
+            val selected = tab == index
+            val iconColor by animateColorAsState(
+                targetValue = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = getAnimateTween(),
+                label = "hubTabIcon"
+            )
+            Box(
+                modifier = Modifier
+                    .padding(vertical = 3.dp)
+                    .clickable { onSelect(index) }
+                    .padding(7.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .background(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(50)
-                        )
-                        .clickable { onToggle() }
-                        .padding(10.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_arrow_right_rounded),
-                        contentDescription = stringResource(R.string.generic_expand),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                HUB_TABS.forEach { (index, _, iconRes) ->
-                    val selected = tab == index
-                    val iconColor by animateColorAsState(
-                        targetValue = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        animationSpec = getAnimateTween(),
-                        label = "hubTabIcon"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .padding(vertical = 4.dp)
-                            .background(
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    androidx.compose.ui.graphics.Color.Transparent
-                                },
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                            .clickable { onSelect(index) }
-                            .padding(8.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(iconRes),
-                            contentDescription = null,
-                            tint = iconColor,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    tint = iconColor,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
