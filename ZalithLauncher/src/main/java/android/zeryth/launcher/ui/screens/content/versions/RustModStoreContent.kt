@@ -81,6 +81,7 @@ private const val TAG = "SunriseModsManager"
  * `sunrise-mods.txt`; registry installs are size/SHA-256 verified and
  * refused when revoked.
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun RustModStoreContent(
     gameHome: File,
