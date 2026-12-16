@@ -181,6 +181,17 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender" />
 
+        <!-- In-game Control Hub replacement: translucent ZL2 Compose overlay
+             in the game process (touch reload/editor JNI reach the engine). -->
+        <activity
+            android:name="io.github.juanluci.starling.RustHubOverlayActivity"
+            android:exported="false"
+            android:process=":game"
+            android:windowLayoutInDisplayCutoutMode="always"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender" />
+
         <activity
             android:name="io.github.juanluci.starling.LauncherActivity"
             android:exported="true"

@@ -141,6 +141,123 @@ if "open_zeryth_catalog()" not in _mod_catalog_text:
     )
     print(f"patch: {_mod_catalog.relative_to(ROOT)}: open_catalog_on redirected")
 
+# Hub hand-off: the hub button opens the hosting launcher's Compose hub
+# overlay on Android; overlay close requests a touch-settings reload and
+# the Customize button requests the Rust layout editor, both consumed at
+# the gameplay touch-input site.
+_android_rs = CRATES / "sunrise-client/src/android.rs"
+_android_text = _android_rs.read_text(encoding="utf-8")
+if "pub fn open_zeryth_hub" not in _android_text:
+    _anchor = "pub fn finish_and_exit() -> ! {"
+    if _anchor not in _android_text:
+        raise SystemExit(f"patch: anchor not found in {_android_rs} (pin drift?)")
+    _hub_fns = (
+        "/// Zeryth integration: flags/requests from the hosting launcher's\n"
+        "/// Compose hub overlay.\n"
+        "pub static TOUCH_RELOAD_REQUESTED: std::sync::atomic::AtomicBool =\n"
+        "    std::sync::atomic::AtomicBool::new(false);\n"
+        "pub static EDITOR_REQUESTED: std::sync::atomic::AtomicBool =\n"
+        "    std::sync::atomic::AtomicBool::new(false);\n\n"
+        "pub fn request_touch_reload() {\n"
+        "    TOUCH_RELOAD_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);\n"
+        "}\n\n"
+        "pub fn take_touch_reload_requested() -> bool {\n"
+        "    TOUCH_RELOAD_REQUESTED.swap(false, std::sync::atomic::Ordering::SeqCst)\n"
+        "}\n\n"
+        "pub fn request_editor() {\n"
+        "    EDITOR_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);\n"
+        "}\n\n"
+        "pub fn take_editor_requested() -> bool {\n"
+        "    EDITOR_REQUESTED.swap(false, std::sync::atomic::Ordering::SeqCst)\n"
+        "}\n\n"
+        "/// Zeryth integration: hand off to the hosting launcher's Compose hub.\n"
+        "pub fn open_zeryth_hub() {\n"
+        "    with_activity(|env, activity| {\n"
+        "        env.call_method(activity, \"openZerythHub\", \"()V\", &[]).map(drop)\n"
+        "    });\n"
+        "}\n\n"
+    )
+    _android_rs.write_text(_android_text.replace(_anchor, _hub_fns + _anchor, 1), encoding="utf-8")
+    print(f"patch: {_android_rs.relative_to(ROOT)}: open_zeryth_hub inserted")
+
+_android_lib = CRATES / "sunrise-client/src/android_lib.rs"
+_android_lib_text = _android_lib.read_text(encoding="utf-8")
+if "nativeReloadTouch" not in _android_lib_text:
+    _anchor = "        sunrise_client::ha_launcher::backend::initialize(folder.into());\n    }\n}"
+    if _anchor not in _android_lib_text:
+        raise SystemExit(f"patch: onStorage anchor not found in {_android_lib} (pin drift?)")
+    _jni_fns = (
+        "\n\n#[unsafe(no_mangle)]\n"
+        "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeReloadTouch(\n"
+        "    _env: jni::JNIEnv,\n"
+        "    _class: jni::objects::JClass,\n"
+        ") {\n"
+        "    sunrise_client::android::request_touch_reload();\n"
+        "}\n\n"
+        "#[unsafe(no_mangle)]\n"
+        "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeOpenHubEditor(\n"
+        "    _env: jni::JNIEnv,\n"
+        "    _class: jni::objects::JClass,\n"
+        ") {\n"
+        "    sunrise_client::android::request_editor();\n"
+        "}"
+    )
+    _android_lib.write_text(
+        _android_lib_text.replace(_anchor, _anchor + _jni_fns, 1), encoding="utf-8"
+    )
+    print(f"patch: {_android_lib.relative_to(ROOT)}: touch reload/editor JNI inserted")
+
+_hub_toggle = CRATES / "sunrise-client/src/android_control_ui.rs"
+_hub_text = _hub_toggle.read_text(encoding="utf-8")
+if "sunrise_client::android::open_zeryth_hub()" not in _hub_text:
+    _old_toggle = (
+        "                        self.floating_menu = !self.floating_menu;\n"
+        "                        if self.floating_menu {"
+    )
+    if _hub_text.count(_old_toggle) != 1:
+        raise SystemExit(f"patch: hub toggle anchor not unique/found in {_hub_toggle} (pin drift?)")
+    _hub_text = _hub_text.replace(
+        _old_toggle,
+        "                        // Zeryth integration: on Android the hub button opens\n"
+        "                        // the hosting launcher's Compose hub overlay instead.\n"
+        "                        #[cfg(target_os = \"android\")]\n"
+        "                        {\n"
+        "                            sunrise_client::android::open_zeryth_hub();\n"
+        "                            return Some(InGameMenuAction::Close);\n"
+        "                        }\n" + _old_toggle,
+        1,
+    )
+    _hub_toggle.write_text(_hub_text, encoding="utf-8")
+    print(f"patch: {_hub_toggle.relative_to(ROOT)}: hub button redirected")
+
+_mobile = CRATES / "sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs"
+_mobile_text = _mobile.read_text(encoding="utf-8")
+if "take_touch_reload_requested" not in _mobile_text:
+    _anchor = "        let hub_before = self.client.mobile.ui.hub_state();"
+    if _anchor not in _mobile_text:
+        raise SystemExit(f"patch: hub_before anchor not found in {_mobile} (pin drift?)")
+    _mobile.write_text(
+        _mobile_text.replace(
+            _anchor,
+            "        // Zeryth integration: the hosting launcher's Compose hub\n"
+            "        // writes sunrise-touch.json directly; reload it (and honor\n"
+            "        // a Customize Controls delegation) before touch handling.\n"
+            "        if sunrise_client::android::take_touch_reload_requested() {\n"
+            "            self.client.mobile.controls.settings =\n"
+            "                sunrise_client::android_controls::Settings::load_from(\n"
+            "                    &Self::game_dir().join(\"sunrise-touch.json\"),\n"
+            "                );\n"
+            "        }\n"
+            "        if sunrise_client::android::take_editor_requested() {\n"
+            "            self.client.mobile.controls.open_editor();\n"
+            "            self.android_sync_pointer();\n"
+            "        }\n" + _anchor,
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {_mobile.relative_to(ROOT)}: touch reload/editor consumption inserted")
+
 # Language files: values only, keys untouched, credits keep attribution.
 lang_roots = [CRATES / "starling-platform/assets/lang"]
 for base in lang_roots:

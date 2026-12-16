@@ -148,6 +148,47 @@ public class StarlingActivity extends NativeActivity {
     /** The game folder in shared storage, or null to keep it in the app's own files. */
     private static native void onStorage(String folder);
 
+    /** Zeryth integration: ask the engine to reload sunrise-touch.json. */
+    public static native void nativeReloadTouch();
+
+    /** Zeryth integration: ask the engine to open its layout editor. */
+    public static native void nativeOpenHubEditor();
+
+    public static void requestTouchReload() {
+        try {
+            nativeReloadTouch();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void requestHubEditor() {
+        try {
+            nativeOpenHubEditor();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Zeryth integration: ask the engine to reload sunrise-touch.json (set by
+     *  the Compose hub overlay on close; consumed at the touch-input site). */
+    private static native void nativeReloadTouch();
+
+    /** Zeryth integration: ask the engine to open its layout editor. */
+    private static native void nativeOpenHubEditor();
+
+    public static void requestTouchReload() {
+        try {
+            nativeReloadTouch();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void requestHubEditor() {
+        try {
+            nativeOpenHubEditor();
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** Android took back the pointer the game had captured (android_lib.rs). */
     private static native void onPointerCaptureLost();
 
@@ -847,6 +888,58 @@ public class StarlingActivity extends NativeActivity {
                 } catch (Exception ignored) {
                     // The engine's own catalog remains unavailable; the
                     // game underneath is unaffected either way.
+                }
+            }
+        });
+    }
+
+    /**
+     * Zeryth integration: the in-game hub button opens the hosting
+     * launcher's Compose hub overlay (same process, :game) instead of the
+     * engine's Rust hub. Closing the overlay requests a touch-settings
+     * reload so changes apply live.
+     */
+    public void openZerythHub() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Intent overlay = new Intent(StarlingActivity.this,
+                            io.github.juanluci.starling.RustHubOverlayActivity.class);
+                    String routedHome = getIntent() != null
+                            ? getIntent().getStringExtra("zeryth_rust_home")
+                            : null;
+                    if (routedHome != null) {
+                        overlay.putExtra("zeryth_rust_home", routedHome);
+                    }
+                    startActivity(overlay);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    /**
+     * Zeryth integration: the in-game hub button opens the hosting
+     * launcher's Compose hub overlay (same :game process) instead of the
+     * engine's Rust hub. Closing the overlay requests a touch-settings
+     * reload so edits apply live.
+     */
+    public void openZerythHub() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Intent overlay = new Intent(StarlingActivity.this,
+                            io.github.juanluci.starling.RustHubOverlayActivity.class);
+                    String routedHome = getIntent() != null
+                            ? getIntent().getStringExtra("zeryth_rust_home")
+                            : null;
+                    if (routedHome != null) {
+                        overlay.putExtra("zeryth_rust_home", routedHome);
+                    }
+                    startActivity(overlay);
+                } catch (Exception ignored) {
                 }
             }
         });
