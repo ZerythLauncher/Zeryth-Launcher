@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -53,12 +54,14 @@ fun SwitchSettingsCard(
     trailingIcon: @Composable (RowScope.() -> Unit)? = null,
     columnLayout: @Composable (ColumnScope.() -> Unit)? = null,
     innerPadding: PaddingValues = PaddingValues(all = 16.dp),
+    containerColor: Color = Color.Unspecified,
 ) {
     SettingsCard(
         modifier = modifier,
         position = position,
         outerShape = outerShape,
         innerShape = innerShape,
+        containerColor = containerColor,
         onClick = { onCheckedChange(!checked) },
         enabled = enabled
     ) {
@@ -119,6 +122,7 @@ fun SwitchSettingsCard(
     trailingIcon: @Composable (RowScope.() -> Unit)? = null,
     columnLayout: @Composable (ColumnScope.() -> Unit)? = null,
     innerPadding: PaddingValues = PaddingValues(all = 16.dp),
+    containerColor: Color = Color.Unspecified,
 ) {
     SwitchSettingsCard(
         checked = unit.state,
@@ -138,5 +142,6 @@ fun SwitchSettingsCard(
         summaryStyle = summaryStyle,
         trailingIcon = trailingIcon,
         columnLayout = columnLayout,
+        containerColor = containerColor,
     )
 }

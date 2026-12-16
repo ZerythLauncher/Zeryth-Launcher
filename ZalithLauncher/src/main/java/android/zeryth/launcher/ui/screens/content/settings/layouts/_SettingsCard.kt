@@ -27,11 +27,13 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
@@ -207,15 +209,25 @@ fun SettingsCard(
     position: CardPosition,
     outerShape: Dp = 28.dp,
     innerShape: Dp = 4.dp,
+    containerColor: Color = Color.Unspecified,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = rememberSettingsCardShape(position, outerShape, innerShape)
 
-    BackgroundCard(
-        modifier = modifier,
-        shape = shape,
-        content = content
-    )
+    if (containerColor == Color.Unspecified) {
+        BackgroundCard(
+            modifier = modifier,
+            shape = shape,
+            content = content
+        )
+    } else {
+        BackgroundCard(
+            modifier = modifier,
+            shape = shape,
+            colors = CardDefaults.cardColors(containerColor = containerColor),
+            content = content
+        )
+    }
 }
 
 @Composable
@@ -224,19 +236,34 @@ fun SettingsCard(
     position: CardPosition,
     outerShape: Dp = 28.dp,
     innerShape: Dp = 4.dp,
+    containerColor: Color = Color.Unspecified,
     onClick: () -> Unit,
     enabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = rememberSettingsCardShape(position, outerShape, innerShape)
 
-    BackgroundCard(
-        modifier = modifier,
-        shape = shape,
-        onClick = onClick,
-        enabled = enabled,
-        content = content
-    )
+    if (containerColor == Color.Unspecified) {
+        BackgroundCard(
+            modifier = modifier,
+            shape = shape,
+            onClick = onClick,
+            enabled = enabled,
+            content = content
+        )
+    } else {
+        BackgroundCard(
+            modifier = modifier,
+            shape = shape,
+            colors = CardDefaults.cardColors(
+                containerColor = containerColor,
+                disabledContainerColor = containerColor
+            ),
+            onClick = onClick,
+            enabled = enabled,
+            content = content
+        )
+    }
 }
 
 @Composable
@@ -250,18 +277,20 @@ fun SettingsCard(
     outerShape: Dp = 28.dp,
     innerShape: Dp = 4.dp,
     innerPadding: PaddingValues = PaddingValues(all = 16.dp),
+    containerColor: Color = Color.Unspecified,
     onClick: () -> Unit,
     trailingIcon: (@Composable RowScope.() -> Unit)? = null,
     enabled: Boolean = true
 ) {
     val shape = rememberSettingsCardShape(position, outerShape, innerShape)
 
-    BackgroundCard(
-        modifier = modifier,
-        shape = shape,
-        onClick = onClick,
-        enabled = enabled
-    ) {
+    if (containerColor == Color.Unspecified) {
+        BackgroundCard(
+            modifier = modifier,
+            shape = shape,
+            onClick = onClick,
+            enabled = enabled
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -281,6 +310,39 @@ fun SettingsCard(
                     content = trailing
                 )
             }
+        }
+    }
+    } else {
+        BackgroundCard(
+            modifier = modifier,
+            shape = shape,
+            colors = CardDefaults.cardColors(
+                containerColor = containerColor,
+                disabledContainerColor = containerColor
+            ),
+            onClick = onClick,
+            enabled = enabled
+        ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(innerPadding),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TitleAndSummary(
+                modifier = Modifier.weight(1f),
+                title = title,
+                summary = summary,
+                titleStyle = titleStyle,
+                summaryStyle = summaryStyle
+            )
+            trailingIcon?.let { trailing ->
+                Row(
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    content = trailing
+                )
+            }
+        }
         }
     }
 }

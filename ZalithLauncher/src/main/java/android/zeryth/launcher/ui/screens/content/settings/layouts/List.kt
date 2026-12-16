@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.painterResource
@@ -80,7 +81,8 @@ private fun <E> BaseListSettingsCard(
     itemListPadding: PaddingValues = PaddingValues(start = 8.dp, end = 8.dp, bottom = 8.dp),
     titleStyle: TextStyle = MaterialTheme.typography.titleSmall,
     summaryStyle: TextStyle = MaterialTheme.typography.labelSmall,
-    innerPadding: PaddingValues = PaddingValues(all = 16.dp)
+    innerPadding: PaddingValues = PaddingValues(all = 16.dp),
+    containerColor: Color = Color.Unspecified
 ) {
     require(items.isNotEmpty()) { "Items list cannot be empty" }
 
@@ -92,7 +94,8 @@ private fun <E> BaseListSettingsCard(
         modifier = modifier,
         position = position,
         outerShape = outerShape,
-        innerShape = innerShape
+        innerShape = innerShape,
+        containerColor = containerColor
     ) {
         Row(
             modifier = Modifier
@@ -189,7 +192,8 @@ fun <E> ListSettingsCard(
     onValueChange: (E) -> Unit = {},
     titleStyle: TextStyle = MaterialTheme.typography.titleSmall,
     summaryStyle: TextStyle = MaterialTheme.typography.labelSmall,
-    innerPadding: PaddingValues = PaddingValues(all = 16.dp)
+    innerPadding: PaddingValues = PaddingValues(all = 16.dp),
+    containerColor: Color = Color.Unspecified
 ) {
     require(items.isNotEmpty()) { "Items list cannot be empty" }
 
@@ -240,7 +244,8 @@ fun <E> ListSettingsCard(
         itemListPadding = itemListPadding,
         titleStyle = titleStyle,
         summaryStyle = summaryStyle,
-        innerPadding = innerPadding
+        innerPadding = innerPadding,
+        containerColor = containerColor
     )
 }
 

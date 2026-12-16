@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
@@ -65,13 +66,15 @@ fun IntSliderSettingsCard(
     summaryStyle: TextStyle = MaterialTheme.typography.labelSmall,
     appendContent: @Composable () -> Unit = {},
     previewContent: @Composable ColumnScope.() -> Unit = {},
-    innerPadding: PaddingValues = PaddingValues(all = 16.dp)
+    innerPadding: PaddingValues = PaddingValues(all = 16.dp),
+    containerColor: Color = Color.Unspecified
 ) {
     SettingsCard(
         modifier = modifier,
         position = position,
         outerShape = outerShape,
-        innerShape = innerShape
+        innerShape = innerShape,
+        containerColor = containerColor
     ) {
         var showValueEditDialog by remember { mutableStateOf(false) }
 
