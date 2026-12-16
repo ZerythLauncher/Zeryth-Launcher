@@ -299,7 +299,7 @@ if "nativeSendCustomInput" not in _android_lib_text:
     _jni_fn = (
         "\n\n#[unsafe(no_mangle)]\n"
         "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeSendCustomInput(\n"
-        "    _env: jni::JNIEnv,\n"
+        "    mut _env: jni::JNIEnv,\n"
         "    _class: jni::objects::JClass,\n"
         "    token: jni::objects::JString,\n"
         ") {\n"
