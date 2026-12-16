@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +43,8 @@ import android.zeryth.launcher.R
 import io.github.juanluci.starling.StarlingActivity
 import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.path.PathManager
+import android.zeryth.launcher.ui.components.CardTitleLayout
+import android.zeryth.launcher.ui.components.IconTextButton
 import android.zeryth.launcher.ui.components.ScalingActionButton
 import android.zeryth.launcher.ui.screens.content.settings.layouts.CardPosition
 import android.zeryth.launcher.ui.screens.content.settings.layouts.IntSliderSettingsCard
@@ -73,6 +77,7 @@ fun RustHubContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) }
+    var tabMenuExpanded by remember { mutableStateOf(false) }
     var showCustomPicker by remember { mutableStateOf(false) }
 
     var touch by remember { mutableStateOf(RustContentStore.readTouchConfig(gameHome)) }
@@ -153,47 +158,69 @@ fun RustHubContent(
             paddingValues = PaddingValues()
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                CardTitleLayout(
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.rust_hub_title),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = stringResource(R.string.rust_hub_subtitle),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    ScalingActionButton(onClick = onClose) {
-                        Text(text = stringResource(R.string.rust_hub_done))
-                    }
-                }
-                FlowRow(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-                ) {
-                    listOf(
-                        0 to R.string.rust_hub_tab_recommended,
-                        1 to R.string.rust_hub_tab_controls,
-                        2 to R.string.rust_hub_tab_aiming,
-                        3 to R.string.rust_hub_tab_buttons,
-                        4 to R.string.rust_hub_tab_advanced
-                    ).forEach { (index, labelRes) ->
-                        OutlinedButton(
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp)
+                            .padding(top = 4.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
                             modifier = Modifier
-                                .padding(end = 8.dp)
-                                .heightIn(min = 30.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                            enabled = tab != index,
-                            onClick = { tab = index }
+                                .weight(1f)
+                                .padding(start = 8.dp)
                         ) {
                             Text(
-                                text = stringResource(labelRes),
-                                style = MaterialTheme.typography.labelSmall
+                                text = stringResource(R.string.rust_hub_title),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = stringResource(R.string.rust_hub_subtitle),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Box {
+                            IconTextButton(
+                                onClick = { tabMenuExpanded = true },
+                                painter = painterResource(R.drawable.ic_arrow_drop_down_rounded),
+                                text = stringResource(
+                                    when (tab) {
+                                        1 -> R.string.rust_hub_tab_controls
+                                        2 -> R.string.rust_hub_tab_aiming
+                                        3 -> R.string.rust_hub_tab_buttons
+                                        4 -> R.string.rust_hub_tab_advanced
+                                        else -> R.string.rust_hub_tab_recommended
+                                    }
+                                )
+                            )
+                            DropdownMenu(
+                                expanded = tabMenuExpanded,
+                                onDismissRequest = { tabMenuExpanded = false }
+                            ) {
+                                listOf(
+                                    0 to R.string.rust_hub_tab_recommended,
+                                    1 to R.string.rust_hub_tab_controls,
+                                    2 to R.string.rust_hub_tab_aiming,
+                                    3 to R.string.rust_hub_tab_buttons,
+                                    4 to R.string.rust_hub_tab_advanced
+                                ).forEach { (index, labelRes) ->
+                                    DropdownMenuItem(
+                                        text = { Text(text = stringResource(labelRes)) },
+                                        onClick = {
+                                            tab = index
+                                            tabMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(onClick = onClose) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = stringResource(R.string.rust_hub_done)
                             )
                         }
                     }
