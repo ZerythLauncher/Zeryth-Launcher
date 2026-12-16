@@ -29,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.withFrameNanos
@@ -41,7 +42,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -175,12 +179,16 @@ fun RustHubContent(
     val cfgTick = configTick
 
     // Cards derive from surfaceBright, which is also the container's color
-    // here (both are BackgroundCards) — pass a darkened variant so the joined
-    // card groups read as darker than the container.
-    val hubCardContainerColor = lerp(
-        MaterialTheme.colorScheme.surfaceBright,
-        Color.Black,
-        0.22f
+    // here (both are BackgroundCards) — pass a lightened variant so the joined
+    // card groups read as lighter than (but distinct from) the container.
+    val hubCardContainerColor = hubCardColor()
+
+    // Shrunken density for the main panel only (sidebar excluded): every
+    // dp/sp measurement inside scales down uniformly.
+    val baseDensity = LocalDensity.current
+    val hubDensity = Density(
+        baseDensity.density * 0.8f,
+        baseDensity.fontScale * 0.85f
     )
 
     val currentTabLabel = HUB_TABS.firstOrNull { it.first == tab }
@@ -192,12 +200,13 @@ fun RustHubContent(
     ) {
         Row(
             modifier = Modifier
-                .widthIn(max = 980.dp)
-                .fillMaxHeight(0.92f),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .widthIn(max = 880.dp)
+                .fillMaxHeight(0.86f),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             VersionChunkBackground(
-                modifier = Modifier.width(54.dp),
+                modifier = Modifier.width(72.dp),
                 paddingValues = PaddingValues(4.dp)
             ) {
                 HubSidebar(
@@ -211,6 +220,7 @@ fun RustHubContent(
                     .fillMaxHeight(),
                 paddingValues = PaddingValues()
             ) {
+            CompositionLocalProvider(LocalDensity provides hubDensity) {
             Column(modifier = Modifier.fillMaxSize()) {
                 CardTitleLayout(
                     modifier = Modifier.fillMaxWidth()
@@ -768,10 +778,12 @@ fun RustHubContent(
             }
             }
             }
+            }
         }
     }
 
     if (showCustomPicker) {
+        CompositionLocalProvider(LocalDensity provides hubDensity) {
         AlertDialog(
             onDismissRequest = { showCustomPicker = false },
             text = {
@@ -825,6 +837,7 @@ fun RustHubContent(
                 }
             }
         )
+        }
     }
 }
 
@@ -934,11 +947,7 @@ private fun HubPresetsSection(
         RustContentStore.listHubPresets(gameHome, style)
     }
     val activeId = RustContentStore.activeHubPresetId(touch, style)
-    val hubCardContainerColor = lerp(
-        MaterialTheme.colorScheme.surfaceBright,
-        Color.Black,
-        0.22f
-    )
+    val hubCardContainerColor = hubCardColor()
 
     Text(
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1232,7 +1241,7 @@ private fun HubSidebar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         HUB_TABS.forEach { (index, _, iconRes) ->
@@ -1248,15 +1257,15 @@ private fun HubSidebar(
             )
             Box(
                 modifier = Modifier
-                    .padding(vertical = 3.dp)
+                    .padding(vertical = 6.dp)
                     .clickable { onSelect(index) }
-                    .padding(7.dp)
+                    .padding(10.dp)
             ) {
                 Icon(
                     painter = painterResource(iconRes),
                     contentDescription = null,
                     tint = iconColor,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
         }
@@ -1264,6 +1273,21 @@ private fun HubSidebar(
 }
 
 private val HUB_CARD_PADDING = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+
+/**
+ * Card color lighter than the container's surfaceBright (darker in light
+ * themes) so joined groups stay distinct from the container without
+ * matching it.
+ */
+@Composable
+private fun hubCardColor(): Color {
+    val base = MaterialTheme.colorScheme.surfaceBright
+    return if (base.luminance() > 0.5f) {
+        lerp(base, Color.Black, 0.08f)
+    } else {
+        lerp(base, Color.White, 0.16f)
+    }
+}
 
 @Composable
 private fun HubSwitchCard(
