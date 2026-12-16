@@ -495,16 +495,6 @@ fun RustModStoreContent(
                             }
                         }
 
-                        item(key = "browse_title") {
-                            Text(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                                text = stringResource(
-                                    if (isModrinthMode) R.string.rust_mods_modrinth_title
-                                    else R.string.rust_mods_browse
-                                ),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
                         if ((!isModrinthMode && registry != null && pageProjects.isEmpty()) ||
                             (isModrinthMode && !modrinthLoading && modrinthProjects.isEmpty())
                         ) {

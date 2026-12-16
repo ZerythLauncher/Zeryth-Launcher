@@ -1,6 +1,8 @@
 package android.zeryth.launcher.ui.activities
 
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +52,15 @@ class RustCatalogOverlayActivity : ComponentActivity() {
         // Fullscreen over the game: draw behind system bars and hide them
         // (transient on swipe), so no status/nav bar or black lip remains.
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // The manifest attribute alone didn't take on this device (window
+        // still avoided the cutout safe area, leaving a black strip on the
+        // punch-hole side); set it at runtime as well.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        }
         hideSystemBars()
         val routedHome = intent?.getStringExtra("zeryth_rust_home")
         if (routedHome.isNullOrEmpty()) {
