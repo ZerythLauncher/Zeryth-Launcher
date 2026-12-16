@@ -899,32 +899,6 @@ public class StarlingActivity extends NativeActivity {
     }
 
     /**
-     * Zeryth integration: the in-game hub button opens the hosting
-     * launcher's Compose hub overlay (same :game process) instead of the
-     * engine's Rust hub. Closing the overlay requests a touch-settings
-     * reload so edits apply live.
-     */
-    public void openZerythHub() {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    Intent overlay = new Intent(StarlingActivity.this,
-                            io.github.juanluci.starling.RustHubOverlayActivity.class);
-                    String routedHome = getIntent() != null
-                            ? getIntent().getStringExtra("zeryth_rust_home")
-                            : null;
-                    if (routedHome != null) {
-                        overlay.putExtra("zeryth_rust_home", routedHome);
-                    }
-                    startActivity(overlay);
-                } catch (Exception ignored) {
-                }
-            }
-        });
-    }
-
-    /**
      * The launcher's file picker (Horizon Android's): the document chosen goes to the launcher,
      * which reads it through the content resolver and puts it where it belongs.
      */
