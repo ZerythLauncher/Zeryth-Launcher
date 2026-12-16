@@ -287,7 +287,9 @@ fun RustModStoreContent(
         }
         val pageSize = 20
         val pageCount = maxOf(1, (filteredProjects.size + pageSize - 1) / pageSize)
-        if (page >= pageCount) page = pageCount - 1
+        // Registry mode only: in Modrinth modes page is the API offset and
+        // must not clamp against the (near-empty) registry filtered list.
+        if (!isModrinthMode && page >= pageCount) page = pageCount - 1
         val pageProjects = filteredProjects.drop(page * pageSize).take(pageSize)
         val queryIsLink = searchQuery.trim().startsWith("https://")
 
@@ -472,7 +474,7 @@ fun RustModStoreContent(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 48.dp),
+                                        .heightIn(min = 260.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     androidx.compose.material3.LoadingIndicator()
