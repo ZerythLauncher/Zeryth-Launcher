@@ -248,6 +248,27 @@ if "sunrise_client::android::open_zeryth_hub()" not in _hub_text:
     _hub_toggle.write_text(_hub_text, encoding="utf-8")
     print(f"patch: {_hub_toggle.relative_to(ROOT)}: hub button redirected")
 
+# Missing session file is not an error: the launcher passes
+# --session-file zeryth-session.json, the engine deletes it after reading,
+# and a later re-parse of the same args then fails with os error 2, which
+# the title screen draws as a long offline_reason string across the top.
+# Treat a nonexistent session file as "no session" (offline, no error).
+_launch_auth = CRATES / "sunrise-client-gameplay/src/game/runtime/launch_options_client.rs"
+_launch_auth_text = _launch_auth.read_text(encoding="utf-8")
+if "Path::new(p).exists()" not in _launch_auth_text:
+    _session_anchor = "                .filter(|p| !p.is_empty())\n"
+    if _launch_auth_text.count(_session_anchor) != 1:
+        raise SystemExit(f"patch: session_file filter anchor not unique/found in {_launch_auth} (pin drift?)")
+    _launch_auth.write_text(
+        _launch_auth_text.replace(
+            _session_anchor,
+            "                .filter(|p| !p.is_empty() && std::path::Path::new(p).exists())\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {_launch_auth.relative_to(ROOT)}: missing session file ignored")
+
 # Clear the hub-open flag atomically with focus regain: Java-side clears
 # (onResume/onDestroy) race the engine's Focused(true) event, and a frame
 # in between would still trip pause_if_inactive.

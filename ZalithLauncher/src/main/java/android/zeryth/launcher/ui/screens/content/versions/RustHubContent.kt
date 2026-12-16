@@ -193,7 +193,7 @@ fun RustHubContent(
     val baseDensity = LocalDensity.current
     val hubDensity = Density(
         baseDensity.density * 0.8f,
-        baseDensity.fontScale * 1.0f
+        baseDensity.fontScale * 1.08f
     )
 
     val currentTabLabel = HUB_TABS.firstOrNull { it.first == tab }
@@ -236,7 +236,7 @@ fun RustHubContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
@@ -263,13 +263,13 @@ fun RustHubContent(
                             }
                         }
                         IconButton(
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(38.dp),
                             onClick = onClose
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_close),
                                 contentDescription = stringResource(R.string.rust_hub_done),
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
