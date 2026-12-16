@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -108,6 +110,7 @@ fun RustModStoreContent(
     var installingId by remember { mutableStateOf<String?>(null) }
     var detailProject by remember { mutableStateOf<RustContentStore.RegistryProject?>(null) }
     var kindFilter by remember { mutableStateOf("mods") }
+    var kindMenuExpanded by remember { mutableStateOf(false) }
     var debouncedQuery by remember { mutableStateOf("") }
     var modrinthProjects by remember { mutableStateOf<List<RustContentStore.ModrinthProject>>(emptyList()) }
     var modrinthLoading by remember { mutableStateOf(false) }
@@ -369,6 +372,40 @@ fun RustModStoreContent(
                             submitError = submitError,
                             onImported = { reloadCounter++ }
                         )
+                        if (embedded) {
+                            Box {
+                                IconTextButton(
+                                    onClick = { kindMenuExpanded = true },
+                                    painter = painterResource(R.drawable.ic_arrow_drop_down_rounded),
+                                    text = stringResource(
+                                        when (kindFilter) {
+                                            "packs" -> R.string.rust_store_filter_packs
+                                            "shaders" -> R.string.rust_store_filter_shaders
+                                            else -> R.string.rust_store_filter_mods
+                                        }
+                                    )
+                                )
+                                DropdownMenu(
+                                    expanded = kindMenuExpanded,
+                                    onDismissRequest = { kindMenuExpanded = false }
+                                ) {
+                                    listOf(
+                                        "mods" to R.string.rust_store_filter_mods,
+                                        "packs" to R.string.rust_store_filter_packs,
+                                        "shaders" to R.string.rust_store_filter_shaders
+                                    ).forEach { (value, labelRes) ->
+                                        DropdownMenuItem(
+                                            text = { Text(text = stringResource(labelRes)) },
+                                            onClick = {
+                                                kindFilter = value
+                                                page = 0
+                                                kindMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
                         ImportMultipleFileButton(
                             extension = if (kindFilter == "mods") "smod" else "zip",
                             progressUris = { uris ->
@@ -409,42 +446,13 @@ fun RustModStoreContent(
                                 contentDescription = stringResource(R.string.generic_refresh)
                             )
                         }
+                        }
                         if (onClose != null) {
                             IconButton(onClick = onClose) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_close),
                                     contentDescription = stringResource(R.string.generic_close)
                                 )
-                            }
-                        }
-                    }
-                    if (embedded) {
-                        FlowRow(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            listOf(
-                                "mods" to R.string.rust_store_filter_mods,
-                                "packs" to R.string.rust_store_filter_packs,
-                                "shaders" to R.string.rust_store_filter_shaders
-                            ).forEach { (value, labelRes) ->
-                                OutlinedButton(
-                                    modifier = Modifier
-                                        .padding(end = 8.dp)
-                                        .heightIn(min = 30.dp),
-                                    contentPadding = PaddingValues(
-                                        horizontal = 12.dp, vertical = 2.dp
-                                    ),
-                                    enabled = kindFilter != value,
-                                    onClick = {
-                                        kindFilter = value
-                                        page = 0
-                                    }
-                                ) {
-                                    Text(
-                                        text = stringResource(labelRes),
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
                             }
                         }
                     }
