@@ -64,7 +64,7 @@ class RustCatalogOverlayActivity : ComponentActivity() {
             ZalithLauncherTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.surface
+                    color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f)
                 ) {
                     RustModStoreContent(
                         gameHome = gameHome,

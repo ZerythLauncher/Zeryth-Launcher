@@ -13,8 +13,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -66,6 +69,7 @@ import android.zeryth.launcher.utils.logging.Logger
 import android.zeryth.launcher.viewmodel.ErrorViewModel
 import android.zeryth.launcher.viewmodel.EventViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -104,6 +108,13 @@ fun RustModStoreContent(
     var installingId by remember { mutableStateOf<String?>(null) }
     var detailProject by remember { mutableStateOf<RustContentStore.RegistryProject?>(null) }
     var kindFilter by remember { mutableStateOf("mods") }
+    var debouncedQuery by remember { mutableStateOf("") }
+    var modrinthProjects by remember { mutableStateOf<List<RustContentStore.ModrinthProject>>(emptyList()) }
+    var modrinthLoading by remember { mutableStateOf(false) }
+    var modrinthError by remember { mutableStateOf<String?>(null) }
+    var modrinthDetail by remember { mutableStateOf<RustContentStore.ModrinthProject?>(null) }
+    var modrinthVersions by remember { mutableStateOf<List<RustContentStore.ModrinthFile>>(emptyList()) }
+    var modrinthDetailLoading by remember { mutableStateOf(false) }
 
     fun submitFailure(e: Throwable) {
         Logger.warning(TAG, "Mod operation failed", e)
@@ -133,6 +144,80 @@ fun RustModStoreContent(
             registry = it
             registryError = null
         }.onFailure { registryError = it.message }
+    }
+
+    LaunchedEffect(searchQuery) {
+        delay(600)
+        debouncedQuery = searchQuery
+    }
+
+    val modrinthKind = when (kindFilter) {
+        "packs" -> "resourcepack"
+        "shaders" -> "shader"
+        else -> "mod"
+    }
+    val isModrinthMode = embedded && kindFilter != "mods"
+
+    LaunchedEffect(isModrinthMode, modrinthKind, page, debouncedQuery, registryReload) {
+        if (!isModrinthMode) return@LaunchedEffect
+        modrinthLoading = true
+        modrinthError = null
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                RustContentStore.fetchModrinthSearch(modrinthKind, debouncedQuery, page * 20)
+            }
+        }
+        modrinthLoading = false
+        result.onSuccess { modrinthProjects = it }
+            .onFailure { modrinthError = it.message }
+    }
+
+    fun installModrinthFile(projectSlug: String, file: RustContentStore.ModrinthFile) {
+        if (installingId != null) return
+        installingId = "modrinth:$projectSlug@${file.version}"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dest = RustContentStore.destForKind(gameHome, modrinthKind, file.fileName)
+                    RustContentStore.downloadVerified512(file.url, file.size, file.sha512, dest)
+                    dest
+                }
+            }
+            installingId = null
+            result.onSuccess { reloadCounter++ }.onFailure { submitFailure(it) }
+        }
+    }
+
+    fun installModrinthLatest(project: RustContentStore.ModrinthProject) {
+        if (installingId != null) return
+        installingId = "modrinth-latest:${project.slug}"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val versions = RustContentStore.fetchModrinthVersions(project.slug)
+                    val file = versions.firstOrNull() ?: error("No files for this project")
+                    val dest = RustContentStore.destForKind(gameHome, modrinthKind, file.fileName)
+                    RustContentStore.downloadVerified512(file.url, file.size, file.sha512, dest)
+                    dest
+                }
+            }
+            installingId = null
+            result.onSuccess { reloadCounter++ }.onFailure { submitFailure(it) }
+        }
+    }
+
+    fun openModrinthDetail(project: RustContentStore.ModrinthProject) {
+        modrinthDetail = project
+        modrinthVersions = emptyList()
+        modrinthDetailLoading = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { RustContentStore.fetchModrinthVersions(project.slug) }
+            }
+            modrinthDetailLoading = false
+            result.onSuccess { modrinthVersions = it }
+                .onFailure { submitFailure(it) }
+        }
     }
 
     fun installFromLink(url: String) {
@@ -208,11 +293,22 @@ fun RustModStoreContent(
 
         val ctx = rememberAnimatedContext(isVisible = isVisible)
 
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
         VersionChunkBackground(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(all = if (embedded) 0.dp else 12.dp)
-                .animated(ctx),
+            modifier = if (embedded) {
+                Modifier
+                    .widthIn(max = 1100.dp)
+                    .fillMaxHeight(0.92f)
+                    .animated(ctx)
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .padding(all = 12.dp)
+                    .animated(ctx)
+            },
             paddingValues = PaddingValues()
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -330,14 +426,22 @@ fun RustModStoreContent(
                                 "shaders" to R.string.rust_store_filter_shaders
                             ).forEach { (value, labelRes) ->
                                 OutlinedButton(
-                                    modifier = Modifier.padding(end = 8.dp),
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .heightIn(min = 30.dp),
+                                    contentPadding = PaddingValues(
+                                        horizontal = 12.dp, vertical = 2.dp
+                                    ),
                                     enabled = kindFilter != value,
                                     onClick = {
                                         kindFilter = value
                                         page = 0
                                     }
                                 ) {
-                                    Text(text = stringResource(labelRes))
+                                    Text(
+                                        text = stringResource(labelRes),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
                                 }
                             }
                         }
@@ -392,11 +496,16 @@ fun RustModStoreContent(
                         item(key = "browse_title") {
                             Text(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                                text = stringResource(R.string.rust_mods_browse),
+                                text = stringResource(
+                                    if (isModrinthMode) R.string.rust_mods_modrinth_title
+                                    else R.string.rust_mods_browse
+                                ),
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
-                        if (registry != null && pageProjects.isEmpty()) {
+                        if ((!isModrinthMode && registry != null && pageProjects.isEmpty()) ||
+                            (isModrinthMode && !modrinthLoading && modrinthProjects.isEmpty())
+                        ) {
                             item(key = "browse_empty") {
                                 Box(
                                     modifier = Modifier
@@ -408,6 +517,7 @@ fun RustModStoreContent(
                                 }
                             }
                         }
+                        if (!isModrinthMode) {
                         items(items = pageProjects, key = { "project_" + it.id }) { project ->
                             val fileName = project.latest?.url?.substringAfterLast('/') ?: ""
                             val dest = RustContentStore.destForKind(gameHome, project.kind, fileName)
@@ -454,7 +564,44 @@ fun RustModStoreContent(
                                 }
                             )
                         }
-                        if (filteredProjects.isNotEmpty()) {
+                        } else {
+                            items(items = modrinthProjects, key = { "modrinth_" + it.slug }) { project ->
+                                val iconBytes = project.icon?.let { rememberRegistryBytes(it) }
+                                RustManagerItemRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    title = project.title,
+                                    subtitle = listOfNotNull(
+                                        project.summary.takeIf { it.isNotBlank() },
+                                        if (project.downloads > 0) {
+                                            stringResource(R.string.rust_mods_modrinth_title) +
+                                                " · ${project.downloads} downloads"
+                                        } else {
+                                            null
+                                        }
+                                    ).joinToString("\n"),
+                                    iconBytes = iconBytes,
+                                    trailing = {
+                                        IconTextButton(
+                                            onClick = { installModrinthLatest(project) },
+                                            painter = painterResource(R.drawable.ic_download_2_filled),
+                                            text = stringResource(R.string.generic_download),
+                                            enabled = installingId != "modrinth-latest:${project.slug}"
+                                        )
+                                        IconButton(onClick = { openModrinthDetail(project) }) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_info_outlined),
+                                                contentDescription = stringResource(R.string.rust_mods_details)
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        if ((!isModrinthMode && filteredProjects.isNotEmpty()) ||
+                            (isModrinthMode && modrinthProjects.isNotEmpty())
+                        ) {
                             item(key = "pagination") {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
@@ -467,7 +614,11 @@ fun RustModStoreContent(
                                         Text(text = stringResource(R.string.generic_previous_page))
                                     }
                                     ScalingActionButton(
-                                        enabled = page < pageCount - 1,
+                                        enabled = if (isModrinthMode) {
+                                            modrinthProjects.size >= 20
+                                        } else {
+                                            page < pageCount - 1
+                                        },
                                         onClick = { page++ }
                                     ) {
                                         Text(text = stringResource(R.string.generic_next_page))
@@ -479,6 +630,7 @@ fun RustModStoreContent(
                 }
             }
         }
+        } // centering Box (embedded)
 
         detailProject?.let { project ->
             AlertDialog(
@@ -600,6 +752,90 @@ fun RustModStoreContent(
                 },
                 confirmButton = {
                     TextButton(onClick = { detailProject = null }) {
+                        Text(text = stringResource(R.string.generic_close))
+                    }
+                }
+            )
+        }
+
+        modrinthDetail?.let { project ->
+            AlertDialog(
+                onDismissRequest = { modrinthDetail = null },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        project.icon?.let { iconUrl ->
+                            RegistryImage(
+                                url = iconUrl,
+                                modifier = Modifier.size(72.dp)
+                            )
+                        }
+                        Text(
+                            text = project.title,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = project.slug +
+                                if (project.downloads > 0) " · ${project.downloads} downloads" else "",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (project.summary.isNotBlank()) {
+                            Text(
+                                modifier = Modifier.padding(top = 8.dp),
+                                text = project.summary,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        Text(
+                            modifier = Modifier.padding(top = 8.dp),
+                            text = stringResource(R.string.rust_mods_versions),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        if (modrinthDetailLoading) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                androidx.compose.material3.LoadingIndicator()
+                            }
+                        } else {
+                            modrinthVersions.forEach { file ->
+                                val dest = RustContentStore.destForKind(
+                                    gameHome, modrinthKind, file.fileName
+                                )
+                                val versionInstalled = dest.isFile
+                                FlowRow(
+                                    modifier = Modifier.padding(vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        modifier = Modifier.padding(end = 12.dp),
+                                        text = "v" + file.version + " · " + formatBytes(file.size),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    OutlinedButton(
+                                        enabled = installingId !=
+                                            "modrinth:${project.slug}@${file.version}",
+                                        onClick = { installModrinthFile(project.slug, file) }
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                if (versionInstalled) R.string.rust_mods_installed_mark
+                                                else R.string.generic_download
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { modrinthDetail = null }) {
                         Text(text = stringResource(R.string.generic_close))
                     }
                 }

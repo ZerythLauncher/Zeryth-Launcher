@@ -3499,6 +3499,7 @@
     <string name="rust_skins_import_failed">Import failed (a skin is 64×64 or 64×32; a cape is 64×32)</string>
     <string name="rust_skins_cloud_profile">Cloud Profile (%1$s)</string>
     <string name="rust_mods_no_results">No mods for this search</string>
+    <string name="rust_mods_modrinth_title">Modrinth</string>
     <string name="rust_mods_details">Details</string>
     <string name="rust_mods_update">Update</string>
     <string name="rust_mods_versions">Versions</string>

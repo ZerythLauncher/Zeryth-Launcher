@@ -539,6 +539,100 @@ object RustContentStore {
     }
 
     /** Where an installed file of [kind] (registry) or [fileName] belongs. */
+    // ------------------------------------------------------------- Modrinth
+    // Resource-pack and shader-pack catalogs (the sources the engine's own
+    // Resource Pack/Shaders pages use); the Sunrise registry above is the
+    // mods source. Installs verify size + SHA-512 from the version file.
+
+    data class ModrinthProject(
+        val slug: String,
+        val title: String,
+        val summary: String,
+        val icon: String?,
+        val downloads: Long
+    )
+
+    data class ModrinthFile(
+        val version: String,
+        val url: String,
+        val size: Long,
+        val sha512: String,
+        val fileName: String
+    )
+
+    fun fetchModrinthSearch(kind: String, query: String, offset: Int): List<ModrinthProject> {
+        val facet = java.net.URLEncoder.encode("[[\"project_type:$kind\"]]", "UTF-8")
+        val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val url = "https://api.modrinth.com/v2/search?query=$q&facets=$facet&limit=20&offset=$offset"
+        val json = JSONObject(fetchBytes(url, 4L * 1024 * 1024).decodeToString())
+        val hits = json.optJSONArray("hits") ?: return emptyList()
+        return (0 until hits.length()).mapNotNull { i ->
+            val h = hits.optJSONObject(i) ?: return@mapNotNull null
+            ModrinthProject(
+                slug = h.optString("slug"),
+                title = h.optString("title"),
+                summary = h.optString("description"),
+                icon = h.optString("icon_url").takeIf { it.isNotBlank() },
+                downloads = h.optLong("downloads", 0L)
+            ).takeIf { it.slug.isNotBlank() }
+        }
+    }
+
+    fun fetchModrinthVersions(slug: String): List<ModrinthFile> {
+        val url = "https://api.modrinth.com/v2/project/$slug/version"
+        val arr = JSONArray(fetchBytes(url, 8L * 1024 * 1024).decodeToString())
+        val out = mutableListOf<ModrinthFile>()
+        for (i in 0 until arr.length()) {
+            val v = arr.optJSONObject(i) ?: continue
+            val files = v.optJSONArray("files") ?: continue
+            var chosen: JSONObject? = null
+            for (j in 0 until files.length()) {
+                val f = files.optJSONObject(j) ?: continue
+                if (f.optBoolean("primary", false) || chosen == null) chosen = f
+                if (f.optBoolean("primary", false)) break
+            }
+            val f = chosen ?: continue
+            val hashes = f.optJSONObject("hashes")
+            out += ModrinthFile(
+                version = v.optString("version_number"),
+                url = f.optString("url"),
+                size = f.optLong("size", 0L),
+                sha512 = hashes?.optString("sha512")?.lowercase() ?: "",
+                fileName = f.optString("filename")
+            )
+        }
+        return out
+    }
+
+    fun downloadVerified512(url: String, size: Long, sha512: String, dest: File) {
+        dest.parentFile?.mkdirs()
+        val part = File(dest.parentFile, dest.name + ".part")
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 300_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "ZerythLauncher (github.com/ZerythLauncher/Zeryth-Launcher)")
+        }
+        if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode} downloading ${dest.name}")
+        conn.inputStream.use { input -> part.outputStream().use { out -> input.copyTo(out) } }
+        if (size > 0 && part.length() != size) {
+            part.delete()
+            error("Size mismatch for ${dest.name} (download damaged)")
+        }
+        if (sha512.isNotBlank()) {
+            val hex = MessageDigest.getInstance("SHA-512").digest(part.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            if (hex != sha512.lowercase()) {
+                part.delete()
+                error("SHA-512 mismatch for ${dest.name} (download damaged)")
+            }
+        }
+        if (!part.renameTo(dest)) {
+            part.copyTo(dest, overwrite = true)
+            part.delete()
+        }
+    }
+
     fun destForKind(gameHome: File, kind: String, fileName: String): File = when (kind) {
         "native-mod" -> File(File(gameHome, NATIVE_MODS_DIR), fileName)
         "resourcepack" -> File(File(gameHome, "resourcepacks"), fileName)
