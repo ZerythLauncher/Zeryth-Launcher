@@ -302,7 +302,7 @@ fun RustModStoreContent(
         VersionChunkBackground(
             modifier = if (embedded) {
                 Modifier
-                    .widthIn(max = 1100.dp)
+                    .widthIn(max = 760.dp)
                     .fillMaxHeight(0.92f)
                     .animated(ctx)
             } else {
