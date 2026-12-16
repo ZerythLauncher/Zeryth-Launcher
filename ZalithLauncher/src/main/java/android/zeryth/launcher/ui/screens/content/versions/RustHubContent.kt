@@ -5,18 +5,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -27,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
@@ -297,6 +305,16 @@ fun RustHubContent(
                                     onClick = onCustomize
                                 )
                             }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            HubPresetsSection(
+                                gameHome = gameHome,
+                                touch = touch,
+                                onApplied = { newTouch ->
+                                    touch = newTouch
+                                    touchTick++
+                                },
+                                submitError = submitError
+                            )
                         }
 
                         1 -> {
@@ -586,5 +604,311 @@ fun RustHubContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HubPresetsSection(
+    gameHome: File,
+    touch: JSONObject,
+    onApplied: (JSONObject) -> Unit,
+    submitError: (ErrorViewModel.ThrowableMessage) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val style = touch.optString("control_style", "mcpe").ifBlank { "mcpe" }
+    var presetsTick by remember { mutableIntStateOf(0) }
+    var showCopy by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<RustContentStore.HubPreset?>(null) }
+    var pendingDelete by remember { mutableStateOf<RustContentStore.HubPreset?>(null) }
+    var exportedPath by remember { mutableStateOf<String?>(null) }
+
+    fun refreshTouch() {
+        scope.launch {
+            val fresh = withContext(Dispatchers.IO) {
+                RustContentStore.readTouchConfig(gameHome)
+            }
+            onApplied(fresh)
+            presetsTick++
+        }
+    }
+
+    val presets = remember(style, presetsTick, touch) {
+        RustContentStore.listHubPresets(gameHome, style)
+    }
+    val activeId = RustContentStore.activeHubPresetId(touch, style)
+
+    Text(
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        text = stringResource(R.string.rust_hub_presets),
+        style = MaterialTheme.typography.labelLarge
+    )
+    SettingsCardColumn {
+        presets.forEachIndexed { index, preset ->
+            val isActive = preset.id == activeId
+            SettingsCard(
+                position = when {
+                    presets.size <= 1 -> CardPosition.Single
+                    index == 0 -> CardPosition.Top
+                    index == presets.size - 1 -> CardPosition.Bottom
+                    else -> CardPosition.Middle
+                },
+                title = preset.name,
+                summary = preset.description +
+                    if (isActive) " · " + stringResource(R.string.rust_hub_preset_active) else "",
+                onClick = {
+                    if (!isActive) {
+                        scope.launch {
+                            val applied = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    RustContentStore.applyHubPreset(gameHome, style, preset.id)
+                                }.onFailure {
+                                    submitError(
+                                        ErrorViewModel.ThrowableMessage(
+                                            title = android.zeryth.launcher.ui.androidText(
+                                                R.string.generic_error
+                                            ),
+                                            message = android.zeryth.launcher.ui.androidText(
+                                                it.message ?: ""
+                                            )
+                                        )
+                                    )
+                                }.getOrNull()
+                            }
+                            applied?.let(onApplied)
+                            presetsTick++
+                        }
+                    }
+                },
+                trailingIcon = {
+                    if (!preset.isDefault) {
+                        IconButton(onClick = { editing = preset }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_edit_outlined),
+                                contentDescription = stringResource(R.string.rust_hub_edit_preset)
+                            )
+                        }
+                        IconButton(onClick = { pendingDelete = preset }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_delete_outlined),
+                                contentDescription = stringResource(R.string.generic_delete)
+                            )
+                        }
+                    }
+                }
+            )
+        }
+        SettingsCard(
+            position = CardPosition.Bottom,
+            content = {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(all = 16.dp)
+                ) {
+                    ScalingActionButton(
+                        modifier = Modifier.padding(end = 12.dp),
+                        onClick = {
+                            showCopy = true
+                        }
+                    ) {
+                        Text(text = stringResource(R.string.rust_hub_copy_preset))
+                    }
+                    ScalingActionButton(
+                        onClick = {
+                            scope.launch {
+                                val exported = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        RustContentStore.exportHubPreset(
+                                            context.filesDir, gameHome, style,
+                                            activeId, touch
+                                        )
+                                    }.getOrNull()
+                                }
+                                exportedPath = exported?.absolutePath
+                            }
+                        }
+                    ) {
+                        Text(text = stringResource(R.string.rust_hub_export_preset))
+                    }
+                }
+            }
+        )
+    }
+
+    if (showCopy) {
+        var name by remember { mutableStateOf("") }
+        var desc by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCopy = false },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(text = stringResource(R.string.rust_hub_preset_name)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = desc,
+                        onValueChange = { desc = it },
+                        label = { Text(text = stringResource(R.string.rust_hub_preset_desc)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCopy = false
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    RustContentStore.copyHubPreset(gameHome, style, touch, name, desc)
+                                }.onFailure {
+                                    submitError(
+                                        ErrorViewModel.ThrowableMessage(
+                                            title = android.zeryth.launcher.ui.androidText(
+                                                R.string.generic_error
+                                            ),
+                                            message = android.zeryth.launcher.ui.androidText(
+                                                it.message ?: ""
+                                            )
+                                        )
+                                    )
+                                }
+                            }
+                            refreshTouch()
+                        }
+                    }
+                ) {
+                    Text(text = stringResource(R.string.rust_hub_copy_preset))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCopy = false }) {
+                    Text(text = stringResource(R.string.generic_cancel))
+                }
+            }
+        )
+    }
+
+    editing?.let { preset ->
+        var name by remember(preset.id) { mutableStateOf(preset.name) }
+        var desc by remember(preset.id) { mutableStateOf(preset.description) }
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(text = stringResource(R.string.rust_hub_preset_name)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = desc,
+                        onValueChange = { desc = it },
+                        label = { Text(text = stringResource(R.string.rust_hub_preset_desc)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        editing = null
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    RustContentStore.updateHubPresetMeta(
+                                        gameHome, style, preset.id, name, desc
+                                    )
+                                }.onFailure {
+                                    submitError(
+                                        ErrorViewModel.ThrowableMessage(
+                                            title = android.zeryth.launcher.ui.androidText(
+                                                R.string.generic_error
+                                            ),
+                                            message = android.zeryth.launcher.ui.androidText(
+                                                it.message ?: ""
+                                            )
+                                        )
+                                    )
+                                }
+                            }
+                            refreshTouch()
+                        }
+                    }
+                ) {
+                    Text(text = stringResource(R.string.generic_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editing = null }) {
+                    Text(text = stringResource(R.string.generic_cancel))
+                }
+            }
+        )
+    }
+
+    pendingDelete?.let { preset ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            text = { Text(text = stringResource(R.string.rust_mods_delete_confirm, preset.name)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    RustContentStore.deleteHubPreset(gameHome, style, preset.id)
+                                }.onFailure {
+                                    submitError(
+                                        ErrorViewModel.ThrowableMessage(
+                                            title = android.zeryth.launcher.ui.androidText(
+                                                R.string.generic_error
+                                            ),
+                                            message = android.zeryth.launcher.ui.androidText(
+                                                it.message ?: ""
+                                            )
+                                        )
+                                    )
+                                }
+                            }
+                            refreshTouch()
+                        }
+                    }
+                ) {
+                    Text(text = stringResource(R.string.generic_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text(text = stringResource(R.string.generic_cancel))
+                }
+            }
+        )
+    }
+
+    exportedPath?.let { path ->
+        AlertDialog(
+            onDismissRequest = { exportedPath = null },
+            text = { Text(text = path) },
+            confirmButton = {
+                TextButton(onClick = { exportedPath = null }) {
+                    Text(text = stringResource(R.string.generic_close))
+                }
+            }
+        )
     }
 }

@@ -3436,6 +3436,14 @@
     <string name="rust_hub_margin_x">Horizontal Margin</string>
     <string name="rust_hub_margin_y">Vertical Margin</string>
     <string name="rust_hub_open_logs">Open Logs</string>
+    <string name="rust_hub_presets">Control Presets</string>
+    <string name="rust_hub_preset_active">Active</string>
+    <string name="rust_hub_copy_preset">Copy Preset</string>
+    <string name="rust_hub_edit_preset">Edit Preset</string>
+    <string name="rust_hub_delete_preset">Delete Preset</string>
+    <string name="rust_hub_export_preset">Export JSON</string>
+    <string name="rust_hub_preset_name">Preset name</string>
+    <string name="rust_hub_preset_desc">Description (optional)</string>
     <string name="rust_settings_resolution_scale">Client resolution scale</string>
     <string name="rust_settings_menu_blur">Menu background blur</string>
     <string name="rust_settings_theme_title">Theme</string>

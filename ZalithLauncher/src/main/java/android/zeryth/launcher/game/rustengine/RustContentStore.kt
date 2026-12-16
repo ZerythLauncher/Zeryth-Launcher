@@ -633,6 +633,211 @@ object RustContentStore {
         }
     }
 
+    // ------------------------------------------------------------ hub presets
+    // Touch presets live in controls/<style>/<id>.json (full settings JSON),
+    // mirroring android_controls::Settings preset operations.
+
+    data class HubPreset(
+        val id: String,
+        val name: String,
+        val description: String,
+        val isDefault: Boolean
+    )
+
+    private val PRESERVED_ON_APPLY = listOf(
+        "floating_menu_pos", "invert_y", "virtual_mouse_enabled", "keyboard_button",
+        "avoid_cutout", "virtual_mouse_sensitivity", "virtual_mouse_pointer_scale",
+        "vibrate", "ui_vibrate", "show_control_hub", "auto_jump"
+    )
+
+    fun sanitizePresetId(name: String): String {
+        val cleaned = name.trim().map { c ->
+            if (c.isLetterOrDigit() && c.code < 128 || c == '-' || c == '_') {
+                c.lowercaseChar()
+            } else {
+                '-'
+            }
+        }.joinToString("").trim('-')
+        return if (cleaned.isEmpty()) "default" else cleaned.take(40)
+    }
+
+    fun hubPresetsDir(gameHome: File, style: String): File =
+        File(gameHome, if (style == "goy-control") "controls/goycontrol" else "controls/mcpe")
+
+    fun listHubPresets(gameHome: File, style: String): List<HubPreset> {
+        val dir = hubPresetsDir(gameHome, style)
+        dir.mkdirs()
+        val defaultDesc = if (style == "goy-control") {
+            "Custom layout with more options"
+        } else {
+            "Vanilla touch controls"
+        }
+        val out = mutableListOf(
+            HubPreset("default", "Default", defaultDesc, isDefault = true)
+        )
+        val seen = mutableSetOf("default")
+        dir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".json") }
+            ?.sortedBy { it.name.lowercase() }
+            ?.forEach { file ->
+                val clean = sanitizePresetId(file.name.removeSuffix(".json"))
+                if (clean == "default" || !seen.add(clean)) return@forEach
+                val json = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return@forEach
+                val name = json.optString("preset_name").trim()
+                    .takeIf { it.isNotEmpty() && it != "Default" } ?: clean
+                val desc = json.optString("preset_description").trim()
+                    .ifEmpty { "Custom $style preset" }
+                out += HubPreset(clean, name, desc, isDefault = false)
+            }
+        return out
+    }
+
+    private fun activePresetKey(style: String): String =
+        if (style == "goy-control") "active_goy_preset" else "active_mcpe_preset"
+
+    fun activeHubPresetId(touch: JSONObject, style: String): String =
+        sanitizePresetId(touch.optString(activePresetKey(style), "default").ifBlank { "default" })
+
+    /**
+     * Applies a preset: loads its JSON (factory default file for "default"
+     * when present; minimal reset otherwise), preserves the preference
+     * fields the engine preserves across applies, remembers it active for
+     * the style, and writes sunrise-touch.json. Returns the new touch JSON.
+     */
+    fun applyHubPreset(gameHome: File, style: String, presetId: String): JSONObject {
+        val clean = sanitizePresetId(presetId)
+        val dir = hubPresetsDir(gameHome, style)
+        val current = readTouchConfig(gameHome)
+        val loaded: JSONObject = when {
+            clean == "default" && File(dir, "default.json").isFile ->
+                runCatching { JSONObject(File(dir, "default.json").readText()) }
+                    .getOrDefault(JSONObject())
+
+            clean == "default" -> JSONObject()
+
+            else -> runCatching { JSONObject(File(dir, "$clean.json").readText()) }
+                .getOrDefault(JSONObject())
+        }
+        val result = JSONObject(loaded.toString())
+        for (key in PRESERVED_ON_APPLY) {
+            if (current.has(key)) result.put(key, current.opt(key))
+        }
+        result.put("control_style", style)
+        result.put("preset_id", clean)
+        result.put("active_profile", clean)
+        if (result.optString("preset_name").isBlank() || result.optString("preset_name") == "Default") {
+            result.put("preset_name", if (clean == "default") "Default" else clean)
+        }
+        result.put(activePresetKey(style), clean)
+        writeTouchConfig(gameHome, result)
+        return result
+    }
+
+    /** Saves the current touch config as a new preset and makes it active. */
+    fun copyHubPreset(
+        gameHome: File,
+        style: String,
+        currentTouch: JSONObject,
+        name: String,
+        description: String
+    ): HubPreset {
+        require(name.trim().isNotEmpty()) { "Preset name cannot be empty" }
+        require(!name.trim().equals("default", ignoreCase = true)) { "Cannot name a preset Default" }
+        val dir = hubPresetsDir(gameHome, style).apply { mkdirs() }
+        var base = sanitizePresetId(name)
+        if (base == "default") base = "custom-preset"
+        var id = base
+        var n = 2
+        while (File(dir, "$id.json").exists() && n <= 999) {
+            id = "$base-$n"
+            n++
+        }
+        val shown = name.trim().take(44)
+        val takenNames = listHubPresets(gameHome, style).map { it.name.lowercase() }
+        var displayName = shown
+        var suffix = 2
+        while (displayName.lowercase() in takenNames && suffix <= 999) {
+            displayName = "$shown $suffix"
+            suffix++
+        }
+        val desc = description.trim().take(120)
+            .ifEmpty { "Custom $style preset" }
+        val copy = JSONObject(currentTouch.toString())
+        copy.put("control_style", style)
+        copy.put("preset_id", id)
+        copy.put("active_profile", id)
+        copy.put("preset_name", displayName)
+        copy.put("preset_description", desc)
+        copy.put(activePresetKey(style), id)
+        File(dir, "$id.json").writeText(copy.toString(2))
+        writeTouchConfig(gameHome, copy)
+        return HubPreset(id, displayName, desc, isDefault = false)
+    }
+
+    fun updateHubPresetMeta(
+        gameHome: File,
+        style: String,
+        presetId: String,
+        name: String,
+        description: String
+    ) {
+        val clean = sanitizePresetId(presetId)
+        if (clean == "default") return
+        val file = File(hubPresetsDir(gameHome, style), "$clean.json")
+        if (!file.isFile) return
+        val json = JSONObject(file.readText())
+        json.put("preset_name", name.trim().take(44))
+        json.put("preset_description", description.trim().take(120))
+        file.writeText(json.toString(2))
+        val touch = readTouchConfig(gameHome)
+        if (touch.optString("preset_id") == clean) {
+            touch.put("preset_name", name.trim().take(44))
+            touch.put("preset_description", description.trim().take(120))
+            writeTouchConfig(gameHome, touch)
+        }
+    }
+
+    fun deleteHubPreset(gameHome: File, style: String, presetId: String) {
+        val clean = sanitizePresetId(presetId)
+        if (clean == "default") return
+        File(hubPresetsDir(gameHome, style), "$clean.json").delete()
+        val touch = readTouchConfig(gameHome)
+        var changed = false
+        if (activeHubPresetId(touch, style) == clean) {
+            touch.put(activePresetKey(style), "default")
+            changed = true
+        }
+        if (touch.optString("control_style", style) == style &&
+            sanitizePresetId(touch.optString("preset_id", "default")) == clean
+        ) {
+            // Active preset deleted: fall back to Default (preserving prefs).
+            applyHubPreset(gameHome, style, "default")
+            return
+        }
+        if (changed) writeTouchConfig(gameHome, touch)
+    }
+
+    fun exportHubPreset(
+        filesDir: File,
+        gameHome: File,
+        style: String,
+        presetId: String,
+        currentTouch: JSONObject
+    ): File {
+        val clean = sanitizePresetId(presetId)
+        val source: JSONObject = if (clean == "default") {
+            currentTouch
+        } else {
+            runCatching {
+                JSONObject(File(hubPresetsDir(gameHome, style), "$clean.json").readText())
+            }.getOrDefault(currentTouch)
+        }
+        val reports = File(filesDir, "performance").apply { mkdirs() }
+        val exported = File(reports, "sunrise-controls-$clean.json")
+        exported.writeText(source.toString(2))
+        return exported
+    }
+
     fun destForKind(gameHome: File, kind: String, fileName: String): File = when (kind) {
         "native-mod" -> File(File(gameHome, NATIVE_MODS_DIR), fileName)
         "resourcepack" -> File(File(gameHome, "resourcepacks"), fileName)
