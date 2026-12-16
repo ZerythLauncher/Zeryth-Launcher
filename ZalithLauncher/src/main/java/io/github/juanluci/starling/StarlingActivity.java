@@ -168,6 +168,16 @@ public class StarlingActivity extends NativeActivity {
         }
     }
 
+    /** Zeryth integration: queue one custom-input token for the engine. */
+    public static native void nativeSendCustomInput(String token);
+
+    public static void sendCustomInput(String token) {
+        try {
+            nativeSendCustomInput(token);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** Android took back the pointer the game had captured (android_lib.rs). */
     private static native void onPointerCaptureLost();
 

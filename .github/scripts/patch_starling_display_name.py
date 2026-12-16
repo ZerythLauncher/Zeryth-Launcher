@@ -243,20 +243,78 @@ if "take_touch_reload_requested" not in _mobile_text:
             "        // writes sunrise-touch.json directly; reload it (and honor\n"
             "        // a Customize Controls delegation) before touch handling.\n"
             "        if sunrise_client::android::take_touch_reload_requested() {\n"
-            "            self.client.mobile.controls.settings =\n"
+            "            let fresh =\n"
             "                sunrise_client::android_controls::Settings::load_from(\n"
             "                    &Self::game_dir().join(\"sunrise-touch.json\"),\n"
             "                );\n"
+            "            self.client.settings.touch = fresh.clone();\n"
+            "            self.client.mobile.controls.settings = fresh;\n"
+            "            self.client.settings.sunrise =\n"
+            "                sunrise_client::graphics::Graphics::load(&Self::game_dir());\n"
             "        }\n"
             "        if sunrise_client::android::take_editor_requested() {\n"
             "            self.client.mobile.controls.open_editor();\n"
             "            self.android_sync_pointer();\n"
+            "        }\n"
+            "        if let Some(token) = sunrise_client::android::take_custom_input() {\n"
+            "            self.android_sync_pointer();\n"
+            "            self.android_custom_token_tap(&token);\n"
             "        }\n" + _anchor,
             1,
         ),
         encoding="utf-8",
     )
     print(f"patch: {_mobile.relative_to(ROOT)}: touch reload/editor consumption inserted")
+
+# Custom-input hand-off: the Compose hub's Send Custom Input picker queues
+# a token here; gameplay consumes it through the same dispatch the Rust
+# picker's SendCustomInput action uses.
+_android_text = _android_rs.read_text(encoding="utf-8")
+if "CUSTOM_INPUT_REQUESTED" not in _android_text:
+    _anchor = "pub fn finish_and_exit() -> ! {"
+    if _anchor not in _android_text:
+        raise SystemExit(f"patch: anchor not found in {_android_rs} (pin drift?)")
+    _custom_fns = (
+        "/// Zeryth integration: a custom-input token queued by the hosting\n"
+        "/// launcher's Compose hub (Send Custom Input picker).\n"
+        "pub static CUSTOM_INPUT_REQUESTED: std::sync::Mutex<Option<String>> =\n"
+        "    std::sync::Mutex::new(None);\n\n"
+        "pub fn request_custom_input(token: String) {\n"
+        "    if let Ok(mut slot) = CUSTOM_INPUT_REQUESTED.lock() {\n"
+        "        *slot = Some(token);\n"
+        "    }\n"
+        "}\n\n"
+        "pub fn take_custom_input() -> Option<String> {\n"
+        "    CUSTOM_INPUT_REQUESTED.lock().ok().and_then(|mut slot| slot.take())\n"
+        "}\n\n"
+    )
+    _android_rs.write_text(_android_text.replace(_anchor, _custom_fns + _anchor, 1), encoding="utf-8")
+    print(f"patch: {_android_rs.relative_to(ROOT)}: custom input queue inserted")
+
+_android_lib_text = _android_lib.read_text(encoding="utf-8")
+if "nativeSendCustomInput" not in _android_lib_text:
+    _anchor = "    sunrise_client::android::request_editor();\n}"
+    if _anchor not in _android_lib_text:
+        raise SystemExit(f"patch: JNI anchor not found in {_android_lib} (pin drift?)")
+    _jni_fn = (
+        "\n\n#[unsafe(no_mangle)]\n"
+        "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeSendCustomInput(\n"
+        "    _env: jni::JNIEnv,\n"
+        "    _class: jni::objects::JClass,\n"
+        "    token: jni::objects::JString,\n"
+        ") {\n"
+        "    if token.is_null() {\n"
+        "        return;\n"
+        "    }\n"
+        "    if let Ok(token) = _env.get_string(&token) {\n"
+        "        sunrise_client::android::request_custom_input(String::from(token));\n"
+        "    }\n"
+        "}"
+    )
+    _android_lib.write_text(
+        _android_lib_text.replace(_anchor, _anchor + _jni_fn, 1), encoding="utf-8"
+    )
+    print(f"patch: {_android_lib.relative_to(ROOT)}: nativeSendCustomInput inserted")
 
 # Language files: values only, keys untouched, credits keep attribution.
 lang_roots = [CRATES / "starling-platform/assets/lang"]

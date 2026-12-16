@@ -38,6 +38,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
+import io.github.juanluci.starling.StarlingActivity
 import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.ui.components.ScalingActionButton
@@ -72,6 +73,7 @@ fun RustHubContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) }
+    var showCustomPicker by remember { mutableStateOf(false) }
 
     var touch by remember { mutableStateOf(RustContentStore.readTouchConfig(gameHome)) }
     var touchTick by remember { mutableIntStateOf(0) }
@@ -527,7 +529,20 @@ fun RustHubContent(
                                     checked = touchBool("contextual_interact", false),
                                     onCheckedChange = { v -> putTouch { put("contextual_interact", v) } },
                                     title = stringResource(R.string.rust_hub_contextual),
-                                    position = CardPosition.Bottom
+                                    position = CardPosition.Middle
+                                )
+                                SettingsCard(
+                                    position = CardPosition.Bottom,
+                                    title = stringResource(R.string.rust_hub_visibility_preset),
+                                    onClick = {
+                                        scope.launch {
+                                            val applied = withContext(Dispatchers.IO) {
+                                                RustContentStore.applyStandardVisibility(gameHome)
+                                            }
+                                            touch = applied
+                                            touchTick++
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -587,6 +602,56 @@ fun RustHubContent(
                                     }
                                 )
                                 SettingsCard(
+                                    position = CardPosition.Middle,
+                                    content = {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(all = 16.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.rust_hub_quick_keys),
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            FlowRow(
+                                                modifier = Modifier.padding(top = 8.dp)
+                                            ) {
+                                                listOf(
+                                                    "F1" to "key.keyboard.f1",
+                                                    "F3" to "key.keyboard.f3",
+                                                    "F5" to "key.keyboard.f5",
+                                                    "Inv" to "action:key.inventory",
+                                                    "Chat" to "action:key.chat"
+                                                ).forEach { (label, token) ->
+                                                    ScalingActionButton(
+                                                        modifier = Modifier.padding(end = 8.dp),
+                                                        onClick = {
+                                                            StarlingActivity.sendCustomInput(token)
+                                                            onClose()
+                                                        }
+                                                    ) {
+                                                        Text(text = label)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
+                                SettingsCard(
+                                    position = CardPosition.Middle,
+                                    title = stringResource(R.string.rust_hub_send_custom),
+                                    onClick = { showCustomPicker = true }
+                                )
+                                SettingsCard(
+                                    position = CardPosition.Middle,
+                                    title = stringResource(R.string.rust_hub_force_kill),
+                                    onClick = {
+                                        android.os.Process.killProcess(
+                                            android.os.Process.myPid()
+                                        )
+                                    }
+                                )
+                                SettingsCard(
                                     position = CardPosition.Bottom,
                                     title = stringResource(R.string.rust_hub_open_logs),
                                     onClick = {
@@ -605,7 +670,139 @@ fun RustHubContent(
             }
         }
     }
+
+    if (showCustomPicker) {
+        AlertDialog(
+            onDismissRequest = { showCustomPicker = false },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = stringResource(R.string.rust_hub_keyboard_section),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    FlowRow(modifier = Modifier.padding(vertical = 8.dp)) {
+                        HUB_KEYBOARD_ITEMS.forEach { (label, token) ->
+                            ScalingActionButton(
+                                modifier = Modifier.padding(end = 6.dp, bottom = 6.dp),
+                                onClick = {
+                                    showCustomPicker = false
+                                    StarlingActivity.sendCustomInput(token)
+                                    onClose()
+                                }
+                            ) {
+                                Text(text = label)
+                            }
+                        }
+                    }
+                    Text(
+                        modifier = Modifier.padding(top = 8.dp),
+                        text = stringResource(R.string.rust_hub_mouse_section),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    FlowRow(modifier = Modifier.padding(vertical = 8.dp)) {
+                        HUB_MOUSE_ACTION_ITEMS.forEach { (label, token) ->
+                            ScalingActionButton(
+                                modifier = Modifier.padding(end = 6.dp, bottom = 6.dp),
+                                onClick = {
+                                    showCustomPicker = false
+                                    StarlingActivity.sendCustomInput(token)
+                                    onClose()
+                                }
+                            ) {
+                                Text(text = label)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCustomPicker = false }) {
+                    Text(text = stringResource(R.string.generic_close))
+                }
+            }
+        )
+    }
 }
+
+private val HUB_KEYBOARD_ITEMS = listOf(
+    "ESC" to "key.keyboard.escape", "F1" to "key.keyboard.f1", "F2" to "key.keyboard.f2",
+    "F3" to "key.keyboard.f3", "F4" to "key.keyboard.f4", "F5" to "key.keyboard.f5",
+    "F6" to "key.keyboard.f6", "F7" to "key.keyboard.f7", "F8" to "key.keyboard.f8",
+    "F9" to "key.keyboard.f9", "F10" to "key.keyboard.f10", "F11" to "key.keyboard.f11",
+    "F12" to "key.keyboard.f12", "PRT" to "key.keyboard.print.screen",
+    "SCR" to "key.keyboard.scroll.lock", "PAU" to "key.keyboard.pause",
+    "`" to "key.keyboard.grave.accent", "1" to "key.keyboard.1", "2" to "key.keyboard.2",
+    "3" to "key.keyboard.3", "4" to "key.keyboard.4", "5" to "key.keyboard.5",
+    "6" to "key.keyboard.6", "7" to "key.keyboard.7", "8" to "key.keyboard.8",
+    "9" to "key.keyboard.9", "0" to "key.keyboard.0", "-" to "key.keyboard.minus",
+    "=" to "key.keyboard.equal", "BKSP" to "key.keyboard.backspace",
+    "INS" to "key.keyboard.insert", "HOME" to "key.keyboard.home",
+    "PGUP" to "key.keyboard.page.up", "NLK" to "key.keyboard.num.lock",
+    "KP/" to "key.keyboard.keypad.divide", "KP*" to "key.keyboard.keypad.multiply",
+    "KP-" to "key.keyboard.keypad.subtract",
+    "TAB" to "key.keyboard.tab", "Q" to "key.keyboard.q", "W" to "key.keyboard.w",
+    "E" to "key.keyboard.e", "R" to "key.keyboard.r", "T" to "key.keyboard.t",
+    "Y" to "key.keyboard.y", "U" to "key.keyboard.u", "I" to "key.keyboard.i",
+    "O" to "key.keyboard.o", "P" to "key.keyboard.p", "[" to "key.keyboard.left.bracket",
+    "]" to "key.keyboard.right.bracket", "\\" to "key.keyboard.backslash",
+    "DEL" to "key.keyboard.delete", "END" to "key.keyboard.end",
+    "PGDN" to "key.keyboard.page.down", "KP7" to "key.keyboard.keypad.7",
+    "KP8" to "key.keyboard.keypad.8", "KP9" to "key.keyboard.keypad.9",
+    "KP+" to "key.keyboard.keypad.add",
+    "CAPS" to "key.keyboard.caps.lock", "A" to "key.keyboard.a", "S" to "key.keyboard.s",
+    "D" to "key.keyboard.d", "F" to "key.keyboard.f", "G" to "key.keyboard.g",
+    "H" to "key.keyboard.h", "J" to "key.keyboard.j", "K" to "key.keyboard.k",
+    "L" to "key.keyboard.l", ";" to "key.keyboard.semicolon", "'" to "key.keyboard.apostrophe",
+    "ENTER" to "key.keyboard.enter", "KP4" to "key.keyboard.keypad.4",
+    "KP5" to "key.keyboard.keypad.5", "KP6" to "key.keyboard.keypad.6",
+    "KP=" to "key.keyboard.keypad.equal",
+    "LSHIFT" to "key.keyboard.left.shift", "Z" to "key.keyboard.z", "X" to "key.keyboard.x",
+    "C" to "key.keyboard.c", "V" to "key.keyboard.v", "B" to "key.keyboard.b",
+    "N" to "key.keyboard.n", "M" to "key.keyboard.m", "," to "key.keyboard.comma",
+    "." to "key.keyboard.period", "/" to "key.keyboard.slash",
+    "RSHIFT" to "key.keyboard.right.shift", "UP" to "key.keyboard.up",
+    "KP1" to "key.keyboard.keypad.1", "KP2" to "key.keyboard.keypad.2",
+    "KP3" to "key.keyboard.keypad.3", "KPENT" to "key.keyboard.keypad.enter",
+    "LCTRL" to "key.keyboard.left.control", "LWIN" to "key.keyboard.left.win",
+    "LALT" to "key.keyboard.left.alt", "SPACE" to "key.keyboard.space",
+    "RALT" to "key.keyboard.right.alt", "MENU" to "key.keyboard.menu",
+    "RCTRL" to "key.keyboard.right.control", "LEFT" to "key.keyboard.left",
+    "DOWN" to "key.keyboard.down", "RIGHT" to "key.keyboard.right",
+    "KP0" to "key.keyboard.keypad.0", "KP." to "key.keyboard.keypad.period"
+)
+
+private val HUB_MOUSE_ACTION_ITEMS = listOf(
+    "Left Click (LMB)" to "key.mouse.left",
+    "Right Click (RMB)" to "key.mouse.right",
+    "Middle Click (MMB)" to "key.mouse.middle",
+    "Mouse 4 (Back)" to "key.mouse.4",
+    "Mouse 5 (Forward)" to "key.mouse.5",
+    "Scroll Wheel Up" to "mouse.scroll.up",
+    "Scroll Wheel Down" to "mouse.scroll.down",
+    "Toggle Virtual Mouse" to "mouse.virtual.toggle",
+    "Mouse Look Area" to "mouse.look",
+    "Action: Attack / Mine" to "action:key.attack",
+    "Action: Use / Place" to "action:key.use",
+    "Action: Jump" to "action:key.jump",
+    "Action: Sneak" to "action:key.sneak",
+    "Action: Sprint" to "action:key.sprint",
+    "Action: Swap Hands (F)" to "action:key.swapOffhand",
+    "Action: Drop Item (Q)" to "action:key.drop",
+    "Action: Inventory (E)" to "action:key.inventory",
+    "Action: Pick Block" to "action:key.pickItem",
+    "Action: Open Chat (T)" to "action:key.chat",
+    "Action: Command (/)" to "action:key.command",
+    "Action: Player List" to "action:key.playerlist",
+    "Action: Hide HUD (F1)" to "action:key.toggleGui",
+    "Action: Screenshot (F2)" to "action:key.screenshot",
+    "Action: Debug Info (F3)" to "action:key.debug.overlay",
+    "Action: Perspective (F5)" to "action:key.togglePerspective",
+    "Action: Advancements (L)" to "action:key.advancements"
+)
 
 @Composable
 private fun HubPresetsSection(

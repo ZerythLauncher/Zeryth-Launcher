@@ -838,6 +838,58 @@ object RustContentStore {
         return exported
     }
 
+    /**
+     * Mirrors Settings::apply_visibility_preset_all: every built-in control
+     * visible in game; MCPE hides all in menu, GoyControl hides movement
+     * controls in menu. Custom buttons follow by label/key classification.
+     */
+    fun applyStandardVisibility(gameHome: File): JSONObject {
+        val touch = readTouchConfig(gameHome)
+        val isMcpe = touch.optString("control_style", "mcpe") != "goy-control"
+        // Control order: Move0 Sprint1 Jump2 Sneak3 Attack4 Use5 Chat6 Pause7
+        // Settings8 Inventory9 Debug10 Perspective11 Offhand12 Shield13
+        val goyMenuHidden = setOf(0, 1, 2, 3, 12, 13)
+        touch.optJSONArray("layouts")?.let { layouts ->
+            for (r in 0 until layouts.length()) {
+                val row = layouts.optJSONArray(r) ?: continue
+                for (c in 0 until row.length()) {
+                    val placement = row.optJSONObject(c) ?: continue
+                    placement.put("visible_in_game", true)
+                    placement.put(
+                        "visible_in_menu",
+                        if (isMcpe) false else c !in goyMenuHidden
+                    )
+                }
+            }
+        }
+        val movementLabels = setOf(
+            "JUMP", "SNEAK", "SPRINT", "SWAP", "DROP", "DEBUG", "3RD", "CHAT", "TAB"
+        )
+        val movementKeys = setOf(
+            "key.keyboard.space", "action:key.jump", "key.keyboard.left.shift",
+            "action:key.sneak", "key.keyboard.left.control", "action:key.sprint",
+            "key.keyboard.q", "action:key.drop", "key.keyboard.f", "action:key.swapOffhand"
+        )
+        touch.optJSONArray("custom_buttons")?.let { buttons ->
+            for (i in 0 until buttons.length()) {
+                val btn = buttons.optJSONObject(i) ?: continue
+                val label = btn.optString("custom_label").trim().uppercase()
+                val movementOnly = label in movementLabels ||
+                    btn.optString("key") in movementKeys
+                btn.optJSONArray("layouts")?.let { layouts ->
+                    for (j in 0 until layouts.length()) {
+                        val placement = layouts.optJSONObject(j) ?: continue
+                        placement.put("visible_in_game", true)
+                        placement.put("visible_in_menu", !movementOnly)
+                    }
+                }
+                btn.put("always_visible", !movementOnly)
+            }
+        }
+        writeTouchConfig(gameHome, touch)
+        return touch
+    }
+
     fun destForKind(gameHome: File, kind: String, fileName: String): File = when (kind) {
         "native-mod" -> File(File(gameHome, NATIVE_MODS_DIR), fileName)
         "resourcepack" -> File(File(gameHome, "resourcepacks"), fileName)

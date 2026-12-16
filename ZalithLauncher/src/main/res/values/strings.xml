@@ -3436,6 +3436,12 @@
     <string name="rust_hub_margin_x">Horizontal Margin</string>
     <string name="rust_hub_margin_y">Vertical Margin</string>
     <string name="rust_hub_open_logs">Open Logs</string>
+    <string name="rust_hub_send_custom">Send Custom Input (Keyboard / Mouse / Action)</string>
+    <string name="rust_hub_force_kill">Force Kill</string>
+    <string name="rust_hub_visibility_preset">Apply Standard Menu Visibility</string>
+    <string name="rust_hub_quick_keys">Quick Keys</string>
+    <string name="rust_hub_keyboard_section">Keyboard</string>
+    <string name="rust_hub_mouse_section">Mouse &amp; Actions</string>
     <string name="rust_hub_presets">Control Presets</string>
     <string name="rust_hub_preset_active">Active</string>
     <string name="rust_hub_copy_preset">Copy Preset</string>
