@@ -1,9 +1,35 @@
 # Updating the pinned Starling/Sunrise engine
 
 How to move Zeryth's embedded Rust engine to a new Starling release without
-breaking the display-name patch, the native-mod build identity, or the
-jniLibs cache. Current pin: **Starling v0.9.2**, rustc **1.99.1**,
-patched display name “Starling” → “Zeryth” (texts only).
+breaking our patches, the native-mod build identity, or the jniLibs cache.
+Current pin: **Starling v0.9.2**, rustc **1.99.1**.
+
+The engine is **not forked**: CI checks out pristine upstream
+(`starling-client/starling` @ pinned tag) and applies
+`.github/scripts/patch_starling_display_name.py` at build time. Launcher-side
+Java/Kotlin (shell activity, overlays, hub/catalog screens, content store)
+lives in this repo and is unaffected by engine updates except where it calls
+the patched JNI surface below.
+
+## Our changes on top of upstream (all in the patch script)
+
+| Area | What | Anchors it depends on |
+|---|---|---|
+| Display rebrand | “Starling” → “Zeryth” in display literals + lang values only | exact literals; fails loudly if one vanishes |
+| Routed storage | `onStorage` JNI also calls `backend::initialize(routed folder)` (theme/config root-cause fix) | `android_lib.rs` onStorage body |
+| Catalog hand-off | `open_zeryth_catalog()` → Java `openZerythCatalog()`; sets hub-open flag | `android.rs` `finish_and_exit` anchor; `mod_catalog.rs` `open_catalog_on` signature |
+| Hub hand-off | `open_zeryth_hub()` → Java `openZerythHub()`; hub button redirected in `android_control_ui.rs`; sets hub-open flag | `android.rs` anchor; hub toggle snippet |
+| Hub state flags (android.rs) | `TOUCH_RELOAD_REQUESTED`, `EDITOR_REQUESTED`, `HUB_OPEN`, custom-input queue + accessors | same `finish_and_exit` anchor |
+| JNI (android_lib.rs) | `nativeReloadTouch`, `nativeOpenHubEditor`, `nativeSetZerythHubOpen`, `nativeSendCustomInput` | onStorage anchor chain |
+| Request consumption | touch reload (+ graphics reload), editor open, custom-input dispatch — at the touch-event site **and** per-frame at `mobile_frame` start | `mobile_controls/mod.rs` `hub_before` line; `mobile_frame` signature + `mobile_init()` call |
+| No-pause while hub open | `pause_if_inactive` gains `&& !zeryth_hub_open()`; flag cleared in the `Focused(true)` handler (atomic with `focus_lost=None`) | `pointer_capture.rs` `pauseOnLostFocus` line; `game_client.rs` `focus_lost` assignment |
+
+Launcher-side counterparts (in this repo, review on update):
+`StarlingActivity.java` (`openZerythHub`/`openZerythCatalog`,
+`setZerythHubOpen`, reload/editor/custom-input statics), `GameActivity.java`,
+`RustHubOverlayActivity.kt` (clears nothing — engine clears on focus regain),
+`RustCatalogOverlayActivity.kt`, `RustHubContent.kt`, `RustModStoreContent.kt`,
+`RustContentStore.kt`.
 
 ## Where everything is pinned
 
@@ -13,7 +39,7 @@ patched display name “Starling” → “Zeryth” (texts only).
 | Official APK URL + SHA-256 (data assets + fallback libs) | `Download pinned official Starling APK` step in `build.yml` |
 | Rust toolchain for the engine build | `Setup pinned Rust toolchain for Starling engine` step + `RUSTUP_TOOLCHAIN` env on the build step (`1.99.1`) |
 | Android NDK for Starling | `Install pinned Android NDK for Starling` step |
-| Display-name patch | `.github/scripts/patch_starling_display_name.py` |
+| Engine patches | `.github/scripts/patch_starling_display_name.py` (presence-guarded; see table above) |
 | Engine-libs cache key prefix | `engine-libs-starling-v0.9.2-…` in `Cache patched Sunrise engine libs` (also hashes `build.yml`, the patch script, and `collect_engine_dylibs.py`) |
 | Starling target-dir cache key | `starling-v0.9.2-…-v3` in `Cache Starling Rust target` |
 
@@ -25,7 +51,6 @@ patched display name “Starling” → “Zeryth” (texts only).
 
 2. **Find which rustc upstream used for this release.**
    ```sh
-   unzip -p starling-<ver>-arm64-v8a.apk 'lib/arm64-v8a/*.so' >/dev/null # care: -l lists
    unzip -l starling-<ver>-arm64-v8a.apk | grep '\.so$'
    # extract one lib and look for embedded toolchain paths:
    strings libsunrise_android.so | grep -m1 toolchains/
@@ -46,21 +71,32 @@ patched display name “Starling” → “Zeryth” (texts only).
      NDK versions or profile flags and mirror them in the pinned-NDK and
      build steps.
 
-4. **Re-validate the display-name patch against the new source.**
+4. **Re-validate every patch against the new source.**
    ```sh
    git clone --depth 1 --branch vX.Y.Z https://github.com/starling-client/starling /tmp/starling-new
    python3 .github/scripts/patch_starling_display_name.py /tmp/starling-new
    git -C /tmp/starling-new diff
    ```
    Check the diff by eye:
-   - It must fail loudly (non-zero) if a required literal moved/vanished —
-     fix the script’s patterns, don’t silence it.
+   - The script must fail loudly (non-zero) if any anchor moved/vanished —
+     fix the script’s patterns to the new upstream code, don’t silence it.
+     Anchors to re-check first if it fails: `finish_and_exit` (android.rs),
+     onStorage chain (android_lib.rs), hub toggle snippet
+     (android_control_ui.rs), `open_catalog_on` signature (mod_catalog.rs),
+     `hub_before` (mobile_controls/mod.rs), `mobile_frame` signature,
+     `pauseOnLostFocus` line (pointer_capture.rs), `focus_lost` assignment
+     (game_client.rs).
    - No filename, folder, JNI symbol, URL, user-agent, or log-prefix
-     changes (`StarlingVisuals.zip`, `/storage/...Starling`, `Java_...StarlingActivity_...`,
+     changes from the rebrand (`StarlingVisuals.zip`,
+     `/storage/...Starling`, `Java_...StarlingActivity_...`,
      `starling-compile...workers.dev` must be untouched).
    - New “Starling” display strings? `grep -rn --include="*.rs" '"[^"]*Starling' crates/`
      and add exact-literal replacements for user-visible ones only.
-   - Run the script a second time: it must be idempotent.
+   - Internal APIs our hand-offs call still exist with the same semantics:
+     `controls.open_editor()`, `Settings::load_from(...)`,
+     `Graphics::load(...)`, `android_custom_token_tap`, `hub_state()`.
+   - Run the script a second time: it must be idempotent (each new block
+     appears exactly once).
    - Lang files: values rebranded, keys (`starling.*`) and credits lines
      unchanged.
 
@@ -72,11 +108,20 @@ patched display name “Starling” → “Zeryth” (texts only).
 6. **Verify the artifact.**
    - APK contains `lib/arm64-v8a/libsunrise_android.so` (+ `libemutls.so`,
      java loaders, hooks) — sizes at least sane vs. the official APK.
-   - DEX strings still contain `sunrise-mods.txt`, `android-launcher.json`.
+   - `libsunrise_android.so` exports our JNI: `nativeSetZerythHubOpen`,
+     `nativeSendCustomInput` (+ reload/editor).
+   - DEX strings still contain `sunrise-mods.txt`, `android-launcher.json`,
+     `RustHubOverlayActivity`, `openZerythHub`.
 
 7. **Device checks.**
    - Loading splash wordmark no longer says “Starling”.
    - In-game Control Hub title no longer says “Starling”.
+   - Hub opens from the bubble, edits a touch setting, and closing applies
+     it live **without** landing on the Pause menu.
+   - “Customize Controls” in the hub opens the Rust layout editor
+     immediately (no extra tap needed).
+   - Send Custom Input picker dispatches the chosen key.
+   - In-game Catalog opens over the game.
    - A store native mod still loads (logcat/mod list shows it active, no
      “incompatible build identity” refusal) — this validates the rustc pin.
    - A content mod installs/enables from the store tab; game launches
@@ -86,12 +131,13 @@ patched display name “Starling” → “Zeryth” (texts only).
 
 Set `build_engine_source: false` when dispatching (or revert the pin
 commits): CI then extracts the SHA-256-verified official libs + data
-assets from the pinned release APK, exactly as before the rebrand. The
-patched-libs cache is simply not read in that mode.
+assets from the pinned release APK. Note the fallback path has **no** hub/
+catalog hand-off, rebrand, or no-pause patch — it is a degraded engine,
+only for emergencies. The patched-libs cache is not read in that mode.
 
 ## Notes / known limits
 
-- The patch renames *display texts only*. Lang keys (`starling.*`),
+- The rebrand renames *display texts only*. Lang keys (`starling.*`),
   file names (`sunrise-args.txt`, `StarlingVisuals.zip`), package/JNI
   names, and log prefixes (`Starling: …`) intentionally stay — changing
   any of those would break formats or the mod-host identity.
@@ -99,3 +145,10 @@ patched-libs cache is simply not read in that mode.
 - If a future upstream release changes its rustc, step 2 must be redone
   before enabling the source build, or store native-mod libraries will
   be refused on identity mismatch (content mods are unaffected).
+- Our patches depend on upstream-internal anchors/APIs listed in the
+  table above. A refactor there is the main update risk; the script is
+  designed to fail loudly (not silently mis-patch) so CI catches it
+  before anything ships.
+- Staging widens `pub(super)` → `pub` in `mod_catalog.rs` and restores
+  pristine files between patch passes; keep the presence/signature-guard
+  pattern for any new patch.
