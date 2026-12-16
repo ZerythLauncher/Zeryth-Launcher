@@ -64,7 +64,8 @@ fun IntSliderSettingsCard(
     titleStyle: TextStyle = MaterialTheme.typography.titleSmall,
     summaryStyle: TextStyle = MaterialTheme.typography.labelSmall,
     appendContent: @Composable () -> Unit = {},
-    previewContent: @Composable ColumnScope.() -> Unit = {}
+    previewContent: @Composable ColumnScope.() -> Unit = {},
+    innerPadding: PaddingValues = PaddingValues(all = 16.dp)
 ) {
     SettingsCard(
         modifier = modifier,
