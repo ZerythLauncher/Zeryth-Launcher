@@ -171,6 +171,17 @@ public class StarlingActivity extends NativeActivity {
     /** Zeryth integration: queue one custom-input token for the engine. */
     public static native void nativeSendCustomInput(String token);
 
+    /** Zeryth integration: tell the engine the Compose hub overlay is open
+     *  (focus-loss pause suppression) or closed again. */
+    public static native void nativeSetZerythHubOpen(boolean open);
+
+    public static void setZerythHubOpen(boolean open) {
+        try {
+            nativeSetZerythHubOpen(open);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void sendCustomInput(String token) {
         try {
             nativeSendCustomInput(token);
@@ -342,6 +353,8 @@ public class StarlingActivity extends NativeActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Returning to the game means any hub overlay is gone again.
+        setZerythHubOpen(false);
         displayPreferences.listen(true);
         displayPreferences.layout();
     }
@@ -901,6 +914,7 @@ public class StarlingActivity extends NativeActivity {
                     if (routedHome != null) {
                         overlay.putExtra("zeryth_rust_home", routedHome);
                     }
+                    setZerythHubOpen(true);
                     startActivity(overlay);
                 } catch (Exception ignored) {
                 }

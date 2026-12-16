@@ -157,6 +157,8 @@ if "pub fn open_zeryth_hub" not in _android_text:
         "pub static TOUCH_RELOAD_REQUESTED: std::sync::atomic::AtomicBool =\n"
         "    std::sync::atomic::AtomicBool::new(false);\n"
         "pub static EDITOR_REQUESTED: std::sync::atomic::AtomicBool =\n"
+        "    std::sync::atomic::AtomicBool::new(false);\n"
+        "pub static HUB_OPEN: std::sync::atomic::AtomicBool =\n"
         "    std::sync::atomic::AtomicBool::new(false);\n\n"
         "pub fn request_touch_reload() {\n"
         "    TOUCH_RELOAD_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);\n"
@@ -170,8 +172,15 @@ if "pub fn open_zeryth_hub" not in _android_text:
         "pub fn take_editor_requested() -> bool {\n"
         "    EDITOR_REQUESTED.swap(false, std::sync::atomic::Ordering::SeqCst)\n"
         "}\n\n"
+        "pub fn set_hub_open(open: bool) {\n"
+        "    HUB_OPEN.store(open, std::sync::atomic::Ordering::SeqCst);\n"
+        "}\n\n"
+        "pub fn zeryth_hub_open() -> bool {\n"
+        "    HUB_OPEN.load(std::sync::atomic::Ordering::SeqCst)\n"
+        "}\n\n"
         "/// Zeryth integration: hand off to the hosting launcher's Compose hub.\n"
         "pub fn open_zeryth_hub() {\n"
+        "    set_hub_open(true);\n"
         "    with_activity(|env, activity| {\n"
         "        env.call_method(activity, \"openZerythHub\", \"()V\", &[]).map(drop)\n"
         "    });\n"
@@ -200,6 +209,14 @@ if "nativeReloadTouch" not in _android_lib_text:
         "    _class: jni::objects::JClass,\n"
         ") {\n"
         "    sunrise_client::android::request_editor();\n"
+        "}\n\n"
+        "#[unsafe(no_mangle)]\n"
+        "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeSetZerythHubOpen(\n"
+        "    _env: jni::JNIEnv,\n"
+        "    _class: jni::objects::JClass,\n"
+        "    open: jni::sys::jboolean,\n"
+        ") {\n"
+        "    sunrise_client::android::set_hub_open(open != 0);\n"
         "}"
     )
     _android_lib.write_text(
@@ -229,6 +246,26 @@ if "sunrise_client::android::open_zeryth_hub()" not in _hub_text:
     )
     _hub_toggle.write_text(_hub_text, encoding="utf-8")
     print(f"patch: {_hub_toggle.relative_to(ROOT)}: hub button redirected")
+
+# No-pause while the Compose hub overlay is open: the overlay activity
+# steals window focus, which would otherwise trip pause_if_inactive
+# (pauseOnLostFocus) and pop the vanilla Pause screen behind/after the hub.
+_pointer = CRATES / "sunrise-client-gameplay/src/game/interface/pointer_capture.rs"
+_pointer_text = _pointer.read_text(encoding="utf-8")
+if "zeryth_hub_open" not in _pointer_text:
+    _pause_anchor = '            && self.client.settings.file.bool("pauseOnLostFocus")\n'
+    if _pointer_text.count(_pause_anchor) != 1:
+        raise SystemExit(f"patch: pauseOnLostFocus anchor not unique/found in {_pointer} (pin drift?)")
+    _pointer.write_text(
+        _pointer_text.replace(
+            _pause_anchor,
+            _pause_anchor
+            + "            && !sunrise_client::android::zeryth_hub_open()\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {_pointer.relative_to(ROOT)}: hub-open pause suppression inserted")
 
 _mobile = CRATES / "sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs"
 _mobile_text = _mobile.read_text(encoding="utf-8")
