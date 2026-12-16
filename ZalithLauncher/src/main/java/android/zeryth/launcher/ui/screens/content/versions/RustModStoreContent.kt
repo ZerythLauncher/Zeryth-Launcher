@@ -86,7 +86,9 @@ fun RustModStoreContent(
     gameHome: File,
     eventViewModel: EventViewModel?,
     submitError: (ErrorViewModel.ThrowableMessage) -> Unit,
-    onClose: (() -> Unit)? = null
+    onClose: (() -> Unit)? = null,
+    /** In-game overlay mode: fullscreen container + kind selector. */
+    embedded: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -98,6 +100,7 @@ fun RustModStoreContent(
     var registryError by remember { mutableStateOf<String?>(null) }
     var installingId by remember { mutableStateOf<String?>(null) }
     var detailProject by remember { mutableStateOf<RustContentStore.RegistryProject?>(null) }
+    var kindFilter by remember { mutableStateOf("mods") }
 
     fun submitFailure(e: Throwable) {
         Logger.warning(TAG, "Mod operation failed", e)
@@ -175,13 +178,20 @@ fun RustModStoreContent(
         val installed = remember(reloadCounter) {
             RustContentStore.listInstalledMods(gameHome)
         }
-        val filteredProjects = remember(registry, searchQuery) {
+        val filteredProjects = remember(registry, searchQuery, kindFilter, embedded) {
             val all = registry?.projects ?: emptyList()
             val q = searchQuery.trim().lowercase()
-            // Store-only screen: registry mods (content + native) only.
-            // Installed mods are managed in the dedicated Installed tab;
-            // packs/shaders live in their own tabs.
-            val byKind = all.filter { p -> p.kind == "mod" || p.kind == "native-mod" }
+            // Version-manager tab is store-only (mods). The in-game overlay
+            // is multi-kind: mods, resource packs, shader packs.
+            val byKind = all.filter { p ->
+                if (!embedded) {
+                    p.kind == "mod" || p.kind == "native-mod"
+                } else when (kindFilter) {
+                    "packs" -> p.kind == "resourcepack"
+                    "shaders" -> p.kind == "shader" || p.kind == "shaderpack"
+                    else -> p.kind == "mod" || p.kind == "native-mod"
+                }
+            }
             if (q.isEmpty()) byKind else byKind.filter {
                 it.name.lowercase().contains(q) || it.id.lowercase().contains(q) ||
                     it.summary.lowercase().contains(q)
@@ -198,7 +208,7 @@ fun RustModStoreContent(
         VersionChunkBackground(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(all = 12.dp)
+                .padding(all = if (embedded) 0.dp else 12.dp)
                 .animated(ctx),
             paddingValues = PaddingValues()
         ) {
@@ -238,16 +248,28 @@ fun RustModStoreContent(
                                 enabled = installingId == null
                             )
                         }
-                        val modsDir = File(gameHome, RustContentStore.MODS_DIR)
+                        val importDir = File(
+                            gameHome,
+                            when (kindFilter) {
+                                "packs" -> "resourcepacks"
+                                "shaders" -> "shaderpacks"
+                                else -> RustContentStore.MODS_DIR
+                            }
+                        )
+                        val importExtensions = when (kindFilter) {
+                            "packs" -> listOf("zip")
+                            "shaders" -> listOf("zip", "sshader")
+                            else -> listOf("smod", "hmod", "jar")
+                        }
                         val taskBuilder = rememberMultipleUriImportTaskBuilder(
-                            id = "RustMods.Import",
-                            targetDir = modsDir,
-                            checkExtension = listOf("smod", "hmod", "jar"),
+                            id = "RustMods.Import.$kindFilter",
+                            targetDir = importDir,
+                            checkExtension = importExtensions,
                             submitError = submitError,
                             onImported = { reloadCounter++ }
                         )
                         ImportMultipleFileButton(
-                            extension = "smod",
+                            extension = if (kindFilter == "mods") "smod" else "zip",
                             progressUris = { uris ->
                                 TaskSystem.submitTask(taskBuilder(uris))
                             }
@@ -258,7 +280,7 @@ fun RustModStoreContent(
                                     eventViewModel.sendEvent(
                                         EventViewModel.Event.OpenFileManager(
                                             rootPath = gameHome.absolutePath,
-                                            currentPath = modsDir.absolutePath
+                                            currentPath = importDir.absolutePath
                                         )
                                     )
                                 } else {
@@ -267,7 +289,7 @@ fun RustModStoreContent(
                                     android.zeryth.launcher.filemanager.FileManagerLauncher.launch(
                                         context = context,
                                         rootPath = gameHome.absolutePath,
-                                        currentPath = modsDir.absolutePath
+                                        currentPath = importDir.absolutePath
                                     )
                                 }
                             }
@@ -295,6 +317,28 @@ fun RustModStoreContent(
                             }
                         }
                     }
+                    if (embedded) {
+                        FlowRow(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            listOf(
+                                "mods" to R.string.rust_store_filter_mods,
+                                "packs" to R.string.rust_store_filter_packs,
+                                "shaders" to R.string.rust_store_filter_shaders
+                            ).forEach { (value, labelRes) ->
+                                OutlinedButton(
+                                    modifier = Modifier.padding(end = 8.dp),
+                                    enabled = kindFilter != value,
+                                    onClick = {
+                                        kindFilter = value
+                                        page = 0
+                                    }
+                                ) {
+                                    Text(text = stringResource(labelRes))
+                                }
+                            }
+                        }
+                    }
                 }
 
                 PullToRefreshLayout(
@@ -314,6 +358,18 @@ fun RustModStoreContent(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         state = scrollState
                     ) {
+                        if (registry == null && registryError == null) {
+                            item(key = "registry_loading") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    androidx.compose.material3.LoadingIndicator()
+                                }
+                            }
+                        }
                         if (registryError != null) {
                             item(key = "warning_registry") {
                                 WarningItem(

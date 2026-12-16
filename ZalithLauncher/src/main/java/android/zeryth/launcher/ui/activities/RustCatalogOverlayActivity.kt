@@ -15,6 +15,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.zeryth.launcher.R
 import android.zeryth.launcher.ui.toAndroidString
 import android.zeryth.launcher.ui.screens.content.versions.RustModStoreContent
@@ -29,8 +32,25 @@ import java.io.File
  */
 class RustCatalogOverlayActivity : ComponentActivity() {
 
+    private fun hideSystemBars() {
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Fullscreen over the game: draw behind system bars and hide them
+        // (transient on swipe), so no status/nav bar or black lip remains.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        hideSystemBars()
         val routedHome = intent?.getStringExtra("zeryth_rust_home")
         if (routedHome.isNullOrEmpty()) {
             finish()
@@ -52,7 +72,8 @@ class RustCatalogOverlayActivity : ComponentActivity() {
                         submitError = {
                             errorMessage = it.message.toAndroidString(applicationContext)
                         },
-                        onClose = { finish() }
+                        onClose = { finish() },
+                        embedded = true
                     )
                 }
                 errorMessage?.let { message ->
