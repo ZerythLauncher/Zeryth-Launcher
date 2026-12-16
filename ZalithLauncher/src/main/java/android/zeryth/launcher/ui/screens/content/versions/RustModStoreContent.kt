@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 
 package android.zeryth.launcher.ui.screens.content.versions
 
@@ -83,7 +83,7 @@ private const val TAG = "SunriseModsManager"
  * `sunrise-mods.txt`; registry installs are size/SHA-256 verified and
  * refused when revoked.
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RustModStoreContent(
     gameHome: File,
