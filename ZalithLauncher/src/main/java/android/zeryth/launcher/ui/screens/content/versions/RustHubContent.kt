@@ -1,6 +1,9 @@
 package android.zeryth.launcher.ui.screens.content.versions
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -109,6 +113,7 @@ fun RustHubContent(
         pageVisible = true
     }
     val pageCtx = rememberAnimatedContext(isVisible = pageVisible)
+    val entranceCtx = rememberAnimatedContext(isVisible = true)
     var showCustomPicker by remember { mutableStateOf(false) }
 
     var touch by remember { mutableStateOf(RustContentStore.readTouchConfig(gameHome)) }
@@ -188,7 +193,7 @@ fun RustHubContent(
     val baseDensity = LocalDensity.current
     val hubDensity = Density(
         baseDensity.density * 0.8f,
-        baseDensity.fontScale * 0.85f
+        baseDensity.fontScale * 1.0f
     )
 
     val currentTabLabel = HUB_TABS.firstOrNull { it.first == tab }
@@ -206,7 +211,9 @@ fun RustHubContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             VersionChunkBackground(
-                modifier = Modifier.width(72.dp),
+                modifier = Modifier
+                    .width(62.dp)
+                    .animated(entranceCtx, from = AnimatedDirection.Left),
                 paddingValues = PaddingValues(4.dp)
             ) {
                 HubSidebar(
@@ -217,7 +224,8 @@ fun RustHubContent(
             VersionChunkBackground(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .animated(entranceCtx, from = AnimatedDirection.Right),
                 paddingValues = PaddingValues()
             ) {
             CompositionLocalProvider(LocalDensity provides hubDensity) {
@@ -228,7 +236,7 @@ fun RustHubContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
@@ -241,17 +249,27 @@ fun RustHubContent(
                                 text = stringResource(R.string.rust_hub_title),
                                 style = MaterialTheme.typography.titleSmall
                             )
-                            Text(
-                                text = currentTabLabel,
-                                modifier = Modifier.padding(start = 8.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Crossfade(
+                                targetState = currentTabLabel,
+                                animationSpec = getAnimateTween(),
+                                label = "hubTabLabel"
+                            ) { label ->
+                                Text(
+                                    text = label,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                        IconButton(onClick = onClose) {
+                        IconButton(
+                            modifier = Modifier.size(30.dp),
+                            onClick = onClose
+                        ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_close),
-                                contentDescription = stringResource(R.string.rust_hub_done)
+                                contentDescription = stringResource(R.string.rust_hub_done),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -1241,31 +1259,51 @@ private fun HubSidebar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 10.dp),
+            .padding(horizontal = 5.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         HUB_TABS.forEach { (index, _, iconRes) ->
             val selected = tab == index
+            val bgColor by animateColorAsState(
+                targetValue = if (selected) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    Color.Transparent
+                },
+                animationSpec = getAnimateTween(),
+                label = "hubTabBg"
+            )
             val iconColor by animateColorAsState(
                 targetValue = if (selected) {
-                    MaterialTheme.colorScheme.primary
+                    MaterialTheme.colorScheme.onSecondaryContainer
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 animationSpec = getAnimateTween(),
                 label = "hubTabIcon"
             )
+            val iconScale by animateFloatAsState(
+                targetValue = if (selected) 1.12f else 1f,
+                animationSpec = getAnimateTween(),
+                label = "hubTabScale"
+            )
             Box(
                 modifier = Modifier
-                    .padding(vertical = 6.dp)
+                    .padding(vertical = 4.dp)
+                    .background(color = bgColor, shape = RoundedCornerShape(45))
                     .clickable { onSelect(index) }
-                    .padding(10.dp)
+                    .padding(8.dp)
             ) {
                 Icon(
                     painter = painterResource(iconRes),
                     contentDescription = null,
                     tint = iconColor,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier
+                        .size(21.dp)
+                        .graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
                 )
             }
         }

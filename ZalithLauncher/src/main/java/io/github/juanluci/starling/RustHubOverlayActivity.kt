@@ -102,8 +102,8 @@ class RustHubOverlayActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        StarlingActivity.setZerythHubOpen(false)
         // The engine reloads sunrise-touch.json before its next touch frame.
+        // (Hub-open flag is cleared engine-side on focus regain.)
         StarlingActivity.requestTouchReload()
         super.onDestroy()
     }

@@ -109,6 +109,7 @@ if "pub fn open_zeryth_catalog" not in _android_text:
             "/// Zeryth integration: hand off to the hosting launcher's mod store\n"
             "/// instead of showing the engine's own catalog screen.\n"
             "pub fn open_zeryth_catalog() {\n"
+            "    set_hub_open(true);\n"
             "    with_activity(|env, activity| {\n"
             "        env.call_method(activity, \"openZerythCatalog\", \"()V\", &[]).map(drop)\n"
             "    });\n"
@@ -247,6 +248,29 @@ if "sunrise_client::android::open_zeryth_hub()" not in _hub_text:
     _hub_toggle.write_text(_hub_text, encoding="utf-8")
     print(f"patch: {_hub_toggle.relative_to(ROOT)}: hub button redirected")
 
+# Clear the hub-open flag atomically with focus regain: Java-side clears
+# (onResume/onDestroy) race the engine's Focused(true) event, and a frame
+# in between would still trip pause_if_inactive.
+_game_client = CRATES / "sunrise-client-gameplay/src/game/game_client.rs"
+_game_client_text = _game_client.read_text(encoding="utf-8")
+if "set_hub_open(false)" not in _game_client_text:
+    _focus_anchor = (
+        "                    self.client.focus_lost = (!focused).then(Instant::now);\n"
+        "                    if focused {\n"
+    )
+    if _game_client_text.count(_focus_anchor) != 1:
+        raise SystemExit(f"patch: Focused anchor not unique/found in {_game_client} (pin drift?)")
+    _game_client.write_text(
+        _game_client_text.replace(
+            _focus_anchor,
+            _focus_anchor
+            + "                        sunrise_client::android::set_hub_open(false);\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {_game_client.relative_to(ROOT)}: hub-open flag cleared on focus regain")
+
 # No-pause while the Compose hub overlay is open: the overlay activity
 # steals window focus, which would otherwise trip pause_if_inactive
 # (pauseOnLostFocus) and pop the vanilla Pause screen behind/after the hub.
@@ -302,6 +326,46 @@ if "take_touch_reload_requested" not in _mobile_text:
         encoding="utf-8",
     )
     print(f"patch: {_mobile.relative_to(ROOT)}: touch reload/editor consumption inserted")
+
+# Per-frame consumption of the same requests in mobile_frame: the touch
+# site above only runs on touch events, so the layout editor (and custom
+# input tokens) would otherwise wait for the next tap after the hub closes.
+_mobile_text = _mobile.read_text(encoding="utf-8")
+if "consume hub requests per frame" not in _mobile_text:
+    _frame_anchor = (
+        "    pub(in crate::game) fn mobile_frame(&mut self, events: &dyn super::event_loop::EventLoopCtl) {\n"
+        "        self.mobile_init();\n"
+    )
+    if _mobile_text.count(_frame_anchor) != 1:
+        raise SystemExit(f"patch: mobile_frame anchor not unique/found in {_mobile} (pin drift?)")
+    _mobile.write_text(
+        _mobile_text.replace(
+            _frame_anchor,
+            _frame_anchor
+            + "        // Zeryth integration: consume hub requests per frame.\n"
+            "        if sunrise_client::android::take_touch_reload_requested() {\n"
+            "            let fresh =\n"
+            "                sunrise_client::android_controls::Settings::load_from(\n"
+            "                    &Self::game_dir().join(\"sunrise-touch.json\"),\n"
+            "                );\n"
+            "            self.client.settings.touch = fresh.clone();\n"
+            "            self.client.mobile.controls.settings = fresh;\n"
+            "            self.client.settings.sunrise =\n"
+            "                sunrise_client::graphics::Graphics::load(&Self::game_dir());\n"
+            "        }\n"
+            "        if sunrise_client::android::take_editor_requested() {\n"
+            "            self.client.mobile.controls.open_editor();\n"
+            "            self.android_sync_pointer();\n"
+            "        }\n"
+            "        if let Some(token) = sunrise_client::android::take_custom_input() {\n"
+            "            self.android_sync_pointer();\n"
+            "            self.android_custom_token_tap(&token);\n"
+            "        }\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {_mobile.relative_to(ROOT)}: per-frame hub request consumption inserted")
 
 # Custom-input hand-off: the Compose hub's Send Custom Input picker queues
 # a token here; gameplay consumes it through the same dispatch the Rust

@@ -353,8 +353,6 @@ public class StarlingActivity extends NativeActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        // Returning to the game means any hub overlay is gone again.
-        setZerythHubOpen(false);
         displayPreferences.listen(true);
         displayPreferences.layout();
     }
@@ -886,6 +884,7 @@ public class StarlingActivity extends NativeActivity {
                     if (routedHome != null) {
                         overlay.putExtra("zeryth_rust_home", routedHome);
                     }
+                    setZerythHubOpen(true);
                     startActivity(overlay);
                 } catch (Exception ignored) {
                     // The engine's own catalog remains unavailable; the
