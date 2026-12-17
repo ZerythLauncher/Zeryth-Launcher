@@ -16,12 +16,12 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.ViewTreeLifecycleOwner
-import androidx.lifecycle.ViewTreeViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
-import androidx.savedstate.ViewTreeSavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.movtery.layer_controller.ControlBoxLayout
 import com.movtery.layer_controller.event.ClickEvent
 import com.movtery.layer_controller.event.EventHandler
@@ -67,9 +67,9 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                         }
                     }
                 }
-                ViewTreeLifecycleOwner.set(view, newOwners)
-                ViewTreeViewModelStoreOwner.set(view, newOwners)
-                ViewTreeSavedStateRegistryOwner.set(view, newOwners)
+                view.setViewTreeLifecycleOwner(newOwners)
+                view.setViewTreeViewModelStoreOwner(newOwners)
+                view.setViewTreeSavedStateRegistryOwner(newOwners)
                 activity.addContentView(
                     view,
                     ViewGroup.LayoutParams(
@@ -187,6 +187,8 @@ private fun dispatchControlEvent(event: ClickEvent, pressed: Boolean) {
 
             else -> {}
         }
+
+        else -> {}
     }
 }
 
