@@ -248,6 +248,135 @@ if "sunrise_client::android::open_zeryth_hub()" not in _hub_text:
     _hub_toggle.write_text(_hub_text, encoding="utf-8")
     print(f"patch: {_hub_toggle.relative_to(ROOT)}: hub button redirected")
 
+# Zeryth controls bridge (method B): the hosting launcher draws its own
+# ZL2/ZL1 controls as an Android overlay over the game surface and drives
+# the engine through JNI. The engine keeps look/menus but draws and
+# hit-tests no touch controls while `zeryth-controls.json` exists in the
+# game dir; the flag is refreshed in mobile_frame (same place the hub
+# requests are consumed). Held tokens (press/release) extend the existing
+# one-shot custom input queue.
+_controls_layout = CRATES / "sunrise-client-render/src/android_controls/layout.rs"
+_controls_layout_text = _controls_layout.read_text(encoding="utf-8")
+if "fn zeryth_controls()" not in _controls_layout_text:
+    _style_anchor = (
+        "#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]\n"
+        "pub struct PresetMeta {\n"
+    )
+    if _controls_layout_text.count(_style_anchor) != 1:
+        raise SystemExit(f"patch: PresetMeta anchor not unique/found in {_controls_layout} (pin drift?)")
+    _controls_layout.write_text(
+        _controls_layout_text.replace(
+            _style_anchor,
+            "/// Zeryth: the hosting launcher's Compose controls are drawn over the\n"
+            "/// game (ZL2/ZL1); the engine keeps look and menus but draws and\n"
+            "/// hit-tests no touch controls of its own.\n"
+            "pub static ZERYTH_CONTROLS: std::sync::atomic::AtomicBool =\n"
+            "    std::sync::atomic::AtomicBool::new(false);\n\n"
+            "pub fn set_zeryth_controls(on: bool) {\n"
+            "    ZERYTH_CONTROLS.store(on, std::sync::atomic::Ordering::SeqCst);\n"
+            "}\n\n"
+            "pub fn zeryth_controls() -> bool {\n"
+            "    ZERYTH_CONTROLS.load(std::sync::atomic::Ordering::SeqCst)\n"
+            "}\n\n" + _style_anchor,
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {_controls_layout.relative_to(ROOT)}: zeryth controls flag inserted")
+
+_controls_draw = CRATES / "sunrise-client-render/src/android_controls.rs"
+_controls_draw_text = _controls_draw.read_text(encoding="utf-8")
+if "zeryth_controls()" not in _controls_draw_text:
+    _at_anchor = (
+        "    pub fn control_at(&self, point: [f32; 2]) -> Option<Control> {\n"
+    )
+    _point_anchor = (
+        "    pub fn control_at_point(&self, point: [f32; 2]) -> bool {\n"
+    )
+    for _a in (_at_anchor, _point_anchor):
+        if _controls_draw_text.count(_a) != 1:
+            raise SystemExit(f"patch: controls anchor not unique/found in {_controls_draw} (pin drift?)")
+    _controls_draw_text = _controls_draw_text.replace(
+        _at_anchor,
+        _at_anchor
+        + "        if layout::zeryth_controls() {\n"
+        "            return None;\n"
+        "        }\n",
+        1,
+    )
+    _controls_draw_text = _controls_draw_text.replace(
+        _point_anchor,
+        _point_anchor
+        + "        if layout::zeryth_controls() {\n"
+        "            return false;\n"
+        "        }\n",
+        1,
+    )
+    _controls_draw.write_text(_controls_draw_text, encoding="utf-8")
+    print(f"patch: {_controls_draw.relative_to(ROOT)}: zeryth controls suppression inserted")
+
+_controls_draw_text = _controls_draw.read_text(encoding="utf-8")
+if "set_zeryth_controls," not in _controls_draw_text:
+    _reexport_anchor = (
+        "pub use layout::{\n"
+        "    Control, ControlStyle, JoystickMoveArea, JoystickStyle, Mode, Placement, PresetMeta, Settings,\n"
+        "};\n"
+    )
+    if _controls_draw_text.count(_reexport_anchor) != 1:
+        raise SystemExit(f"patch: android_controls re-export anchor not unique/found in {_controls_draw} (pin drift?)")
+    _controls_draw.write_text(
+        _controls_draw_text.replace(
+            _reexport_anchor,
+            "pub use layout::{\n"
+            "    Control, ControlStyle, JoystickMoveArea, JoystickStyle, Mode, Placement, PresetMeta, Settings,\n"
+            "    set_zeryth_controls, zeryth_controls,\n"
+            "};\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {_controls_draw.relative_to(ROOT)}: zeryth controls re-exported")
+
+_controls_hud = CRATES / "sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs"
+_controls_hud_text = _controls_hud.read_text(encoding="utf-8")
+if "fn mobile_draw(&self, b: &mut HudBatch) {\n        if sunrise_client::android_controls::zeryth_controls()" not in _controls_hud_text:
+    _hud_anchor = (
+        "    pub(in crate::game) fn mobile_draw(&self, b: &mut HudBatch) {\n"
+    )
+    if _controls_hud_text.count(_hud_anchor) != 1:
+        raise SystemExit(f"patch: mobile_draw anchor not unique/found in {_controls_hud} (pin drift?)")
+    _controls_hud.write_text(
+        _controls_hud_text.replace(
+            _hud_anchor,
+            _hud_anchor
+            + "        if sunrise_client::android_controls::zeryth_controls() {\n"
+            "            return;\n"
+            "        }\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {_controls_hud.relative_to(ROOT)}: zeryth controls draw suppressed")
+
+_controls_custom = CRATES / "sunrise-client-render/src/android_controls/custom.rs"
+_controls_custom_text = _controls_custom.read_text(encoding="utf-8")
+if "zeryth_controls()" not in _controls_custom_text:
+    _custom_anchor = "    pub fn custom_at(&self, point: [f32; 2]) -> Option<usize> {\n"
+    if _controls_custom_text.count(_custom_anchor) != 1:
+        raise SystemExit(f"patch: custom_at anchor not unique/found in {_controls_custom} (pin drift?)")
+    _controls_custom.write_text(
+        _controls_custom_text.replace(
+            _custom_anchor,
+            _custom_anchor
+            + "        if layout::zeryth_controls() {\n"
+            "            return None;\n"
+            "        }\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {_controls_custom.relative_to(ROOT)}: custom_at suppression inserted")
+
 # First-run choice card removed: it offered "Launcher", an entry into the
 # engine's own launcher UI. ZL2 hosts the launcher, so the engine always
 # opens the game directly; the pending onboarding state is completed here.
@@ -374,7 +503,13 @@ if "take_touch_reload_requested" not in _mobile_text:
             "        if let Some(token) = sunrise_client::android::take_custom_input() {\n"
             "            self.android_sync_pointer();\n"
             "            self.android_custom_token_tap(&token);\n"
-            "        }\n" + _anchor,
+            "        }\n"
+            "        for (token, down) in sunrise_client::android::take_custom_input_states() {\n"
+            "            self.android_custom_token_edge(&token, down);\n"
+            "        }\n"
+            "        sunrise_client::android_controls::set_zeryth_controls(\n"
+            "            Self::game_dir().join(\"zeryth-controls.json\").is_file(),\n"
+            "        );\n" + _anchor,
             1,
         ),
         encoding="utf-8",
@@ -474,6 +609,63 @@ if "nativeSendCustomInput" not in _android_lib_text:
         _android_lib_text.replace(_anchor, _anchor + _jni_fn, 1), encoding="utf-8"
     )
     print(f"patch: {_android_lib.relative_to(ROOT)}: nativeSendCustomInput inserted")
+
+# Held-token bridge (method B): the ZL2 controls overlay sends press and
+# release for the same tokens the one-shot picker taps, so movement keys
+# and mouse buttons can stay held while the launcher overlay owns them.
+_android_text = _android_rs.read_text(encoding="utf-8")
+if "CUSTOM_INPUT_STATES" not in _android_text:
+    _anchor = "pub fn finish_and_exit() -> ! {"
+    if _anchor not in _android_text:
+        raise SystemExit(f"patch: anchor not found in {_android_rs} (pin drift?)")
+    _state_fns = (
+        "/// Zeryth integration: held custom-input tokens (ZL2 controls\n"
+        "/// overlay press/release pairs).\n"
+        "pub static CUSTOM_INPUT_STATES: std::sync::Mutex<Vec<(String, bool)>> =\n"
+        "    std::sync::Mutex::new(Vec::new());\n\n"
+        "pub fn push_custom_input_state(token: String, down: bool) {\n"
+        "    if let Ok(mut queue) = CUSTOM_INPUT_STATES.lock() {\n"
+        "        queue.push((token, down));\n"
+        "    }\n"
+        "}\n\n"
+        "pub fn take_custom_input_states() -> Vec<(String, bool)> {\n"
+        "    CUSTOM_INPUT_STATES\n"
+        "        .lock()\n"
+        "        .map(|mut queue| std::mem::take(&mut *queue))\n"
+        "        .unwrap_or_default()\n"
+        "}\n\n"
+    )
+    _android_rs.write_text(_android_text.replace(_anchor, _state_fns + _anchor, 1), encoding="utf-8")
+    print(f"patch: {_android_rs.relative_to(ROOT)}: held custom input queue inserted")
+
+_android_lib_text = _android_lib.read_text(encoding="utf-8")
+if "nativeSendCustomInputState" not in _android_lib_text:
+    _anchor = (
+        "    if let Ok(token) = _env.get_string(&token) {\n"
+        "        sunrise_client::android::request_custom_input(String::from(token));\n"
+        "    }\n"
+        "}"
+    )
+    if _android_lib_text.count(_anchor) != 1:
+        raise SystemExit(f"patch: JNI state anchor not unique/found in {_android_lib} (pin drift?)")
+    _jni_state = (
+        "\n\n#[unsafe(no_mangle)]\n"
+        "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeSendCustomInputState(\n"
+        "    mut _env: jni::JNIEnv,\n"
+        "    _class: jni::objects::JClass,\n"
+        "    token: jni::objects::JString,\n"
+        "    down: jni::sys::jboolean,\n"
+        ") {\n"
+        "    if token.is_null() {\n"
+        "        return;\n"
+        "    }\n"
+        "    if let Ok(token) = _env.get_string(&token) {\n"
+        "        sunrise_client::android::push_custom_input_state(String::from(token), down != 0);\n"
+        "    }\n"
+        "}"
+    )
+    _android_lib.write_text(_android_lib_text.replace(_anchor, _anchor + _jni_state, 1), encoding="utf-8")
+    print(f"patch: {_android_lib.relative_to(ROOT)}: nativeSendCustomInputState inserted")
 
 # Language files: values only, keys untouched, credits keep attribution.
 lang_roots = [CRATES / "starling-platform/assets/lang"]
