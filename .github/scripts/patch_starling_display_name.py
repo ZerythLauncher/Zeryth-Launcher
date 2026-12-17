@@ -340,20 +340,18 @@ if "set_zeryth_controls," not in _controls_draw_text:
 _controls_hud = CRATES / "sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs"
 _controls_hud_text = _controls_hud.read_text(encoding="utf-8")
 if "fn mobile_draw(&self, b: &mut HudBatch) {\n        if sunrise_client::android_controls::zeryth_controls()" not in _controls_hud_text:
-    _hud_anchor = (
-        "    pub(in crate::game) fn mobile_draw(&self, b: &mut HudBatch) {\n"
-    )
-    if _controls_hud_text.count(_hud_anchor) != 1:
+    # Staging (--widen) rewrites the visibility, so match the signature body.
+    _hud_re = _re.compile(r"fn mobile_draw\(&self, b: &mut HudBatch\) \{\n")
+    _hud_matches = list(_hud_re.finditer(_controls_hud_text))
+    if len(_hud_matches) != 1:
         raise SystemExit(f"patch: mobile_draw anchor not unique/found in {_controls_hud} (pin drift?)")
+    _hud_at = _hud_matches[0]
     _controls_hud.write_text(
-        _controls_hud_text.replace(
-            _hud_anchor,
-            _hud_anchor
-            + "        if sunrise_client::android_controls::zeryth_controls() {\n"
-            "            return;\n"
-            "        }\n",
-            1,
-        ),
+        _controls_hud_text[: _hud_at.end()]
+        + "        if sunrise_client::android_controls::zeryth_controls() {\n"
+        "            return;\n"
+        "        }\n"
+        + _controls_hud_text[_hud_at.end() :],
         encoding="utf-8",
     )
     print(f"patch: {_controls_hud.relative_to(ROOT)}: zeryth controls draw suppressed")
