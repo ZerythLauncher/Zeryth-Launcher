@@ -1,5 +1,7 @@
 package io.github.juanluci.starling
 
+import android.util.Log
+import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -53,6 +55,8 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
 
     private var host: ComposeView? = null
     private var owners: OverlayOwners? = null
+    /** The activity wants the overlay resumed; applied once the view is attached. */
+    private var wantResumed = false
 
     /** Marker the engine and the hub share (`zeryth-controls.json`). */
     companion object {
@@ -64,70 +68,114 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
 
     /** Shows or removes the overlay to match `show`, on the UI thread. */
     fun sync(show: Boolean) {
-        if (show) {
-            android.util.Log.i("ZerythControls", "sync show=true")
-            if (host == null) {
-                val newOwners = OverlayOwners().apply { attach() }
-                val view = ComposeView(activity).apply {
-                    // The lifecycle is driven manually by onResume/onPause, so
-                    // disposal must follow view detachment, not lifecycle end.
-                    setViewCompositionStrategy(
-                        ViewCompositionStrategy.DisposeOnDetachedFromWindow
-                    )
-                    setContent {
-                        ZalithLauncherTheme {
-                            ZalithControls()
-                        }
-                    }
+        if (!show) {
+            removeHost()
+            return
+        }
+        Log.i("ZerythControls", "sync show=true")
+        if (host != null) return
+        val newOwners = OverlayOwners().apply { attach() }
+        val view = ComposeView(activity).apply {
+            // The lifecycle is driven manually by onResume/onPause, so
+            // disposal must follow view detachment, not lifecycle end.
+            setViewCompositionStrategy(
+                ViewCompositionStrategy.DisposeOnDetachedFromWindow
+            )
+            setContent {
+                ZalithLauncherTheme {
+                    ZalithControls()
                 }
-                view.setViewTreeLifecycleOwner(newOwners)
-                view.setViewTreeViewModelStoreOwner(newOwners)
-                view.setViewTreeSavedStateRegistryOwner(newOwners)
-                val decor = activity.window.decorView
-                activity.addContentView(
-                    view,
-                    ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                )
-                // NativeActivity may never drive attach/measure for views
-                // added after creation; ComposeView only starts composing on
-                // attach, so measure and lay out explicitly against the decor.
-                val wSpec = android.view.View.MeasureSpec.makeMeasureSpec(
-                    decor.width.coerceAtLeast(1), android.view.View.MeasureSpec.EXACTLY
-                )
-                val hSpec = android.view.View.MeasureSpec.makeMeasureSpec(
-                    decor.height.coerceAtLeast(1), android.view.View.MeasureSpec.EXACTLY
-                )
-                view.measure(wSpec, hSpec)
-                view.layout(0, 0, decor.width, decor.height)
-                view.requestLayout()
-                view.invalidate()
-                decor.requestLayout()
-                decor.invalidate()
-                android.util.Log.i(
-                    "ZerythControls",
-                    "attached added: parent=${view.parent != null} size=${view.width}x${view.height}"
-                )
-                host = view
-                owners = newOwners
             }
-        } else {
-            host?.let { view ->
-                (view.parent as? ViewGroup)?.removeView(view)
+        }
+        // The owners must be on the view before it is added: ComposeView reads
+        // them in onAttachedToWindow, where it creates the composition.
+        view.setViewTreeLifecycleOwner(newOwners)
+        view.setViewTreeViewModelStoreOwner(newOwners)
+        view.setViewTreeSavedStateRegistryOwner(newOwners)
+        try {
+            // No measure/layout here: onResume runs before the decor is added
+            // to the window on first launch (ActivityThread.handleResumeActivity),
+            // and ComposeView's windowRecomposer requires isAttachedToWindow.
+            // addContentView requests layout; ViewRootImpl measures the
+            // MATCH_PARENT child once the decor is attached.
+            activity.addContentView(
+                view,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        } catch (t: Throwable) {
+            Log.e("ZerythControls", "addContentView failed", t)
+            (view.parent as? ViewGroup)?.removeView(view)
+            newOwners.detach()
+            return
+        }
+        host = view
+        owners = newOwners
+        Log.i(
+            "ZerythControls",
+            "added: attached=${view.isAttachedToWindow} parent=${view.parent != null}"
+        )
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                Log.i("ZerythControls", "attached: parent=${v.parent != null} size=${v.width}x${v.height}")
+                v.removeOnAttachStateChangeListener(this)
             }
-            host = null
-            owners?.detach()
-            owners = null
+
+            override fun onViewDetachedFromWindow(v: View) = Unit
+        })
+        view.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                v: View, left: Int, top: Int, right: Int, bottom: Int,
+                oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int
+            ) {
+                if (v.width > 0 && v.height > 0) {
+                    Log.i("ZerythControls", "laid out: size=${v.width}x${v.height}")
+                    v.removeOnLayoutChangeListener(this)
+                }
+            }
+        })
+        if (view.isAttachedToWindow) {
+            Log.i("ZerythControls", "attached added: parent=${view.parent != null} size=${view.width}x${view.height}")
         }
     }
 
+    private fun removeHost() {
+        wantResumed = false
+        host?.let { view ->
+            (view.parent as? ViewGroup)?.removeView(view)
+        }
+        host = null
+        owners?.detach()
+        owners = null
+    }
+
+    /**
+     * Moves the owners to RESUMED, but only once the view is attached: the
+     * composition (and its window recomposer) is created in
+     * onAttachedToWindow, and the recomposer's frame clock starts on ON_START.
+     */
     fun resume() {
-        owners?.resume()
+        wantResumed = true
+        val view = host ?: return
+        val current = owners ?: return
+        fun apply() {
+            if (wantResumed && owners === current
+                && current.lifecycle.currentState != Lifecycle.State.DESTROYED
+            ) {
+                current.resume()
+            }
+        }
+        if (view.isAttachedToWindow) {
+            apply()
+        } else {
+            view.post { apply() }
+        }
     }
 
     fun pause() {
+        wantResumed = false
         owners?.pause()
     }
 
@@ -151,7 +199,9 @@ private class OverlayOwners :
     fun attach() {
         registry.performAttach()
         registry.performRestore(null)
-        lifecycleRegistry.currentState = Lifecycle.State.RESUMED
+        // RESUMED comes from ZerythControlsOverlay.resume() once the view is
+        // attached; the composition itself is only created on attach.
+        lifecycleRegistry.currentState = Lifecycle.State.CREATED
     }
 
     fun resume() {

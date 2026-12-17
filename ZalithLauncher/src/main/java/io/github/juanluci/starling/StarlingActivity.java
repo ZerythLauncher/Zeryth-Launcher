@@ -381,13 +381,25 @@ public class StarlingActivity extends NativeActivity {
         displayPreferences.layout();
         // ZL2 controls overlay: shown only while the hub's "Zalith Controls"
         // scheme is selected (marker file in the routed game home).
-        if (zerythControls == null) {
-            zerythControls = new ZerythControlsOverlay(this);
-        }
         String home = sharedFolder(this);
-        zerythControls.sync(ZerythControlsOverlay.Companion.enabled(
-                home == null ? null : new File(home)));
-        zerythControls.resume();
+        try {
+            if (zerythControls == null) {
+                zerythControls = new ZerythControlsOverlay(this);
+            }
+            zerythControls.sync(ZerythControlsOverlay.Companion.enabled(
+                    home == null ? null : new File(home)));
+            zerythControls.resume();
+        } catch (Throwable t) {
+            // The controls are optional: a hosting failure must never take
+            // the game down with it. Remove anything half-added.
+            android.util.Log.e("ZerythControls", "overlay sync failed", t);
+            try {
+                if (zerythControls != null) {
+                    zerythControls.destroy();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     @Override
