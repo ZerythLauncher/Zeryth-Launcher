@@ -4,7 +4,18 @@ on:
   push:
     branches:
       - '**'
+    # Docs-only pushes (checklists, READMEs) must not trigger a full APK
+    # build; mixed code+docs pushes still run. Manual dispatch unaffected.
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   workflow_dispatch:
+
+# A newer push supersedes a queued/stale run on the same ref instead of
+# burning ~30 min building yesterday's tree.
+concurrency:
+  group: build-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   Build:
