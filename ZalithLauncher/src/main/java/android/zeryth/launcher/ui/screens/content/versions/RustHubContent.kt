@@ -379,17 +379,29 @@ fun RustHubContent(
                                     containerColor = hubCardContainerColor
                                 )
                                 HubListCard(
-                                    items = listOf("mcpe", "goy-control"),
-                                    currentId = touchString("control_style", "mcpe"),
+                                    items = listOf("mcpe", "zalith"),
+                                    currentId = if (File(gameHome, io.github.juanluci.starling.ZerythControlsOverlay.MARKER).isFile) "zalith" else "mcpe",
                                     defaultId = "mcpe",
                                     title = stringResource(R.string.rust_settings_control_style),
                                     position = CardPosition.Middle,
                                     containerColor = hubCardContainerColor,
                                     getItemText = { s ->
-                                        if (s == "goy-control") "GoyControl" else "MCPE (Default)"
+                                        if (s == "zalith") "Zalith Controls (ZL2/ZL1)" else "MCPE (Default)"
                                     },
                                     getItemId = { it },
-                                    onValueChange = { v -> putTouch { put("control_style", v) } }
+                                    onValueChange = { v ->
+                                        val marker = File(gameHome, io.github.juanluci.starling.ZerythControlsOverlay.MARKER)
+                                        if (v == "zalith") {
+                                            marker.writeText("{\"enabled\":true}")
+                                        } else {
+                                            marker.delete()
+                                        }
+                                        // The engine parses control_style strictly
+                                        // (an unknown value resets the whole file):
+                                        // keep it on a known value; the marker
+                                        // is what switches the engine's controls off.
+                                        putTouch { put("control_style", "mcpe") }
+                                    }
                                 )
                                 SettingsCard(
                                     position = CardPosition.Bottom,

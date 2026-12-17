@@ -189,6 +189,30 @@ public class StarlingActivity extends NativeActivity {
         }
     }
 
+    /** Zeryth integration: press or release a held token (ZL2 controls overlay). */
+    public static native void nativeSendCustomInputState(String token, boolean down);
+
+    public static void sendCustomInputState(String token, boolean down) {
+        try {
+            nativeSendCustomInputState(token, down);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Zeryth integration: whether the engine is in active gameplay (no menu
+     *  over it), so the ZL2 controls overlay only takes touches then. */
+    public static native boolean nativeZerythPlaying();
+
+    public static boolean isZerythPlaying() {
+        try {
+            return nativeZerythPlaying();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private ZerythControlsOverlay zerythControls;
+
     /** Android took back the pointer the game had captured (android_lib.rs). */
     private static native void onPointerCaptureLost();
 
@@ -355,11 +379,23 @@ public class StarlingActivity extends NativeActivity {
         super.onResume();
         displayPreferences.listen(true);
         displayPreferences.layout();
+        // ZL2 controls overlay: shown only while the hub's "Zalith Controls"
+        // scheme is selected (marker file in the routed game home).
+        if (zerythControls == null) {
+            zerythControls = new ZerythControlsOverlay(this);
+        }
+        String home = sharedFolder(this);
+        zerythControls.sync(ZerythControlsOverlay.Companion.enabled(
+                home == null ? null : new File(home)));
+        zerythControls.resume();
     }
 
     @Override
     protected void onPause() {
         displayPreferences.listen(false);
+        if (zerythControls != null) {
+            zerythControls.pause();
+        }
         super.onPause();
     }
 
@@ -563,6 +599,10 @@ public class StarlingActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        if (zerythControls != null) {
+            zerythControls.destroy();
+            zerythControls = null;
+        }
         // The world was saved when the game left the screen (game/saving.rs, save_for_background).
         android.os.Process.killProcess(android.os.Process.myPid());
         super.onDestroy();

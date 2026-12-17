@@ -950,14 +950,25 @@ fun RustSettingsScreen(
                                     onValueChange = { v -> putTouch { put("button_scale", v / 100.0) } }
                                 )
                                 ListSettingsCard(
-                                    items = listOf("mcpe", "goy-control"),
-                                    currentId = touchString("control_style", "mcpe"),
+                                    items = listOf("mcpe", "zalith"),
+                                    currentId = if (File(gameHome, io.github.juanluci.starling.ZerythControlsOverlay.MARKER).isFile) "zalith" else "mcpe",
                                     defaultId = "mcpe",
                                     title = stringResource(R.string.rust_settings_control_style),
                                     position = CardPosition.Middle,
-                                    getItemText = { s -> if (s == "goy-control") "GoyControl" else "MCPE (Default)" },
+                                    getItemText = { s -> if (s == "zalith") "Zalith Controls (ZL2/ZL1)" else "MCPE (Default)" },
                                     getItemId = { it },
-                                    onValueChange = { v -> putTouch { put("control_style", v) } }
+                                    onValueChange = { v ->
+                                        val marker = File(gameHome, io.github.juanluci.starling.ZerythControlsOverlay.MARKER)
+                                        if (v == "zalith") {
+                                            marker.writeText("{\"enabled\":true}")
+                                        } else {
+                                            marker.delete()
+                                        }
+                                        // Unknown control_style values reset the
+                                        // engine's touch config: keep a known
+                                        // value, the marker switches controls.
+                                        putTouch { put("control_style", "mcpe") }
+                                    }
                                 )
                                 ListSettingsCard(
                                     items = listOf(

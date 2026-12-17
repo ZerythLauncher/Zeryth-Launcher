@@ -507,6 +507,9 @@ if "take_touch_reload_requested" not in _mobile_text:
             "        }\n"
             "        sunrise_client::android_controls::set_zeryth_controls(\n"
             "            Self::game_dir().join(\"zeryth-controls.json\").is_file(),\n"
+            "        );\n"
+            "        sunrise_client::android::set_zeryth_playing(\n"
+            "            self.client.screen == Screen::Playing,\n"
             "        );\n" + _anchor,
             1,
         ),
@@ -664,6 +667,48 @@ if "nativeSendCustomInputState" not in _android_lib_text:
     )
     _android_lib.write_text(_android_lib_text.replace(_anchor, _anchor + _jni_state, 1), encoding="utf-8")
     print(f"patch: {_android_lib.relative_to(ROOT)}: nativeSendCustomInputState inserted")
+
+_android_text = _android_rs.read_text(encoding="utf-8")
+if "ZERYTH_PLAYING" not in _android_text:
+    _anchor = "pub fn finish_and_exit() -> ! {"
+    if _anchor not in _android_text:
+        raise SystemExit(f"patch: anchor not found in {_android_rs} (pin drift?)")
+    _playing_fns = (
+        "/// Zeryth integration: whether the engine is in active gameplay, so\n"
+        "/// the launcher's controls overlay only takes touches then.\n"
+        "pub static ZERYTH_PLAYING: std::sync::atomic::AtomicBool =\n"
+        "    std::sync::atomic::AtomicBool::new(false);\n\n"
+        "pub fn set_zeryth_playing(playing: bool) {\n"
+        "    ZERYTH_PLAYING.store(playing, std::sync::atomic::Ordering::SeqCst);\n"
+        "}\n\n"
+        "pub fn zeryth_playing() -> bool {\n"
+        "    ZERYTH_PLAYING.load(std::sync::atomic::Ordering::SeqCst)\n"
+        "}\n\n"
+    )
+    _android_rs.write_text(_android_text.replace(_anchor, _playing_fns + _anchor, 1), encoding="utf-8")
+    print(f"patch: {_android_rs.relative_to(ROOT)}: playing flag inserted")
+
+_android_lib_text = _android_lib.read_text(encoding="utf-8")
+if "nativeZerythPlaying" not in _android_lib_text:
+    _anchor = (
+        "    if let Ok(token) = _env.get_string(&token) {\n"
+        "        sunrise_client::android::push_custom_input_state(String::from(token), down != 0);\n"
+        "    }\n"
+        "}"
+    )
+    if _android_lib_text.count(_anchor) != 1:
+        raise SystemExit(f"patch: playing JNI anchor not unique/found in {_android_lib} (pin drift?)")
+    _jni_playing = (
+        "\n\n#[unsafe(no_mangle)]\n"
+        "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeZerythPlaying(\n"
+        "    _env: jni::JNIEnv,\n"
+        "    _class: jni::objects::JClass,\n"
+        ") -> jni::sys::jboolean {\n"
+        "    jni::sys::jboolean::from(sunrise_client::android::zeryth_playing())\n"
+        "}"
+    )
+    _android_lib.write_text(_android_lib_text.replace(_anchor, _anchor + _jni_playing, 1), encoding="utf-8")
+    print(f"patch: {_android_lib.relative_to(ROOT)}: nativeZerythPlaying inserted")
 
 # Language files: values only, keys untouched, credits keep attribution.
 lang_roots = [CRATES / "starling-platform/assets/lang"]
