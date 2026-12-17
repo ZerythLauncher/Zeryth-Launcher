@@ -14,8 +14,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.ComposeView
+import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.mutableStateSetOf
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -31,10 +34,11 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.movtery.layer_controller.ControlBoxLayout
 import com.movtery.layer_controller.event.ClickEvent
 import com.movtery.layer_controller.event.EventHandler
-import com.movtery.layer_controller.layout.loadLayoutFromFileUncheck
+import com.movtery.layer_controller.layout.loadLayoutFromFile
 import com.movtery.layer_controller.observable.ObservableControlLayout
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.setting.ControlSettings
+import android.zeryth.launcher.setting.enums.isLauncherInDarkTheme
 import android.zeryth.launcher.ui.theme.ZalithLauncherTheme
 import java.io.File
 
@@ -160,16 +164,18 @@ private fun ZalithControls() {
     LaunchedEffect(Unit) {
         while (true) {
             playing = StarlingActivity.isZerythPlaying()
-            kotlinx.coroutines.delay(250)
+            delay(250)
         }
     }
     if (!playing) return
     android.util.Log.i("ZerythControls", "composing (playing)")
-    val layoutFile = ControlSettings.controlLayout.getValue()
-    val layout = remember(layoutFile) {
+    val layoutFileName = ControlSettings.controlLayout.getValue()
+    val layout = remember(layoutFileName) {
         runCatching {
-            val file = File(PathManager.DIR_CONTROL_LAYOUTS, layoutFile)
-            if (file.isFile) ObservableControlLayout(loadLayoutFromFileUncheck(file)) else null
+            val file = File(PathManager.DIR_CONTROL_LAYOUTS, layoutFileName)
+            if (file.isFile) ObservableControlLayout(loadLayoutFromFile(file)) else null
+        }.onFailure {
+            android.util.Log.w("ZerythControls", "layout load failed: ${it.message}")
         }.getOrNull()
     }
     if (layout == null) {
@@ -184,14 +190,21 @@ private fun ZalithControls() {
         }
         return
     }
+    val occupiedPointers = remember { mutableStateSetOf<PointerId>() }
+    val moveOnlyPointers = remember { mutableStateSetOf<PointerId>() }
     ControlBoxLayout(
         modifier = Modifier.fillMaxSize(),
         observedLayout = layout,
         eventHandler = EventHandler { event, pressed -> dispatchControlEvent(event, pressed) },
+        checkOccupiedPointers = { occupiedPointers.contains(it) },
+        markPointerAsMoveOnly = { moveOnlyPointers.add(it) },
+        onOccupiedPointer = { occupiedPointers.add(it) },
+        onReleasePointer = {
+            occupiedPointers.remove(it)
+            moveOnlyPointers.remove(it)
+        },
         isCursorGrabbing = false,
-        checkOccupiedPointers = { false },
-        onOccupiedPointer = {},
-        onReleasePointer = {}
+        isDark = isLauncherInDarkTheme()
     ) { }
 }
 
