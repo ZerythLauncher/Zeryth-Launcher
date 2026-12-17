@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
@@ -345,30 +346,48 @@ private fun ZalithControls(
             .fillMaxSize()
             .pointerInput(Unit) {
                 awaitPointerEventScope {
-                    var lookPointer: PointerId? = null
+                    // One look/tap pointer at a time, like the engine's look
+                    // finger. Controls that consume the event opt out.
+                    var pointer: PointerId? = null
+                    var downAt = 0L
+                    var moved = 0f
+                    var cancelled = false
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Final)
                         event.changes.forEach { change ->
+                            if (change.changedToDown()) {
+                                val occupied = occupiedPointers.contains(change.id)
+                                    && !moveOnlyPointers.contains(change.id)
+                                if (pointer == null && !change.isConsumed && !occupied) {
+                                    pointer = change.id
+                                    downAt = change.uptimeMillis
+                                    moved = 0f
+                                    cancelled = false
+                                }
+                                return@forEach
+                            }
+                            if (change.id != pointer) return@forEach
                             if (!change.pressed) {
-                                if (lookPointer == change.id) lookPointer = null
+                                val quickTap = !cancelled && !change.isConsumed
+                                    && change.uptimeMillis - downAt <= 250L
+                                    && moved <= viewConfiguration.touchSlop
+                                if (quickTap) {
+                                    // The engine's world tap is a left click
+                                    // resolved against the crosshair target
+                                    // (android_controls take_tap path).
+                                    StarlingActivity.sendCustomInputState("key.mouse.left", true)
+                                    StarlingActivity.sendCustomInputState("key.mouse.left", false)
+                                }
+                                pointer = null
                                 return@forEach
                             }
-                            if (!change.positionChanged() || change.isConsumed) {
+                            if (change.isConsumed) {
+                                cancelled = true
                                 return@forEach
                             }
-                            // A control owns this pointer unless it only marked
-                            // it as move-only (the ZL2 look-area case).
-                            if (occupiedPointers.contains(change.id)
-                                && !moveOnlyPointers.contains(change.id)
-                            ) {
-                                return@forEach
-                            }
-                            val current = lookPointer
-                            if (current != null && current != change.id) {
-                                return@forEach
-                            }
-                            lookPointer = change.id
+                            if (!change.positionChanged()) return@forEach
                             val delta = change.positionChange()
+                            moved += delta.getDistance()
                             val width = size.width.toFloat()
                             val height = size.height.toFloat()
                             if (width > 0f && height > 0f) {
@@ -385,32 +404,23 @@ private fun ZalithControls(
                 }
             }
     ) {
+        // The engine's own UI owns menus: the controls layer (and the hub
+        // entry) exist only in pure gameplay.
         if (playing) {
             ZalithControlsLayer(occupiedPointers, moveOnlyPointers)
+            // Hub entry: the engine's own hub button is suppressed while the
+            // marker is on, so the overlay has to offer the way back.
+            Button(
+                onClick = onOpenHub,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .height(36.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+            ) {
+                Text("Hub")
+            }
         }
-        // Hub entry: the engine's own hub button is suppressed while the
-        // marker is on, so the overlay has to offer the way back.
-        Button(
-            onClick = onOpenHub,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(8.dp)
-                .height(36.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-        ) {
-            Text("Hub")
-        }
-        // TEMPORARY device-test marker, drawn above every branch: a magenta
-        // square at the top-start corner with no pointer input. If it is not
-        // on screen, the ComposeView itself is not composited (the game's
-        // native surface owns the window), not the control layout.
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(8.dp)
-                .size(40.dp)
-                .background(androidx.compose.ui.graphics.Color.Magenta)
-        )
     }
 }
 
@@ -478,11 +488,15 @@ private fun ZalithControlsLayer(
 
 /** ZL2 control event -> engine token (held while the control is pressed). */
 private fun dispatchControlEvent(event: ClickEvent, pressed: Boolean) {
+    // Layouts put engine keys in either slot: the default PRI/SEC are
+    // launcher_event entries whose key is GLFW_MOUSE_BUTTON_*. Map any GLFW
+    // name first, whatever the event type says, so mouse buttons reach the
+    // engine's android_custom_mouse path.
+    glfwToken(event.key)?.let { token ->
+        StarlingActivity.sendCustomInputState(token, pressed)
+        return
+    }
     when (event.type) {
-        ClickEvent.Type.Key -> glfwToken(event.key)?.let {
-            StarlingActivity.sendCustomInputState(it, pressed)
-        }
-
         ClickEvent.Type.LauncherEvent -> when (event.key) {
             "launcher.event.switch_menu" ->
                 StarlingActivity.sendCustomInputState("key.keyboard.escape", pressed)

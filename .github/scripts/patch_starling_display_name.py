@@ -509,7 +509,10 @@ if "take_touch_reload_requested" not in _mobile_text:
             "            Self::game_dir().join(\"zeryth-controls.json\").is_file(),\n"
             "        );\n"
             "        sunrise_client::android::set_zeryth_playing(\n"
-            "            self.client.screen == Screen::Playing,\n"
+            "            self.client.title.0.is_none()\n"
+            "                && self.client.screen == Screen::Playing\n"
+            "                && !self.pause\n"
+            "                && !self.pad_in_menu(),\n"
             "        );\n" + _anchor,
             1,
         ),
@@ -588,7 +591,10 @@ if "consume hub requests per frame" not in _mobile_text:
         "            Self::game_dir().join(\"zeryth-controls.json\").is_file(),\n"
         "        );\n"
         "        sunrise_client::android::set_zeryth_playing(\n"
-        "            self.client.screen == Screen::Playing,\n"
+        "            self.client.title.0.is_none()\n"
+        "                && self.client.screen == Screen::Playing\n"
+        "                && !self.pause\n"
+        "                && !self.pad_in_menu(),\n"
         "        );\n"
     ).replace("self.", _recv + ".")
     _mobile.write_text(
