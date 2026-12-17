@@ -61,6 +61,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     /** Shows or removes the overlay to match `show`, on the UI thread. */
     fun sync(show: Boolean) {
         if (show) {
+            android.util.Log.i("ZerythControls", "sync show=true")
             if (host == null) {
                 val newOwners = OverlayOwners().apply { attach() }
                 val view = ComposeView(activity).apply {
@@ -85,6 +86,13 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                 )
+                // NativeActivity may never drive attach/measure for views
+                // added after creation; ComposeView only starts composing on
+                // attach, so poke the whole subtree explicitly.
+                view.requestLayout()
+                view.invalidate()
+                activity.window.decorView.requestLayout()
+                activity.window.decorView.invalidate()
                 host = view
                 owners = newOwners
             }
@@ -156,6 +164,7 @@ private fun ZalithControls() {
         }
     }
     if (!playing) return
+    android.util.Log.i("ZerythControls", "composing (playing)")
     val layoutFile = ControlSettings.controlLayout.getValue()
     val layout = remember(layoutFile) {
         runCatching {
