@@ -587,6 +587,37 @@ if "consume hub requests per frame" not in _mobile_text:
         "                }\n"
         "            }\n"
         "        }\n"
+        # Synthetic touches replayed from the launcher panel: fed through the
+        # same WindowEvent::Touch entry as real fingers, so menu/gameplay/
+        # hotbar routing is identical. x/y are fractions of the drawable
+        # surface; winit touches are window pixels.
+        "        for (action, pointer, x, y) in sunrise_client::android::take_touch_events() {\n"
+        "            let phase = match action {\n"
+        "                0 => winit::event::TouchPhase::Started,\n"
+        "                1 => winit::event::TouchPhase::Moved,\n"
+        "                2 => winit::event::TouchPhase::Ended,\n"
+        "                _ => continue,\n"
+        "            };\n"
+        "            let [w, h] = self.touch_size();\n"
+        "            let touch = winit::event::Touch {\n"
+        "                device_id: winit::event::DeviceId::dummy(),\n"
+        "                phase,\n"
+        "                location: winit::dpi::PhysicalPosition::new(\n"
+        "                    f64::from(x) * f64::from(w),\n"
+        "                    f64::from(y) * f64::from(h),\n"
+        "                ),\n"
+        "                force: None,\n"
+        "                id: pointer.max(0) as u64,\n"
+        "            };\n"
+        "            if let Some(id) = self.client.window.0.as_ref().map(|w| w.id()) {\n"
+        "                self.handle_window_event(\n"
+        "                    events,\n"
+        "                    id,\n"
+        "                    winit::event::WindowEvent::Touch(touch),\n"
+        "                    InputOrigin::User,\n"
+        "                );\n"
+        "            }\n"
+        "        }\n"
         "        sunrise_client::android_controls::set_zeryth_controls(\n"
         "            Self::game_dir().join(\"zeryth-controls.json\").is_file(),\n"
         "        );\n"
@@ -808,6 +839,64 @@ if "nativeTouchLook" not in _android_lib_text:
     )
     _android_lib.write_text(_android_lib_text.replace(_anchor, _anchor + _jni_look, 1), encoding="utf-8")
     print(f"patch: {_android_lib.relative_to(ROOT)}: nativeTouchLook inserted")
+
+# Synthetic touch replay (method B v3): the ZL2 controls panel owns every
+# touch, so unconsumed pointers are replayed through the engine's real
+# WindowEvent::Touch entry from mobile_frame (identical menu/gameplay/hotbar
+# routing). x/y are fractions of the drawable surface.
+_android_text = _android_rs.read_text(encoding="utf-8")
+if "TOUCH_INJECT" not in _android_text:
+    _anchor = "pub fn finish_and_exit() -> ! {"
+    if _anchor not in _android_text:
+        raise SystemExit(f"patch: anchor not found in {_android_rs} (pin drift?)")
+    _inject_fns = (
+        "/// Zeryth integration: synthetic touches from the launcher panel\n"
+        "/// (action 0=down, 1=move, 2=up; x/y fractions of the surface).\n"
+        "pub static TOUCH_INJECT: std::sync::Mutex<Vec<(i32, i32, f32, f32)>> =\n"
+        "    std::sync::Mutex::new(Vec::new());\n\n"
+        "pub fn push_touch_event(action: i32, pointer: i32, x: f32, y: f32) {\n"
+        "    if !(x.is_finite() && y.is_finite()) {\n"
+        "        return;\n"
+        "    }\n"
+        "    if let Ok(mut queue) = TOUCH_INJECT.lock() {\n"
+        "        if queue.len() < 128 {\n"
+        "            queue.push((action, pointer, x, y));\n"
+        "        }\n"
+        "    }\n"
+        "}\n\n"
+        "pub fn take_touch_events() -> Vec<(i32, i32, f32, f32)> {\n"
+        "    TOUCH_INJECT\n"
+        "        .lock()\n"
+        "        .map(|mut queue| std::mem::take(&mut *queue))\n"
+        "        .unwrap_or_default()\n"
+        "}\n\n"
+    )
+    _android_rs.write_text(_android_text.replace(_anchor, _inject_fns + _anchor, 1), encoding="utf-8")
+    print(f"patch: {_android_rs.relative_to(ROOT)}: synthetic touch queue inserted")
+
+_android_lib_text = _android_lib.read_text(encoding="utf-8")
+if "nativeTouchEvent" not in _android_lib_text:
+    _anchor = (
+        "    sunrise_client::android::push_touch_look(dx, dy);\n"
+        "}"
+    )
+    if _android_lib_text.count(_anchor) != 1:
+        raise SystemExit(f"patch: touch event JNI anchor not unique/found in {_android_lib} (pin drift?)")
+    _jni_event = (
+        "\n\n#[unsafe(no_mangle)]\n"
+        "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeTouchEvent(\n"
+        "    _env: jni::JNIEnv,\n"
+        "    _class: jni::objects::JClass,\n"
+        "    action: jni::sys::jint,\n"
+        "    pointer: jni::sys::jint,\n"
+        "    x: jni::sys::jfloat,\n"
+        "    y: jni::sys::jfloat,\n"
+        ") {\n"
+        "    sunrise_client::android::push_touch_event(action, pointer, x, y);\n"
+        "}"
+    )
+    _android_lib.write_text(_android_lib_text.replace(_anchor, _anchor + _jni_event, 1), encoding="utf-8")
+    print(f"patch: {_android_lib.relative_to(ROOT)}: nativeTouchEvent inserted")
 
 # Language files: values only, keys untouched, credits keep attribution.
 lang_roots = [CRATES / "starling-platform/assets/lang"]

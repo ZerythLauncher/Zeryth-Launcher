@@ -1,20 +1,24 @@
 package io.github.juanluci.starling
 
+import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
 import android.util.Log
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,8 +26,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableStateSetOf
@@ -35,6 +45,8 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import com.movtery.layer_controller.data.HideLayerWhen
+import kotlin.math.roundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -68,8 +80,6 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
 
     private var host: ComposeView? = null
     private var owners: OverlayOwners? = null
-    /** The panel window's layout params, kept for touchable toggling. */
-    private var windowParams: WindowManager.LayoutParams? = null
     /** A panel add is posted but not done yet (the decor has no window token). */
     private var pendingAdd = false
     private var pendingRunnable: Runnable? = null
@@ -102,7 +112,6 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
             setContent {
                 ZalithLauncherTheme {
                     ZalithControls(
-                        onPlayingChanged = { touchable -> setTouchable(touchable) },
                         onOpenHub = {
                             try {
                                 activity.openZerythHub()
@@ -147,14 +156,15 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     }
 
     private fun addPanel(view: ComposeView, newOwners: OverlayOwners) {
-        val touchable = StarlingActivity.isZerythPlaying()
+        // Always touchable while present: every touch is either a ZL2 control
+        // or is replayed to the engine as a synthetic touch. The panel is
+        // removed on pause, so it never sits over the hub activity.
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                or (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
+                or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             token = activity.window.decorView.windowToken
@@ -178,10 +188,9 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
         pendingAdd = false
         host = view
         owners = newOwners
-        windowParams = params
         Log.i(
             "ZerythControls",
-            "panel added: attached=${view.isAttachedToWindow} touchable=$touchable"
+            "panel added: attached=${view.isAttachedToWindow} touchable=true"
         )
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
@@ -207,31 +216,6 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
         resume()
     }
 
-    /** Enables or disables touch delivery to the panel, on the UI thread. */
-    fun setTouchable(touchable: Boolean) {
-        val view = host ?: return
-        val params = windowParams ?: return
-        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-            view.post { setTouchable(touchable) }
-            return
-        }
-        val flags = params.flags
-        val next = if (touchable) {
-            flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        } else {
-            flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        }
-        if (next == flags) return
-        params.flags = next
-        try {
-            activity.windowManager.updateViewLayout(view, params)
-        } catch (t: Throwable) {
-            Log.e("ZerythControls", "updateViewLayout failed", t)
-            return
-        }
-        Log.i("ZerythControls", "touchable=$touchable")
-    }
-
     private fun removeHost() {
         wantResumed = false
         pendingAdd = false
@@ -245,7 +229,6 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
             }
         }
         host = null
-        windowParams = null
         owners?.detach()
         owners = null
     }
@@ -321,18 +304,16 @@ private class OverlayOwners :
 
 /** The active ZL2 control layout, drawn over the game. */
 @Composable
-private fun ZalithControls(
-    onPlayingChanged: (Boolean) -> Unit,
-    onOpenHub: () -> Unit
-) {
-    // Touches belong to the engine's own screens (pause, inventory, title)
-    // whenever one is open; only active gameplay gets the overlay.
+private fun ZalithControls(onOpenHub: () -> Unit) {
+    // Pure gameplay: the same predicate as the engine's custom-token ticking
+    // (title closed, Playing, not paused, not in a pad menu). It drives the
+    // controls layer's IN_GAME/IN_MENU visibility only - the panel itself
+    // stays touchable and every non-control touch is replayed to the engine.
     var playing by remember { mutableStateOf(StarlingActivity.isZerythPlaying()) }
     LaunchedEffect(Unit) {
         var ticks = 0
         while (true) {
             playing = StarlingActivity.isZerythPlaying()
-            onPlayingChanged(playing)
             if (ticks++ % 4 == 0) {
                 Log.i("ZerythControls", "poll playing=$playing")
             }
@@ -341,95 +322,148 @@ private fun ZalithControls(
     }
     val occupiedPointers = remember { mutableStateSetOf<PointerId>() }
     val moveOnlyPointers = remember { mutableStateSetOf<PointerId>() }
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(Unit) {
+                fun forward(change: PointerInputChange, action: Int) {
+                    val width = size.width
+                    val height = size.height
+                    if (width > 0 && height > 0) {
+                        StarlingActivity.sendTouchEvent(
+                            action,
+                            change.id.value.toInt(),
+                            change.position.x / width,
+                            change.position.y / height
+                        )
+                    }
+                }
                 awaitPointerEventScope {
-                    // One look/tap pointer at a time, like the engine's look
-                    // finger. Controls that consume the event opt out.
-                    var pointer: PointerId? = null
-                    var downAt = 0L
-                    var moved = 0f
-                    var cancelled = false
+                    // Pointers whose down was not taken by a ZL2 control are
+                    // replayed in full; controls that consume the event opt
+                    // out, the rest keeps flowing to the engine.
+                    val tracked = mutableSetOf<PointerId>()
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Final)
                         event.changes.forEach { change ->
                             if (change.changedToDown()) {
                                 val occupied = occupiedPointers.contains(change.id)
                                     && !moveOnlyPointers.contains(change.id)
-                                if (pointer == null && !change.isConsumed && !occupied) {
-                                    pointer = change.id
-                                    downAt = change.uptimeMillis
-                                    moved = 0f
-                                    cancelled = false
+                                if (!change.isConsumed && !occupied) {
+                                    tracked.add(change.id)
+                                    forward(change, StarlingActivity.TOUCH_ACTION_DOWN)
                                 }
                                 return@forEach
                             }
-                            if (change.id != pointer) return@forEach
+                            if (change.id !in tracked) return@forEach
                             if (!change.pressed) {
-                                val quickTap = !cancelled && !change.isConsumed
-                                    && change.uptimeMillis - downAt <= 250L
-                                    && moved <= viewConfiguration.touchSlop
-                                if (quickTap) {
-                                    // The engine's world tap is a left click
-                                    // resolved against the crosshair target
-                                    // (android_controls take_tap path).
-                                    StarlingActivity.sendCustomInputState("key.mouse.left", true)
-                                    StarlingActivity.sendCustomInputState("key.mouse.left", false)
-                                }
-                                pointer = null
+                                forward(change, StarlingActivity.TOUCH_ACTION_UP)
+                                tracked.remove(change.id)
                                 return@forEach
                             }
-                            if (change.isConsumed) {
-                                cancelled = true
-                                return@forEach
-                            }
-                            if (!change.positionChanged()) return@forEach
-                            val delta = change.positionChange()
-                            moved += delta.getDistance()
-                            val width = size.width.toFloat()
-                            val height = size.height.toFloat()
-                            if (width > 0f && height > 0f) {
-                                // mobile_touch's controls.update returns look
-                                // deltas as fractions of the drawable surface;
-                                // send the same units (no pixel conversion).
-                                StarlingActivity.sendTouchLook(
-                                    delta.x / width,
-                                    delta.y / height
-                                )
+                            if (change.positionChanged()) {
+                                forward(change, StarlingActivity.TOUCH_ACTION_MOVE)
                             }
                         }
                     }
                 }
             }
     ) {
-        // The engine's own UI owns menus: the controls layer (and the hub
-        // entry) exist only in pure gameplay.
-        if (playing) {
-            ZalithControlsLayer(occupiedPointers, moveOnlyPointers)
-            // Hub entry: the engine's own hub button is suppressed while the
-            // marker is on, so the overlay has to offer the way back.
-            Button(
-                onClick = onOpenHub,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .height(36.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-            ) {
-                Text("Hub")
+        val density = LocalDensity.current
+        val screenWidth = with(density) { maxWidth.toPx() }
+        val screenHeight = with(density) { maxHeight.toPx() }
+        ZalithControlsLayer(
+            occupiedPointers = occupiedPointers,
+            moveOnlyPointers = moveOnlyPointers,
+            isCursorGrabbing = playing
+        )
+        HubButton(
+            onOpenHub = onOpenHub,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight
+        )
+    }
+}
+
+/**
+ * Draggable hub entry, visible in every state: the engine's own hub button is
+ * suppressed while the controls marker is on. A tap opens the hub, a drag
+ * moves the button and saves where it was left.
+ */
+@Composable
+private fun HubButton(
+    onOpenHub: () -> Unit,
+    screenWidth: Float,
+    screenHeight: Float
+) {
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences("zeryth_controls", Context.MODE_PRIVATE)
+    }
+    var offset by remember {
+        mutableStateOf(
+            Offset(
+                prefs.getFloat("hub_x", Float.NaN),
+                prefs.getFloat("hub_y", Float.NaN)
+            )
+        )
+    }
+    var buttonSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun clamped(raw: Offset): Offset {
+        val maxX = (screenWidth - buttonSize.width).coerceAtLeast(0f)
+        val maxY = (screenHeight - buttonSize.height).coerceAtLeast(0f)
+        val x = if (raw.x.isNaN()) maxX else raw.x
+        val y = if (raw.y.isNaN()) 0f else raw.y
+        return Offset(x.coerceIn(0f, maxX), y.coerceIn(0f, maxY))
+    }
+
+    val position = clamped(offset)
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }
+            .onSizeChanged { buttonSize = it }
+            .pointerInput(screenWidth, screenHeight) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    var moved = 0f
+                    val completed = drag(down.id) { change ->
+                        val delta = change.positionChange()
+                        moved += delta.getDistance()
+                        if (moved > viewConfiguration.touchSlop) {
+                            val current = clamped(offset)
+                            offset = clamped(
+                                Offset(current.x + delta.x, current.y + delta.y)
+                            )
+                            change.consume()
+                        }
+                    }
+                    if (completed && moved <= viewConfiguration.touchSlop) {
+                        onOpenHub()
+                    } else if (moved > viewConfiguration.touchSlop) {
+                        val saved = clamped(offset)
+                        prefs.edit()
+                            .putFloat("hub_x", saved.x)
+                            .putFloat("hub_y", saved.y)
+                            .apply()
+                    }
+                }
             }
-        }
+            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(text = "Hub", color = MaterialTheme.colorScheme.onPrimary)
     }
 }
 
 @Composable
 private fun ZalithControlsLayer(
     occupiedPointers: MutableSet<PointerId>,
-    moveOnlyPointers: MutableSet<PointerId>
+    moveOnlyPointers: MutableSet<PointerId>,
+    isCursorGrabbing: Boolean
 ) {
-    Log.i("ZerythControls", "composing (playing)")
+    Log.i("ZerythControls", "composing (playing=$isCursorGrabbing)")
     val layoutFileName = ControlSettings.controlLayout.getValue()
     val layout = remember(layoutFileName) {
         runCatching {
@@ -477,11 +511,12 @@ private fun ZalithControlsLayer(
             occupiedPointers.remove(it)
             moveOnlyPointers.remove(it)
         },
-        // Gameplay semantics as in GameScreen (`isGrabbing = cursorMode ==
-        // CURSOR_DISABLED`): the overlay only composes while the engine is
-        // playing, i.e. the pointer is captured. false would hide every
-        // IN_GAME layer/widget and show IN_MENU ones.
-        isCursorGrabbing = true,
+        // GameScreen semantics (`isGrabbing = cursorMode == CURSOR_DISABLED`):
+        // IN_GAME widgets show only in pure gameplay, IN_MENU ones in every
+        // engine menu. The panel's touches are all touch input, so no layer is
+        // hidden for mouse/gamepad use (GameScreen's onTouch sets None too).
+        isCursorGrabbing = isCursorGrabbing,
+        hideLayerWhen = HideLayerWhen.None,
         isDark = isLauncherInDarkTheme()
     ) { }
 }

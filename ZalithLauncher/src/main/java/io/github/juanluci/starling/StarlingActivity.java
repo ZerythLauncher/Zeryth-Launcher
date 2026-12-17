@@ -225,6 +225,24 @@ public class StarlingActivity extends NativeActivity {
         }
     }
 
+    /** ZL2 controls overlay: synthetic touch actions, mirrored by the Rust queue. */
+    public static final int TOUCH_ACTION_DOWN = 0;
+    public static final int TOUCH_ACTION_MOVE = 1;
+    public static final int TOUCH_ACTION_UP = 2;
+
+    /** Zeryth integration: replay one touch pointer event into the engine's
+     *  real touch entry (x/y are fractions of the drawable surface). */
+    public static native void nativeTouchEvent(int action, int pointerId, float x, float y);
+
+    public static void sendTouchEvent(int action, int pointerId, float x, float y) {
+        try {
+            nativeTouchEvent(action, pointerId, x, y);
+        } catch (UnsatisfiedLinkError e) {
+            android.util.Log.w("ZerythControls", "nativeTouchEvent missing", e);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private ZerythControlsOverlay zerythControls;
 
     /** Android took back the pointer the game had captured (android_lib.rs). */
