@@ -104,14 +104,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ZalithLauncher/src/main/jniLibs/arm64-v8a
-          key: engine-libs-starling-v0.9.2-${{ hashFiles('.github/workflows/build.yml', '.github/scripts/patch_starling_display_name.py', '.github/scripts/collect_engine_dylibs.py') }}
+          key: engine-libs-starling-v0.9.3-${{ hashFiles('.github/workflows/build.yml', '.github/scripts/patch_starling_display_name.py', '.github/scripts/collect_engine_dylibs.py') }}
 
-      - name: Checkout Starling engine source (pinned v0.9.2, Sunrise)
+      - name: Checkout Starling engine source (pinned v0.9.3, Sunrise)
         if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
         uses: actions/checkout@v4
         with:
           repository: starling-client/starling
-          ref: v0.9.2
+          ref: v0.9.3
           path: starling-src
           persist-credentials: false
 
@@ -120,9 +120,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: starling-src/target
-          key: starling-v0.9.2-${{ matrix.arch }}-v3
+          key: starling-v0.9.3-${{ matrix.arch }}-v4
           restore-keys: |
-            starling-v0.9.2-${{ matrix.arch }}-
+            starling-v0.9.3-${{ matrix.arch }}-
 
       - name: Install pinned Android NDK for Starling (28.2.13676358)
         if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
@@ -169,7 +169,7 @@ jobs:
         if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
         run: python3 .github/scripts/patch_starling_display_name.py starling-src
 
-      # Upstream v0.9.2 was built with rustc 1.99.1 (embedded toolchain
+      # Upstream v0.9.3 was built with rustc 1.99.1 (embedded toolchain
       # paths); pinning it keeps the native-mod build identity identical.
       - name: Setup pinned Rust toolchain for Starling engine (1.99.1)
         if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
@@ -191,7 +191,7 @@ jobs:
           echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
           echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
 
-      - name: Build Starling engine libs from source (pinned v0.9.2 Sunrise)
+      - name: Build Starling engine libs from source (pinned v0.9.3 Sunrise)
         if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
         env:
           RUSTUP_TOOLCHAIN: "1.99.1"
@@ -268,7 +268,7 @@ jobs:
           done
           sccache --show-stats || true
 
-      # Default engine path (#2): the official v0.9.2 release APK is the same
+      # Default engine path (#2): the official v0.9.3 release APK is the same
       # SHA-256-pinned artifact the data-assets step already trusted; its
       # lib/arm64-v8a closure (libs sunrise_android + java loaders + emutls +
       # hooks + adrenotools) replaces the from-source staged build. Set
@@ -277,10 +277,10 @@ jobs:
       - name: Download pinned official Starling APK (sha256-verified)
         run: |
           set -euo pipefail
-          curl -L --fail -o /tmp/starling.apk https://github.com/starling-client/starling/releases/download/v0.9.2/starling-0.9.2-arm64-v8a.apk
-          echo "00918539a2bbf4965812dcd2e72240cc08e6b42d4921a2a558215b0e0219fa01  /tmp/starling.apk" | sha256sum -c -
+          curl -L --fail -o /tmp/starling.apk https://github.com/starling-client/starling/releases/download/v0.9.3/starling-0.9.3-arm64-v8a.apk
+          echo "e0c75d72345c82e03b412dd7cb60d5faee79915ddc4b6b6e08260ec544df6cb8  /tmp/starling.apk" | sha256sum -c -
 
-      - name: Extract official Sunrise engine libs (pinned v0.9.2)
+      - name: Extract official Sunrise engine libs (pinned v0.9.3)
         if: ${{ !inputs.build_engine_source }}
         run: |
           set -euo pipefail
@@ -298,7 +298,7 @@ jobs:
           done
           ls -la "$OUT"
 
-      - name: Fetch Starling data assets (pinned v0.9.2 release, sha256-verified)
+      - name: Fetch Starling data assets (pinned v0.9.3 release, sha256-verified)
         run: |
           test -f /tmp/starling.apk
           mkdir -p ZalithLauncher/src/main/assets/diagnostic-fonts

@@ -2,7 +2,7 @@
 
 How to move Zeryth's embedded Rust engine to a new Starling release without
 breaking our patches, the native-mod build identity, or the jniLibs cache.
-Current pin: **Starling v0.9.2**, rustc **1.99.1**.
+Current pin: **Starling v0.9.3**, rustc **1.99.1**.
 
 The engine is **not forked**: CI checks out pristine upstream
 (`starling-client/starling` @ pinned tag) and applies
@@ -35,13 +35,13 @@ Launcher-side counterparts (in this repo, review on update):
 
 | What | Where |
 |---|---|
-| Engine source ref | `Checkout Starling engine source` step (`ref: v0.9.2`) in `.github/workflows/build.yml` |
+| Engine source ref | `Checkout Starling engine source` step (`ref: v0.9.3`) in `.github/workflows/build.yml` |
 | Official APK URL + SHA-256 (data assets + fallback libs) | `Download pinned official Starling APK` step in `build.yml` |
 | Rust toolchain for the engine build | `Setup pinned Rust toolchain for Starling engine` step + `RUSTUP_TOOLCHAIN` env on the build step (`1.99.1`) |
 | Android NDK for Starling | `Install pinned Android NDK for Starling` step |
 | Engine patches | `.github/scripts/patch_starling_display_name.py` (presence-guarded; see table above) |
-| Engine-libs cache key prefix | `engine-libs-starling-v0.9.2-…` in `Cache patched Sunrise engine libs` (also hashes `build.yml`, the patch script, and `collect_engine_dylibs.py`) |
-| Starling target-dir cache key | `starling-v0.9.2-…-v3` in `Cache Starling Rust target` |
+| Engine-libs cache key prefix | `engine-libs-starling-v0.9.3-…` in `Cache patched Sunrise engine libs` (also hashes `build.yml`, the patch script, and `collect_engine_dylibs.py`) |
+| Starling target-dir cache key | `starling-v0.9.3-…-v4` in `Cache Starling Rust target` |
 
 ## Steps
 
