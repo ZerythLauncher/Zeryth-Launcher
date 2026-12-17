@@ -1,7 +1,12 @@
 package io.github.juanluci.starling
 
 import android.view.ViewGroup
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,8 +63,10 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
             if (host == null) {
                 val newOwners = OverlayOwners().apply { attach() }
                 val view = ComposeView(activity).apply {
+                    // The lifecycle is driven manually by onResume/onPause, so
+                    // disposal must follow view detachment, not lifecycle end.
                     setViewCompositionStrategy(
-                        ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
+                        ViewCompositionStrategy.DisposeOnDetachedFromWindow
                     )
                     setContent {
                         ZalithLauncherTheme {
@@ -148,14 +155,24 @@ private fun ZalithControls() {
         }
     }
     if (!playing) return
-    val layout = remember {
+    val layoutFile = ControlSettings.controlLayout.getValue()
+    val layout = remember(layoutFile) {
         runCatching {
-            val file = File(
-                PathManager.DIR_CONTROL_LAYOUTS,
-                ControlSettings.controlLayout.getValue()
-            )
+            val file = File(PathManager.DIR_CONTROL_LAYOUTS, layoutFile)
             if (file.isFile) ObservableControlLayout(loadLayoutFromFileUncheck(file)) else null
         }.getOrNull()
+    }
+    if (layout == null) {
+        // Sanity marker: proves the overlay composes (layout missing/empty).
+        Box(
+            modifier = Modifier
+                .padding(12.dp)
+                .size(48.dp)
+                .background(androidx.compose.ui.graphics.Color.Magenta)
+        ) {
+            Text(text = "ZL")
+        }
+        return
     }
     ControlBoxLayout(
         modifier = Modifier.fillMaxSize(),
