@@ -83,6 +83,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                 view.setViewTreeLifecycleOwner(newOwners)
                 view.setViewTreeViewModelStoreOwner(newOwners)
                 view.setViewTreeSavedStateRegistryOwner(newOwners)
+                val decor = activity.window.decorView
                 activity.addContentView(
                     view,
                     ViewGroup.LayoutParams(
@@ -92,11 +93,23 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                 )
                 // NativeActivity may never drive attach/measure for views
                 // added after creation; ComposeView only starts composing on
-                // attach, so poke the whole subtree explicitly.
+                // attach, so measure and lay out explicitly against the decor.
+                val wSpec = android.view.View.MeasureSpec.makeMeasureSpec(
+                    decor.width.coerceAtLeast(1), android.view.View.MeasureSpec.EXACTLY
+                )
+                val hSpec = android.view.View.MeasureSpec.makeMeasureSpec(
+                    decor.height.coerceAtLeast(1), android.view.View.MeasureSpec.EXACTLY
+                )
+                view.measure(wSpec, hSpec)
+                view.layout(0, 0, decor.width, decor.height)
                 view.requestLayout()
                 view.invalidate()
-                activity.window.decorView.requestLayout()
-                activity.window.decorView.invalidate()
+                decor.requestLayout()
+                decor.invalidate()
+                android.util.Log.i(
+                    "ZerythControls",
+                    "attached added: parent=${view.parent != null} size=${view.width}x${view.height}"
+                )
                 host = view
                 owners = newOwners
             }
@@ -162,8 +175,12 @@ private fun ZalithControls() {
     // whenever one is open; only active gameplay gets the overlay.
     var playing by remember { mutableStateOf(StarlingActivity.isZerythPlaying()) }
     LaunchedEffect(Unit) {
+        var ticks = 0
         while (true) {
             playing = StarlingActivity.isZerythPlaying()
+            if (ticks++ % 4 == 0) {
+                android.util.Log.i("ZerythControls", "poll playing=$playing")
+            }
             delay(250)
         }
     }
