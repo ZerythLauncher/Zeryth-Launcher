@@ -22,6 +22,7 @@ the patched JNI surface below.
 | Hub state flags (android.rs) | `TOUCH_RELOAD_REQUESTED`, `EDITOR_REQUESTED`, `HUB_OPEN`, custom-input queue + accessors | same `finish_and_exit` anchor |
 | JNI (android_lib.rs) | `nativeReloadTouch`, `nativeOpenHubEditor`, `nativeSetZerythHubOpen`, `nativeSendCustomInput` | onStorage anchor chain |
 | Request consumption | touch reload (+ graphics reload), editor open, custom-input dispatch — at the touch-event site **and** per-frame at `mobile_frame` start | `mobile_controls/mod.rs` `hub_before` line; `mobile_frame` signature + `mobile_init()` call |
+| First-run card | Choice card (Launcher/Game) removed; pending onboarding completed with open_directly=true | `onboarding.rs` `Self { onboarding: pending.then_some(...)` construction |
 | No-pause while hub open | `pause_if_inactive` gains `&& !zeryth_hub_open()`; flag cleared in the `Focused(true)` handler (atomic with `focus_lost=None`) | `pointer_capture.rs` `pauseOnLostFocus` line; `game_client.rs` `focus_lost` assignment |
 
 Launcher-side counterparts (in this repo, review on update):

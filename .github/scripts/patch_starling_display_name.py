@@ -248,6 +248,39 @@ if "sunrise_client::android::open_zeryth_hub()" not in _hub_text:
     _hub_toggle.write_text(_hub_text, encoding="utf-8")
     print(f"patch: {_hub_toggle.relative_to(ROOT)}: hub button redirected")
 
+# First-run choice card removed: it offered "Launcher", an entry into the
+# engine's own launcher UI. ZL2 hosts the launcher, so the engine always
+# opens the game directly; the pending onboarding state is completed here.
+_onboarding = CRATES / "sunrise-client-gameplay/src/game/starling/setup/onboarding.rs"
+_onboarding_text = _onboarding.read_text(encoding="utf-8")
+if "the first-run choice card is removed" not in _onboarding_text:
+    _onb_anchor = (
+        "        Self {\n"
+        "            onboarding: pending.then_some(Onboarding {\n"
+    )
+    if _onboarding_text.count(_onb_anchor) != 1:
+        raise SystemExit(f"patch: onboarding construction anchor not unique/found in {_onboarding} (pin drift?)")
+    _onboarding.write_text(
+        _onboarding_text.replace(
+            _onb_anchor,
+            "        // Zeryth: the first-run choice card is removed (it exposed\n"
+            "        // the engine launcher); the game always opens directly.\n"
+            "        let pending = if pending {\n"
+            "            config.open_directly = true;\n"
+            "            config.onboarding = OnboardingState::Complete;\n"
+            "            if let Err(error) = config.save(&home) {\n"
+            "                log::warn!(\"Starling: could not save first-run setup: {error}\");\n"
+            "            }\n"
+            "            false\n"
+            "        } else {\n"
+            "            false\n"
+            "        };\n" + _onb_anchor,
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {_onboarding.relative_to(ROOT)}: first-run choice card removed")
+
 # Missing session file is not an error: the launcher passes
 # --session-file zeryth-session.json, the engine deletes it after reading,
 # and a later re-parse of the same args then fails with os error 2, which
