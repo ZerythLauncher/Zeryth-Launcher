@@ -1,13 +1,20 @@
 package io.github.juanluci.starling
 
+import android.graphics.PixelFormat
+import android.os.Build
 import android.util.Log
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,11 +22,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableStateSetOf
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
@@ -55,6 +67,11 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
 
     private var host: ComposeView? = null
     private var owners: OverlayOwners? = null
+    /** The panel window's layout params, kept for touchable toggling. */
+    private var windowParams: WindowManager.LayoutParams? = null
+    /** A panel add is posted but not done yet (the decor has no window token). */
+    private var pendingAdd = false
+    private var pendingRunnable: Runnable? = null
     /** The activity wants the overlay resumed; applied once the view is attached. */
     private var wantResumed = false
 
@@ -73,7 +90,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
             return
         }
         Log.i("ZerythControls", "sync show=true")
-        if (host != null) return
+        if (host != null || pendingAdd) return
         val newOwners = OverlayOwners().apply { attach() }
         val view = ComposeView(activity).apply {
             // The lifecycle is driven manually by onResume/onPause, so
@@ -83,7 +100,16 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
             )
             setContent {
                 ZalithLauncherTheme {
-                    ZalithControls()
+                    ZalithControls(
+                        onPlayingChanged = { touchable -> setTouchable(touchable) },
+                        onOpenHub = {
+                            try {
+                                activity.openZerythHub()
+                            } catch (t: Throwable) {
+                                Log.w("ZerythControls", "hub launch failed: ${t.message}")
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -92,34 +118,73 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
         view.setViewTreeLifecycleOwner(newOwners)
         view.setViewTreeViewModelStoreOwner(newOwners)
         view.setViewTreeSavedStateRegistryOwner(newOwners)
+        pendingAdd = true
+        scheduleAdd(view, newOwners)
+    }
+
+    /**
+     * The panel is a sub-window of the activity's window, so its token only
+     * exists once the decor is attached. onResume runs before that on first
+     * launch (ActivityThread.handleResumeActivity), so wait for the token.
+     */
+    private fun scheduleAdd(view: ComposeView, newOwners: OverlayOwners) {
+        val decor = activity.window.decorView
+        val attempt = object : Runnable {
+            override fun run() {
+                if (!pendingAdd) return
+                if (decor.windowToken == null) {
+                    Log.w("ZerythControls", "decor not attached yet; reposting panel add")
+                    decor.postDelayed(this, 16)
+                    return
+                }
+                pendingRunnable = null
+                addPanel(view, newOwners)
+            }
+        }
+        pendingRunnable = attempt
+        decor.post(attempt)
+    }
+
+    private fun addPanel(view: ComposeView, newOwners: OverlayOwners) {
+        val touchable = StarlingActivity.isZerythPlaying()
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                or (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            token = activity.window.decorView.windowToken
+            gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                setFitInsetsTypes(0)
+            }
+        }
         try {
-            // No measure/layout here: onResume runs before the decor is added
-            // to the window on first launch (ActivityThread.handleResumeActivity),
-            // and ComposeView's windowRecomposer requires isAttachedToWindow.
-            // addContentView requests layout; ViewRootImpl measures the
-            // MATCH_PARENT child once the decor is attached.
-            activity.addContentView(
-                view,
-                ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            )
+            activity.windowManager.addView(view, params)
         } catch (t: Throwable) {
-            Log.e("ZerythControls", "addContentView failed", t)
-            (view.parent as? ViewGroup)?.removeView(view)
+            Log.e("ZerythControls", "panel add failed", t)
+            pendingAdd = false
             newOwners.detach()
             return
         }
+        pendingAdd = false
         host = view
         owners = newOwners
+        windowParams = params
         Log.i(
             "ZerythControls",
-            "added: attached=${view.isAttachedToWindow} parent=${view.parent != null}"
+            "panel added: attached=${view.isAttachedToWindow} touchable=$touchable"
         )
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
-                Log.i("ZerythControls", "attached: parent=${v.parent != null} size=${v.width}x${v.height}")
+                Log.i("ZerythControls", "attached: size=${v.width}x${v.height}")
                 v.removeOnAttachStateChangeListener(this)
             }
 
@@ -136,17 +201,50 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                 }
             }
         })
-        if (view.isAttachedToWindow) {
-            Log.i("ZerythControls", "attached added: parent=${view.parent != null} size=${view.width}x${view.height}")
+        // resume() may have run while the add was still pending (the owners
+        // are kept at CREATED until the view is attached).
+        resume()
+    }
+
+    /** Enables or disables touch delivery to the panel, on the UI thread. */
+    fun setTouchable(touchable: Boolean) {
+        val view = host ?: return
+        val params = windowParams ?: return
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            view.post { setTouchable(touchable) }
+            return
         }
+        val flags = params.flags
+        val next = if (touchable) {
+            flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        } else {
+            flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        if (next == flags) return
+        params.flags = next
+        try {
+            activity.windowManager.updateViewLayout(view, params)
+        } catch (t: Throwable) {
+            Log.e("ZerythControls", "updateViewLayout failed", t)
+            return
+        }
+        Log.i("ZerythControls", "touchable=$touchable")
     }
 
     private fun removeHost() {
         wantResumed = false
+        pendingAdd = false
+        pendingRunnable?.let { activity.window.decorView.removeCallbacks(it) }
+        pendingRunnable = null
         host?.let { view ->
-            (view.parent as? ViewGroup)?.removeView(view)
+            try {
+                activity.windowManager.removeViewImmediate(view)
+            } catch (t: Throwable) {
+                Log.w("ZerythControls", "panel remove failed: ${t.message}")
+            }
         }
         host = null
+        windowParams = null
         owners?.detach()
         owners = null
     }
@@ -176,7 +274,9 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
 
     fun pause() {
         wantResumed = false
-        owners?.pause()
+        // The hub (or any other activity) sits above the game: drop the panel
+        // while paused; onResume re-adds it from the marker.
+        removeHost()
     }
 
     fun destroy() = sync(false)
@@ -220,7 +320,10 @@ private class OverlayOwners :
 
 /** The active ZL2 control layout, drawn over the game. */
 @Composable
-private fun ZalithControls() {
+private fun ZalithControls(
+    onPlayingChanged: (Boolean) -> Unit,
+    onOpenHub: () -> Unit
+) {
     // Touches belong to the engine's own screens (pause, inventory, title)
     // whenever one is open; only active gameplay gets the overlay.
     var playing by remember { mutableStateOf(StarlingActivity.isZerythPlaying()) }
@@ -228,19 +331,115 @@ private fun ZalithControls() {
         var ticks = 0
         while (true) {
             playing = StarlingActivity.isZerythPlaying()
+            onPlayingChanged(playing)
             if (ticks++ % 4 == 0) {
-                android.util.Log.i("ZerythControls", "poll playing=$playing")
+                Log.i("ZerythControls", "poll playing=$playing")
             }
             delay(250)
         }
     }
-    if (!playing) return
-    android.util.Log.i("ZerythControls", "composing (playing)")
+    val occupiedPointers = remember { mutableStateSetOf<PointerId>() }
+    val moveOnlyPointers = remember { mutableStateSetOf<PointerId>() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    var lookPointer: PointerId? = null
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Final)
+                        event.changes.forEach { change ->
+                            if (!change.pressed) {
+                                if (lookPointer == change.id) lookPointer = null
+                                return@forEach
+                            }
+                            if (!change.positionChanged() || change.isConsumed) {
+                                return@forEach
+                            }
+                            // A control owns this pointer unless it only marked
+                            // it as move-only (the ZL2 look-area case).
+                            if (occupiedPointers.contains(change.id)
+                                && !moveOnlyPointers.contains(change.id)
+                            ) {
+                                return@forEach
+                            }
+                            val current = lookPointer
+                            if (current != null && current != change.id) {
+                                return@forEach
+                            }
+                            lookPointer = change.id
+                            val delta = change.positionChange()
+                            val width = size.width.toFloat()
+                            val height = size.height.toFloat()
+                            if (width > 0f && height > 0f) {
+                                // mobile_touch's controls.update returns look
+                                // deltas as fractions of the drawable surface;
+                                // send the same units (no pixel conversion).
+                                StarlingActivity.sendTouchLook(
+                                    delta.x / width,
+                                    delta.y / height
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+    ) {
+        if (playing) {
+            ZalithControlsLayer(occupiedPointers, moveOnlyPointers)
+        }
+        // Hub entry: the engine's own hub button is suppressed while the
+        // marker is on, so the overlay has to offer the way back.
+        Button(
+            onClick = onOpenHub,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+                .height(36.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+        ) {
+            Text("Hub")
+        }
+        // TEMPORARY device-test marker, drawn above every branch: a magenta
+        // square at the top-start corner with no pointer input. If it is not
+        // on screen, the ComposeView itself is not composited (the game's
+        // native surface owns the window), not the control layout.
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+                .size(40.dp)
+                .background(androidx.compose.ui.graphics.Color.Magenta)
+        )
+    }
+}
+
+@Composable
+private fun ZalithControlsLayer(
+    occupiedPointers: MutableSet<PointerId>,
+    moveOnlyPointers: MutableSet<PointerId>
+) {
+    Log.i("ZerythControls", "composing (playing)")
     val layoutFileName = ControlSettings.controlLayout.getValue()
     val layout = remember(layoutFileName) {
         runCatching {
             val file = File(PathManager.DIR_CONTROL_LAYOUTS, layoutFileName)
-            if (file.isFile) ObservableControlLayout(loadLayoutFromFile(file)) else null
+            if (!file.isFile) {
+                android.util.Log.w("ZerythControls", "layout file missing: $layoutFileName")
+                return@runCatching null
+            }
+            val observable = ObservableControlLayout(loadLayoutFromFile(file))
+            val layers = observable.layers.value
+            val widgetCount = layers.sumOf { layer ->
+                layer.normalButtons.value.size +
+                    layer.textBoxes.value.size +
+                    layer.joystickButtons.value.size
+            }
+            android.util.Log.i(
+                "ZerythControls",
+                "layout loaded: ${file.name} layers=${layers.size} widgets=$widgetCount"
+            )
+            observable
         }.onFailure {
             android.util.Log.w("ZerythControls", "layout load failed: ${it.message}")
         }.getOrNull()
@@ -257,8 +456,6 @@ private fun ZalithControls() {
         }
         return
     }
-    val occupiedPointers = remember { mutableStateSetOf<PointerId>() }
-    val moveOnlyPointers = remember { mutableStateSetOf<PointerId>() }
     ControlBoxLayout(
         modifier = Modifier.fillMaxSize(),
         observedLayout = layout,
@@ -270,7 +467,11 @@ private fun ZalithControls() {
             occupiedPointers.remove(it)
             moveOnlyPointers.remove(it)
         },
-        isCursorGrabbing = false,
+        // Gameplay semantics as in GameScreen (`isGrabbing = cursorMode ==
+        // CURSOR_DISABLED`): the overlay only composes while the engine is
+        // playing, i.e. the pointer is captured. false would hide every
+        // IN_GAME layer/widget and show IN_MENU ones.
+        isCursorGrabbing = true,
         isDark = isLauncherInDarkTheme()
     ) { }
 }

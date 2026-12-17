@@ -554,6 +554,42 @@ if "consume hub requests per frame" not in _mobile_text:
         "            self.android_sync_pointer();\n"
         "            self.android_custom_token_tap(&token);\n"
         "        }\n"
+        # The separate controls window owns every touch while it is touchable,
+        # so the engine's touch site never runs: held tokens must be drained
+        # here too, and the playing/marker flags refreshed per frame.
+        "        for (token, down) in sunrise_client::android::take_custom_input_states() {\n"
+        "            self.android_custom_token_edge(&token, down);\n"
+        "        }\n"
+        # Look drags forwarded by the launcher overlay: normalized fractions
+        # of the drawable surface, the units controls.update returns
+        # (android_controls.rs: \"Coordinates are fractions of the drawable
+        # surface\"). Apply exactly as mobile_touch does at
+        # mobile_controls/mod.rs:675-702.
+        "        for [dx, dy] in sunrise_client::android::take_touch_look() {\n"
+        "            if self.client.screen == Screen::Playing {\n"
+        "                let [w, h] = self.touch_size();\n"
+        "                let turn = sunrise_client::android_controls::camera_delta_with_mouse(\n"
+        "                    [dx, dy],\n"
+        "                    w,\n"
+        "                    h,\n"
+        "                    &self.client.mobile.controls.settings,\n"
+        "                    self.client.settings.sensitivity as f32,\n"
+        "                    self.client.settings.invert_x,\n"
+        "                    self.client.settings.invert_y,\n"
+        "                    1.0,\n"
+        "                );\n"
+        "                if turn != [0., 0.] {\n"
+        "                    self.client.tutorial.mouse(turn[0] as f64, turn[1] as f64);\n"
+        "                    self.turn_player(turn[0] as f64 / 0.15, turn[1] as f64 / 0.15);\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        "        sunrise_client::android_controls::set_zeryth_controls(\n"
+        "            Self::game_dir().join(\"zeryth-controls.json\").is_file(),\n"
+        "        );\n"
+        "        sunrise_client::android::set_zeryth_playing(\n"
+        "            self.client.screen == Screen::Playing,\n"
+        "        );\n"
     ).replace("self.", _recv + ".")
     _mobile.write_text(
         _mobile_text[: _fm.end()] + _block + _mobile_text[_fm.end() :],
@@ -709,6 +745,63 @@ if "nativeZerythPlaying" not in _android_lib_text:
     )
     _android_lib.write_text(_android_lib_text.replace(_anchor, _anchor + _jni_playing, 1), encoding="utf-8")
     print(f"patch: {_android_lib.relative_to(ROOT)}: nativeZerythPlaying inserted")
+
+# Look forwarding (method B v2): the ZL2 controls overlay runs in its own
+# window and owns every touch while it is touchable, so unoccupied/move-only
+# pointer drags are forwarded as normalized look deltas and applied by the
+# game loop, exactly like mobile_touch's touch look.
+_android_text = _android_rs.read_text(encoding="utf-8")
+if "TOUCH_LOOK" not in _android_text:
+    _anchor = "pub fn finish_and_exit() -> ! {"
+    if _anchor not in _android_text:
+        raise SystemExit(f"patch: anchor not found in {_android_rs} (pin drift?)")
+    _look_fns = (
+        "/// Zeryth integration: look drags from the ZL2 controls overlay,\n"
+        "/// as fractions of the drawable surface (the units controls.update\n"
+        "/// returns). Capped so a stuck producer cannot grow it without bound.\n"
+        "pub static TOUCH_LOOK: std::sync::Mutex<Vec<[f32; 2]>> =\n"
+        "    std::sync::Mutex::new(Vec::new());\n\n"
+        "pub fn push_touch_look(dx: f32, dy: f32) {\n"
+        "    if !(dx.is_finite() && dy.is_finite()) {\n"
+        "        return;\n"
+        "    }\n"
+        "    if let Ok(mut queue) = TOUCH_LOOK.lock() {\n"
+        "        if queue.len() < 64 {\n"
+        "            queue.push([dx, dy]);\n"
+        "        }\n"
+        "    }\n"
+        "}\n\n"
+        "pub fn take_touch_look() -> Vec<[f32; 2]> {\n"
+        "    TOUCH_LOOK\n"
+        "        .lock()\n"
+        "        .map(|mut queue| std::mem::take(&mut *queue))\n"
+        "        .unwrap_or_default()\n"
+        "}\n\n"
+    )
+    _android_rs.write_text(_android_text.replace(_anchor, _look_fns + _anchor, 1), encoding="utf-8")
+    print(f"patch: {_android_rs.relative_to(ROOT)}: touch look queue inserted")
+
+_android_lib_text = _android_lib.read_text(encoding="utf-8")
+if "nativeTouchLook" not in _android_lib_text:
+    _anchor = (
+        "    jni::sys::jboolean::from(sunrise_client::android::zeryth_playing())\n"
+        "}"
+    )
+    if _android_lib_text.count(_anchor) != 1:
+        raise SystemExit(f"patch: touch look JNI anchor not unique/found in {_android_lib} (pin drift?)")
+    _jni_look = (
+        "\n\n#[unsafe(no_mangle)]\n"
+        "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeTouchLook(\n"
+        "    _env: jni::JNIEnv,\n"
+        "    _class: jni::objects::JClass,\n"
+        "    dx: jni::sys::jfloat,\n"
+        "    dy: jni::sys::jfloat,\n"
+        ") {\n"
+        "    sunrise_client::android::push_touch_look(dx, dy);\n"
+        "}"
+    )
+    _android_lib.write_text(_android_lib_text.replace(_anchor, _anchor + _jni_look, 1), encoding="utf-8")
+    print(f"patch: {_android_lib.relative_to(ROOT)}: nativeTouchLook inserted")
 
 # Language files: values only, keys untouched, credits keep attribution.
 lang_roots = [CRATES / "starling-platform/assets/lang"]

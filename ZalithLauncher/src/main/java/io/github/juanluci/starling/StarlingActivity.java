@@ -211,6 +211,20 @@ public class StarlingActivity extends NativeActivity {
         }
     }
 
+    /** Zeryth integration: a look drag from the ZL2 controls overlay, as
+     *  fractions of the drawable surface (the units the engine's touch
+     *  controls use). */
+    public static native void nativeTouchLook(float dx, float dy);
+
+    public static void sendTouchLook(float dx, float dy) {
+        try {
+            nativeTouchLook(dx, dy);
+        } catch (UnsatisfiedLinkError e) {
+            android.util.Log.w("ZerythControls", "nativeTouchLook missing", e);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private ZerythControlsOverlay zerythControls;
 
     /** Android took back the pointer the game had captured (android_lib.rs). */
