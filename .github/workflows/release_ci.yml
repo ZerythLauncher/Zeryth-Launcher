@@ -13,6 +13,8 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       variant: Release
+      # Releases ship every ABI; push CI keeps the fast arm64-only matrix.
+      architectures: '["all", "arm", "arm64", "x86", "x86_64"]'
     secrets:
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
       STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}

@@ -12,6 +12,11 @@ on:
         type: boolean
         default: true
         description: Build Starling engine libs from source (patched display name, rustc pinned 1.99.1, jniLibs cached) instead of extracting the SHA-256-verified official release libs
+      architectures:
+        required: false
+        type: string
+        default: '["arm64"]'
+        description: JSON array of the build matrix architectures (e.g. '["all", "arm", "arm64", "x86", "x86_64"]'); releases pass the full matrix, push CI stays arm64-only for speed
     secrets:
       KEY_PASSWORD:
         required: false
@@ -30,8 +35,9 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # TEMP: arm64-only for faster testing. Re-enable ["all", "arm", "x86", "x86_64"] on request.
-        arch: ["arm64"]
+        # Push CI stays arm64-only for speed; releases pass the full matrix
+        # through the `architectures` input (release_ci.yml).
+        arch: ${{ fromJSON(inputs.architectures) }}
       fail-fast: false
 
     env:
@@ -103,8 +109,12 @@ jobs:
         id: engine-lib-cache
         uses: actions/cache@v4
         with:
-          path: ZalithLauncher/src/main/jniLibs/arm64-v8a
-          key: engine-libs-starling-v0.9.3-${{ hashFiles('.github/workflows/build.yml', '.github/scripts/patch_starling_display_name.py', '.github/scripts/collect_engine_dylibs.py') }}
+          # Per-arch key and the whole jniLibs tree: each matrix job caches
+          # exactly the ABIs it built, so one arch can never restore another
+          # arch's libs (the old arm64-only key/path did when the full matrix
+          # ran).
+          path: ZalithLauncher/src/main/jniLibs
+          key: engine-libs-starling-v0.9.3-${{ matrix.arch }}-${{ hashFiles('.github/workflows/build.yml', '.github/scripts/patch_starling_display_name.py', '.github/scripts/collect_engine_dylibs.py') }}
 
       - name: Checkout Starling engine source (pinned v0.9.3, Sunrise)
         if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
