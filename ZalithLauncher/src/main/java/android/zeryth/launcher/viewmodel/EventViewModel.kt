@@ -86,8 +86,10 @@ class EventViewModel : ViewModel() {
             /** 快速启动游戏并进入存档 */
             data class PlaySave(val version: Version, val saveName: String): Launch
         }
-        /** 检查更新 */
-        data object CheckUpdate : Event
+        /** 检查更新（About 按钮请求 GitHub 最新正式版，启动检查保持镜像源） */
+        data class CheckUpdate(
+            val source: UpdateCheckSource = UpdateCheckSource.MIRRORED_JSON
+        ) : Event
         /** 查看当月赞助者 */
         data object ShowSponsors : Event
         /** 在浏览器访问链接 */

@@ -231,7 +231,13 @@ private fun NavigationUI(
                         settingsScreenKey = settingsScreenKey,
                         mainScreenKey = mainScreenKey,
                         checkUpdate = {
-                            eventViewModel.sendEvent(EventViewModel.Event.CheckUpdate)
+                            // The About button checks the latest stable GitHub
+                            // release; the startup check keeps the mirror.
+                            eventViewModel.sendEvent(
+                                EventViewModel.Event.CheckUpdate(
+                                    android.zeryth.launcher.viewmodel.UpdateCheckSource.GITHUB_LATEST
+                                )
+                            )
                         },
                         onViewSponsors = {
                             eventViewModel.sendEvent(EventViewModel.Event.ShowSponsors)

@@ -274,7 +274,7 @@ class MainActivity : BaseAppCompatActivity() {
                         }
                     }
                     is EventViewModel.Event.CheckUpdate -> {
-                        checkUpdate()
+                        checkUpdate(event.source)
                     }
                     is EventViewModel.Event.ShowSponsors -> {
                         sponsorsViewModel.openDialog()
@@ -602,10 +602,14 @@ class MainActivity : BaseAppCompatActivity() {
     /**
      * 检查启动器更新
      */
-    private fun checkUpdate() {
+    private fun checkUpdate(
+        source: android.zeryth.launcher.viewmodel.UpdateCheckSource =
+            android.zeryth.launcher.viewmodel.UpdateCheckSource.MIRRORED_JSON
+    ) {
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val success = launcherUpgradeViewModel.checkManually(
+                    source = source,
                     onInProgress = {
                         withContext(Dispatchers.Main) {
                             Toast.makeText(this@MainActivity, getString(R.string.generic_in_progress), Toast.LENGTH_SHORT).show()
