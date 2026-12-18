@@ -40,6 +40,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
@@ -127,8 +128,11 @@ fun FloatingBall(
                             awaitPointerEventScope {
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    // Only the down: consuming moves would
+                                    // starve the ball's own drag detector, and
+                                    // the up must stay free for its tap check.
                                     event.changes.forEach { change ->
-                                        if (change.pressed) change.consume()
+                                        if (change.changedToDown()) change.consume()
                                     }
                                 }
                             }

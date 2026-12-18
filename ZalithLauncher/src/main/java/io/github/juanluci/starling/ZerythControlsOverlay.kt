@@ -33,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
@@ -420,35 +419,58 @@ private fun ZalithControls(
     }
     val occupiedPointers = remember { mutableStateSetOf<PointerId>() }
     val moveOnlyPointers = remember { mutableStateSetOf<PointerId>() }
+    // The mouse layer leaves composition when MCPE is selected; drop any
+    // pointer bookkeeping it left so the next ZL2 session starts clean.
+    LaunchedEffect(zerythEnabled) {
+        if (!zerythEnabled) {
+            occupiedPointers.clear()
+            moveOnlyPointers.clear()
+        }
+    }
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(Unit) {
-                fun forward(change: PointerInputChange, action: Int) {
+                fun forwardAt(id: PointerId, action: Int, position: Offset) {
                     val width = size.width
                     val height = size.height
                     if (width > 0 && height > 0) {
                         StarlingActivity.sendTouchEvent(
                             action,
-                            change.id.value.toInt(),
-                            change.position.x / width,
-                            change.position.y / height
+                            id.value.toInt(),
+                            position.x / width,
+                            position.y / height
                         )
                     }
                 }
                 awaitPointerEventScope {
                     // Pointers whose down was not taken by a ZL2 control are
                     // replayed in full; controls that consume the event opt
-                    // out, the rest keeps flowing to the engine.
-                    val tracked = mutableSetOf<PointerId>()
+                    // out, the rest keeps flowing to the engine. The last
+                    // position is kept so a scheme switch can release them.
+                    val tracked = mutableMapOf<PointerId, Offset>()
+                    var wasZerythEnabled = currentZerythEnabled
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Final)
+                        if (wasZerythEnabled && !currentZerythEnabled) {
+                            // ZL2 -> MCPE: release the replayed pointers once,
+                            // then keep forwarding MCPE touches normally.
+                            tracked.forEach { (id, position) ->
+                                forwardAt(id, StarlingActivity.TOUCH_ACTION_UP, position)
+                            }
+                            tracked.clear()
+                        }
+                        wasZerythEnabled = currentZerythEnabled
                         event.changes.forEach { change ->
                             if (currentHubOpen) {
                                 // The hub owns input: finish any replayed
                                 // pointer and forward nothing under it.
-                                if (tracked.remove(change.id)) {
-                                    forward(change, StarlingActivity.TOUCH_ACTION_UP)
+                                if (tracked.remove(change.id) != null) {
+                                    forwardAt(
+                                        change.id,
+                                        StarlingActivity.TOUCH_ACTION_UP,
+                                        change.position
+                                    )
                                 }
                                 return@forEach
                             }
@@ -461,19 +483,32 @@ private fun ZalithControls(
                                     (occupiedPointers.contains(change.id)
                                         || moveOnlyPointers.contains(change.id))
                                 if (!change.isConsumed && !mouseOwned) {
-                                    tracked.add(change.id)
-                                    forward(change, StarlingActivity.TOUCH_ACTION_DOWN)
+                                    tracked[change.id] = change.position
+                                    forwardAt(
+                                        change.id,
+                                        StarlingActivity.TOUCH_ACTION_DOWN,
+                                        change.position
+                                    )
                                 }
                                 return@forEach
                             }
-                            if (change.id !in tracked) return@forEach
+                            if (!tracked.containsKey(change.id)) return@forEach
                             if (!change.pressed) {
-                                forward(change, StarlingActivity.TOUCH_ACTION_UP)
+                                forwardAt(
+                                    change.id,
+                                    StarlingActivity.TOUCH_ACTION_UP,
+                                    change.position
+                                )
                                 tracked.remove(change.id)
                                 return@forEach
                             }
+                            tracked[change.id] = change.position
                             if (change.positionChanged()) {
-                                forward(change, StarlingActivity.TOUCH_ACTION_MOVE)
+                                forwardAt(
+                                    change.id,
+                                    StarlingActivity.TOUCH_ACTION_MOVE,
+                                    change.position
+                                )
                             }
                         }
                     }
@@ -635,7 +670,6 @@ private fun MouseControlLayout(
     val heldToken = remember { mutableStateOf<String?>(null) }
     // The visible-mode cursor, as the pointer layer reports it.
     var cursorPosition by remember { mutableStateOf(Offset.Zero) }
-    val enableMouseClick = ControlSettings.enableMouseClick.state
     val slideMode = ControlSettings.mouseControlMode.state == MouseControlMode.SLIDE
     // The pointer the mouse layer claimed, and the cursor-driven synthetic
     // touch sent for a touchpad drag (menus). CURSOR_TOUCH_ID never collides
@@ -651,6 +685,20 @@ private fun MouseControlLayout(
         StarlingActivity.sendTouchEvent(
             action,
             CURSOR_TOUCH_ID,
+            position.x / width,
+            position.y / height
+        )
+    }
+
+    // A pure cursor move (no button): replays as CursorMoved in the engine so
+    // menu buttons highlight on hover as with a desktop mouse.
+    fun sendCursorMove(position: Offset) {
+        val width = screenSize.width
+        val height = screenSize.height
+        if (width <= 0 || height <= 0) return
+        StarlingActivity.sendTouchEvent(
+            StarlingActivity.TOUCH_ACTION_CURSOR_MOVE,
+            0,
             position.x / width,
             position.y / height
         )
@@ -735,10 +783,12 @@ private fun MouseControlLayout(
         onPointerMove = { position ->
             cursorPosition = position
             lastCursor.value = position
-            // Touchpad drag in menus: hold a synthetic touch at the cursor
-            // while the finger drags (SLIDE + Touchpad Mode only; in Tap mode
-            // the cursor is the finger and a tap clicks once).
-            if (!isCursorGrabbing && !hubOpen && enableMouseClick && slideMode
+            // Hover: menus highlight under the cursor like a desktop mouse.
+            sendCursorMove(position)
+            // Tap mode (CLICK) is direct finger interaction, like MCPE tap:
+            // replay the finger as a held touch while it drags. Swipe mode
+            // (SLIDE) stays a mouse: drags move the cursor only.
+            if (!isCursorGrabbing && !hubOpen && !slideMode
                 && cursorPointer.value != null
             ) {
                 if (cursorDragging.value) {
@@ -751,8 +801,12 @@ private fun MouseControlLayout(
         },
         onTap = { position ->
             if (!hubOpen) {
-                endCursorDrag()
-                sendSyntheticTap(position, screenSize)
+                if (cursorDragging.value) {
+                    sendCursor(StarlingActivity.TOUCH_ACTION_UP, position)
+                    cursorDragging.value = false
+                } else {
+                    sendSyntheticTap(position, screenSize)
+                }
             }
         },
         onLongPress = { holdToken(longPressAction) },

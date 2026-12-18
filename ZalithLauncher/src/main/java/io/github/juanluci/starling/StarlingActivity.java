@@ -229,6 +229,8 @@ public class StarlingActivity extends NativeActivity {
     public static final int TOUCH_ACTION_DOWN = 0;
     public static final int TOUCH_ACTION_MOVE = 1;
     public static final int TOUCH_ACTION_UP = 2;
+    /** Not a touch: moves the engine's mouse cursor (menu hover). */
+    public static final int TOUCH_ACTION_CURSOR_MOVE = 3;
 
     /** Zeryth integration: replay one touch pointer event into the engine's
      *  real touch entry (x/y are fractions of the drawable surface). */
