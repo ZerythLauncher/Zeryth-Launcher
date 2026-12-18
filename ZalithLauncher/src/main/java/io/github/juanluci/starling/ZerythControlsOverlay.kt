@@ -110,7 +110,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     /** Shows or removes the overlay to match `show`, on the UI thread. */
     fun sync(show: Boolean, routedGameHome: File? = null) {
         gameHome = routedGameHome
-        setZerythEnabled(enabled(routedGameHome))
+        updateZerythEnabled(enabled(routedGameHome))
         if (!show) {
             removeHost()
             return
@@ -255,7 +255,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
      * drawing both control sets, and reload the touch settings.
      */
     private fun handleSchemeChanged(scheme: String) {
-        setZerythEnabled(scheme != "mcpe")
+        updateZerythEnabled(scheme != "mcpe")
         // The engine re-reads the marker every frame; reload the touch
         // settings so MCPE controls reflect sunrise-touch.json right away.
         StarlingActivity.requestTouchReload()
@@ -265,7 +265,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     private fun handleSchemePolled(enabledNow: Boolean) {
         if (zerythEnabled != enabledNow) {
             Log.i("ZerythControls", "scheme changed externally: zeryth=$enabledNow")
-            setZerythEnabled(enabledNow)
+            updateZerythEnabled(enabledNow)
             StarlingActivity.requestTouchReload()
         }
     }
@@ -276,7 +276,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
      * (stale pointer/touch state after a round trip is otherwise invisible).
      * The in-panel hub closes on that switch; the ball position persists.
      */
-    private fun setZerythEnabled(enabled: Boolean) {
+    private fun updateZerythEnabled(enabled: Boolean) {
         val was = zerythEnabled
         if (was == enabled) return
         zerythEnabled = enabled
