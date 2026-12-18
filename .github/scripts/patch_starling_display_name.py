@@ -528,19 +528,25 @@ if "zeryth_hub_open" not in _pointer_text:
 # the touch Mode, which would alter tap/hotbar semantics.
 _touch_cross = CRATES / "sunrise-client-gameplay/src/game/starling/touch/mod.rs"
 _touch_cross_text = _touch_cross.read_text(encoding="utf-8")
-if "zeryth_controls()" not in _touch_cross_text:
-    _anchor = "    pub(super) fn touch_hides_crosshair(&self) -> bool {\n"
-    if _touch_cross_text.count(_anchor) != 1:
+if "ZL2 always shows the crosshair" not in _touch_cross_text:
+    import re as _re
+
+    # Staging (--widen) turns pub(super) into pub, so match the signature
+    # regardless of its visibility (as the mobile_draw regex above does).
+    _cross_re = _re.compile(
+        r"(?m)^[ \t]*(?:pub(?:\([^)\n]*\))?[ \t]+)?fn touch_hides_crosshair\(&self\) -> bool \{\n"
+    )
+    _cross_matches = list(_cross_re.finditer(_touch_cross_text))
+    if len(_cross_matches) != 1:
         raise SystemExit(f"patch: touch_hides_crosshair anchor not unique/found in {_touch_cross} (pin drift?)")
+    _cm = _cross_matches[0]
     _touch_cross.write_text(
-        _touch_cross_text.replace(
-            _anchor,
-            _anchor
-            + "        if sunrise_client::android_controls::zeryth_controls() {\n"
-            "            return false;\n"
-            "        }\n",
-            1,
-        ),
+        _touch_cross_text[: _cm.end()]
+        + "        // ZL2 always shows the crosshair.\n"
+        "        if sunrise_client::android_controls::zeryth_controls() {\n"
+        "            return false;\n"
+        "        }\n"
+        + _touch_cross_text[_cm.end() :],
         encoding="utf-8",
     )
     print(f"patch: {_touch_cross.relative_to(ROOT)}: ZL2 crosshair draw forced")
