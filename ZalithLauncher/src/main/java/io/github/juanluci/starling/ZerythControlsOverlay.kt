@@ -281,9 +281,6 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
         if (was == enabled) return
         zerythEnabled = enabled
         Log.i("ZerythControls", "scheme zeryth=$enabled (was $was)")
-        // ZL2 draws a crosshair: enter in crosshair mode and restore the
-        // player's MCPE mode when leaving.
-        applyZerythMode(enabled)
         if (!was && enabled && host != null) {
             activity.window.decorView.post {
                 if (!zerythEnabled || host == null) return@post
@@ -292,39 +289,6 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                 removeHost()
                 sync(true, gameHome)
             }
-        }
-    }
-
-    /**
-     * ZL2 uses a crosshair: save the MCPE mode on entry, write crosshair, and
-     * restore it on return. The engine reloads the file from the reload flag.
-     */
-    private fun applyZerythMode(enabled: Boolean) {
-        val home = gameHome ?: return
-        val prefs = activity.getSharedPreferences(
-            "zeryth_controls",
-            android.content.Context.MODE_PRIVATE
-        )
-        runCatching {
-            val touch = android.zeryth.launcher.game.rustengine.RustContentStore
-                .readTouchConfig(home)
-            if (enabled) {
-                if (!prefs.contains("mode_before_zl2")) {
-                    prefs.edit()
-                        .putString("mode_before_zl2", touch.optString("mode", "crosshair"))
-                        .apply()
-                }
-                touch.put("mode", "crosshair")
-            } else {
-                val saved = prefs.getString("mode_before_zl2", null) ?: return@runCatching
-                touch.put("mode", saved)
-                prefs.edit().remove("mode_before_zl2").apply()
-            }
-            android.zeryth.launcher.game.rustengine.RustContentStore
-                .writeTouchConfig(home, touch)
-            StarlingActivity.requestTouchReload()
-        }.onFailure {
-            Log.w("ZerythControls", "mode switch failed: ${it.message}")
         }
     }
 
@@ -467,6 +431,8 @@ private fun ZalithControls(
     val currentZerythEnabled by rememberUpdatedState(zerythEnabled)
     val clickMode = ControlSettings.mouseControlMode.state == MouseControlMode.CLICK
     val currentClickMode by rememberUpdatedState(clickMode)
+    val hideMouse = ControlSettings.hideMouse.state
+    val currentHideMouse by rememberUpdatedState(hideMouse)
     var fps by remember { mutableStateOf<Int?>(null) }
     var fpsHistory by remember { mutableStateOf<List<Int>>(emptyList()) }
     LaunchedEffect(Unit) {
@@ -601,10 +567,13 @@ private fun ZalithControls(
                             continue
                         }
                         event.changes.forEach { change ->
-                            if (currentClickMode) {
+                            if (currentClickMode && !currentHideMouse) {
                                 // Tap mode is MCPE-like: keep the finger a
                                 // plain touch (the observer replays it) while
                                 // the mouse layer follows it with the cursor.
+                                // With the virtual mouse hidden there is no
+                                // mouse layer to follow it, so leave the touch
+                                // alone (it is replayed directly).
                                 if (change.changedToDown()) {
                                     clickFingers.add(change.id)
                                     moveOnlyPointers.add(change.id)
@@ -745,6 +714,12 @@ private fun ZalithControlsLayer(
         hideLayerWhen = HideLayerWhen.None,
         isDark = isLauncherInDarkTheme()
     ) {
+        val hideMouse = ControlSettings.hideMouse.state
+        val slideMode = ControlSettings.mouseControlMode.state == MouseControlMode.SLIDE
+        // Hide Virtual Mouse only governs Click/Tap mode; Swipe always shows
+        // the cursor (vanilla hideMouseInClickMode). Without the layer the
+        // raw finger is replayed directly (MCPE-like) and no cursor appears.
+        if (isCursorGrabbing || slideMode || !hideMouse) {
         // The same mouse/pointer layer GameScreen adds as ControlBoxLayout's
         // trailing content, in menus too (cursor visible) and in gameplay
         // (cursor hidden, captured look/tap). It owns empty-area pointers, so
@@ -761,6 +736,7 @@ private fun ZalithControlsLayer(
                 moveOnlyPointers.remove(it)
             }
         )
+        }
     }
 }
 
