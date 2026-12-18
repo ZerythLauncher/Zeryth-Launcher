@@ -83,6 +83,10 @@ class RustHubOverlayActivity : ComponentActivity() {
                         },
                         submitError = {
                             errorMessage = it.message.toAndroidString(applicationContext)
+                        },
+                        onForceClose = {
+                            StarlingActivity.finishCurrentGame()
+                            finish()
                         }
                     )
                 }

@@ -4,8 +4,11 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Tab
+import android.zeryth.launcher.setting.ControlSettings
 import android.zeryth.launcher.setting.GameUiSettings
 import android.zeryth.launcher.setting.enums.FpsDisplayMode
+import android.zeryth.launcher.setting.enums.MouseControlMode
+import android.zeryth.launcher.setting.enums.MouseTouchBlockMode
 import android.zeryth.launcher.setting.unit.floatRange
 import android.zeryth.launcher.ui.theme.cardTitleColor
 import android.zeryth.launcher.ui.components.DualMenuSubscreen
@@ -14,6 +17,7 @@ import android.zeryth.launcher.ui.components.MenuSliderLayout
 import android.zeryth.launcher.ui.components.MenuState
 import android.zeryth.launcher.ui.components.MenuSwitchButton
 import android.zeryth.launcher.ui.components.MenuTextButton
+import android.zeryth.launcher.ui.screens.game.elements.ForceCloseOperation
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -103,12 +107,16 @@ fun RustHubContent(
     gameHome: File,
     onClose: () -> Unit,
     onCustomize: () -> Unit,
-    submitError: (ErrorViewModel.ThrowableMessage) -> Unit
+    submitError: (ErrorViewModel.ThrowableMessage) -> Unit,
+    menuState: MenuState = MenuState.SHOW,
+    onSchemeChanged: (String) -> Unit = {},
+    onForceClose: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) }
     var showCustomPicker by remember { mutableStateOf(false) }
+    var forceCloseState by remember { mutableStateOf<ForceCloseOperation>(ForceCloseOperation.None) }
 
     var touch by remember { mutableStateOf(RustContentStore.readTouchConfig(gameHome)) }
     var touchTick by remember { mutableIntStateOf(0) }
@@ -195,7 +203,7 @@ fun RustHubContent(
     // Vanilla hub shell (DualMenuSubscreen + tab row + pager); the Rust
     // options are hosted in the same Menu* primitives the Java game uses.
     DualMenuSubscreen(
-        state = MenuState.SHOW,
+        state = menuState,
         closeScreen = onClose,
         leftMenuContent = {
             val pagerState = rememberPagerState(pageCount = { HUB_TABS.size })
@@ -256,6 +264,7 @@ fun RustHubContent(
                                         }
                                         controlScheme = v
                                         putTouch { put("control_style", "mcpe") }
+                                        onSchemeChanged(v)
                                     },
                                     getItemText = { s ->
                                         if (s == "zalith") "Zalith Controls (ZL2/ZL1)"
@@ -397,6 +406,78 @@ fun RustHubContent(
                                     onValueChangeFinished = { v ->
                                         putTouch { put("virtual_mouse_pointer_scale", v / 100.0) }
                                     }
+                                )
+                                // Vanilla Java mouse layer settings (the same
+                                // ControlSettings the Java game's hub edits).
+                                // They only drive our panel mouse under ZL2.
+                                val javaMouseEnabled = !engineControlsEnabled
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.settings_control_mouse_hide_title),
+                                    switch = ControlSettings.hideMouse.state,
+                                    onSwitch = { ControlSettings.hideMouse.save(it) },
+                                    enabled = javaMouseEnabled &&
+                                        ControlSettings.mouseControlMode.state ==
+                                        MouseControlMode.CLICK
+                                )
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.settings_control_mouse_enable_click_title),
+                                    switch = ControlSettings.enableMouseClick.state,
+                                    onSwitch = { ControlSettings.enableMouseClick.save(it) },
+                                    enabled = javaMouseEnabled &&
+                                        ControlSettings.mouseControlMode.state ==
+                                        MouseControlMode.SLIDE
+                                )
+                                MenuListLayout(
+                                    title = stringResource(R.string.settings_control_mouse_control_mode_title),
+                                    items = MouseControlMode.entries,
+                                    currentItem = ControlSettings.mouseControlMode.state,
+                                    onItemChange = { ControlSettings.mouseControlMode.save(it) },
+                                    getItemText = { stringResource(it.nameRes) },
+                                    enabled = javaMouseEnabled
+                                )
+                                MenuListLayout(
+                                    title = stringResource(R.string.settings_control_mouse_block_touch_title),
+                                    items = MouseTouchBlockMode.entries,
+                                    currentItem = ControlSettings.mouseTouchBlockMode.state,
+                                    onItemChange = { ControlSettings.mouseTouchBlockMode.save(it) },
+                                    getItemText = { stringResource(it.nameRes) },
+                                    enabled = javaMouseEnabled
+                                )
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.settings_control_mouse_size_title),
+                                    value = ControlSettings.mouseSize.state,
+                                    valueRange = ControlSettings.mouseSize.floatRange,
+                                    suffix = "Dp",
+                                    enabled = javaMouseEnabled,
+                                    onValueChange = { ControlSettings.mouseSize.updateState(it) },
+                                    onValueChangeFinished = { ControlSettings.mouseSize.save(it) }
+                                )
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.settings_control_mouse_sensitivity_title),
+                                    value = ControlSettings.cursorSensitivity.state,
+                                    valueRange = ControlSettings.cursorSensitivity.floatRange,
+                                    suffix = "%",
+                                    enabled = javaMouseEnabled,
+                                    onValueChange = { ControlSettings.cursorSensitivity.updateState(it) },
+                                    onValueChangeFinished = { ControlSettings.cursorSensitivity.save(it) }
+                                )
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.settings_control_mouse_capture_sensitivity_title),
+                                    value = ControlSettings.mouseCaptureSensitivity.state,
+                                    valueRange = ControlSettings.mouseCaptureSensitivity.floatRange,
+                                    suffix = "%",
+                                    enabled = javaMouseEnabled,
+                                    onValueChange = { ControlSettings.mouseCaptureSensitivity.updateState(it) },
+                                    onValueChangeFinished = { ControlSettings.mouseCaptureSensitivity.save(it) }
+                                )
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.settings_control_mouse_long_press_delay_title),
+                                    value = ControlSettings.mouseLongPressDelay.state,
+                                    valueRange = ControlSettings.mouseLongPressDelay.floatRange,
+                                    suffix = "ms",
+                                    enabled = javaMouseEnabled,
+                                    onValueChange = { ControlSettings.mouseLongPressDelay.updateState(it) },
+                                    onValueChangeFinished = { ControlSettings.mouseLongPressDelay.save(it) }
                                 )
                             }
                             // Touch controls: layout, HUD and button set.
@@ -638,17 +719,9 @@ fun RustHubContent(
                         putGraphics("resolutionScale", v.toString())
                     }
                 )
-                MenuListLayout(
-                    title = stringResource(R.string.rust_settings_resolution_scale),
-                    items = listOf(50, 65, 75, 85, 100),
-                    currentItem = (graphics["resolutionScale"]?.toIntOrNull() ?: 100)
-                        .coerceIn(25, 200),
-                    onItemChange = { putGraphics("resolutionScale", it.toString()) },
-                    getItemText = { "$it%" }
-                )
                 MenuTextButton(
                     text = stringResource(R.string.rust_hub_force_kill),
-                    onClick = { android.os.Process.killProcess(android.os.Process.myPid()) }
+                    onClick = { forceCloseState = ForceCloseOperation.Show }
                 )
                 MenuTextButton(
                     text = stringResource(R.string.rust_hub_open_logs),
@@ -722,6 +795,14 @@ fun RustHubContent(
                 )
             }
         }
+    )
+
+    // The vanilla Force Close confirmation (same dialog GameScreen uses).
+    ForceCloseOperation(
+        operation = forceCloseState,
+        onChange = { forceCloseState = it },
+        onForceClose = onForceClose,
+        text = stringResource(R.string.game_menu_option_force_close_text)
     )
 
     if (showCustomPicker) {

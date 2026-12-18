@@ -259,6 +259,23 @@ public class StarlingActivity extends NativeActivity {
 
     private ZerythControlsOverlay zerythControls;
 
+    /** The running game activity, for hub overlays that must close it (Force Close). */
+    private static java.lang.ref.WeakReference<StarlingActivity> currentInstance;
+
+    /** Force Close from an overlay: finish the game activity (which returns to the
+     *  launcher), never kill the process outright. */
+    public static void finishCurrentGame() {
+        final StarlingActivity game = currentInstance == null ? null : currentInstance.get();
+        if (game != null) {
+            game.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    game.finish();
+                }
+            });
+        }
+    }
+
     /** Android took back the pointer the game had captured (android_lib.rs). */
     private static native void onPointerCaptureLost();
 
@@ -346,6 +363,7 @@ public class StarlingActivity extends NativeActivity {
         // Before super.onCreate starts the game's thread, which reads it first thing.
         onStorage(sharedFolder(this));
         super.onCreate(savedInstanceState);
+        currentInstance = new java.lang.ref.WeakReference<>(this);
         displayPreferences = new DisplayPreferences(this);
         // Made here, on the UI thread: the game reads and writes it from its own.
         clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
@@ -669,6 +687,9 @@ public class StarlingActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        if (currentInstance != null && currentInstance.get() == this) {
+            currentInstance = null;
+        }
         if (zerythControls != null) {
             zerythControls.destroy();
             zerythControls = null;

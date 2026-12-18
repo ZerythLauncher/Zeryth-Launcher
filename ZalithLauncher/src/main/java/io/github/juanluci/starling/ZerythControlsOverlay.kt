@@ -1,6 +1,11 @@
 package io.github.juanluci.starling
 
+import android.zeryth.launcher.bridge.CURSOR_DISABLED
+import android.zeryth.launcher.bridge.CURSOR_ENABLED
 import android.zeryth.launcher.setting.GameUiSettings
+import android.zeryth.launcher.setting.enums.toAction
+import android.zeryth.launcher.ui.components.MenuState
+import android.zeryth.launcher.ui.control.mouse.SwitchableMouseLayout
 import android.zeryth.launcher.ui.screens.content.versions.RustHubContent
 import android.zeryth.launcher.ui.screens.game.elements.DraggableGameBall
 import android.zeryth.launcher.ui.toAndroidString
@@ -19,13 +24,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableStateSetOf
@@ -48,6 +57,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.movtery.inputmap.keycodes.LwjglGlfwKeycode
 import com.movtery.layer_controller.ControlBoxLayout
 import com.movtery.layer_controller.event.ClickEvent
 import com.movtery.layer_controller.event.EventHandler
@@ -340,6 +350,7 @@ private fun ZalithControls(
         }
     }
     val currentHubOpen by rememberUpdatedState(hubOpen)
+    val currentPlaying by rememberUpdatedState(playing)
     var fps by remember { mutableStateOf<Int?>(null) }
     var fpsHistory by remember { mutableStateOf<List<Int>>(emptyList()) }
     LaunchedEffect(Unit) {
@@ -388,7 +399,12 @@ private fun ZalithControls(
                             if (change.changedToDown()) {
                                 val occupied = occupiedPointers.contains(change.id)
                                     && !moveOnlyPointers.contains(change.id)
-                                if (!change.isConsumed && !occupied) {
+                                // In gameplay a move-only pointer (look area)
+                                // belongs to the mouse layer, which forwards it
+                                // as a look delta.
+                                val mouseLook = currentPlaying
+                                    && moveOnlyPointers.contains(change.id)
+                                if (!change.isConsumed && !occupied && !mouseLook) {
                                     tracked.add(change.id)
                                     forward(change, StarlingActivity.TOUCH_ACTION_DOWN)
                                 }
@@ -408,18 +424,41 @@ private fun ZalithControls(
                 }
             }
     ) {
+        val density = LocalDensity.current
+        val screenSize = IntSize(
+            with(density) { maxWidth.toPx() }.toInt(),
+            with(density) { maxHeight.toPx() }.toInt()
+        )
         ZalithControlsLayer(
             occupiedPointers = occupiedPointers,
             moveOnlyPointers = moveOnlyPointers,
             isCursorGrabbing = playing && !hubOpen,
-            dispatchEvents = !hubOpen
+            dispatchEvents = !hubOpen,
+            screenSize = screenSize
         )
-        if (hubOpen && gameHome != null) {
+        if (gameHome != null) {
+            // Always composed while the panel lives (like the vanilla hub in
+            // GameScreen) so DualMenuSubscreen can animate SHOW/HIDE and the
+            // tab state survives closing.
             RustHubContent(
                 gameHome = gameHome,
                 onClose = onCloseHub,
                 onCustomize = onCustomize,
-                submitError = onSubmitError
+                submitError = onSubmitError,
+                menuState = if (hubOpen) MenuState.SHOW else MenuState.HIDE,
+                onSchemeChanged = { scheme ->
+                    if (scheme == "mcpe") {
+                        // The engine re-enables its MCPE controls from the
+                        // marker every frame; drop the panel so both control
+                        // sets never coexist, and reload the touch settings.
+                        activity.window.decorView.post {
+                            hubOpen = false
+                            removeHost()
+                            StarlingActivity.requestTouchReload()
+                        }
+                    }
+                },
+                onForceClose = { activity.finish() }
             )
         }
         if (GameUiSettings.showMenuBall.state) {
@@ -446,7 +485,8 @@ private fun ZalithControlsLayer(
     occupiedPointers: MutableSet<PointerId>,
     moveOnlyPointers: MutableSet<PointerId>,
     isCursorGrabbing: Boolean,
-    dispatchEvents: Boolean
+    dispatchEvents: Boolean,
+    screenSize: IntSize
 ) {
     Log.i("ZerythControls", "composing (playing=$isCursorGrabbing)")
     val layoutFileName = ControlSettings.controlLayout.getValue()
@@ -505,7 +545,143 @@ private fun ZalithControlsLayer(
         isCursorGrabbing = isCursorGrabbing,
         hideLayerWhen = HideLayerWhen.None,
         isDark = isLauncherInDarkTheme()
-    ) { }
+    ) {
+        if (isCursorGrabbing) {
+            // The same mouse/pointer layer GameScreen adds as ControlBoxLayout's
+            // trailing content. It owns empty-area pointers, so a swipe cannot
+            // press the buttons it crosses, and it turns captured drags into
+            // look deltas and taps into taps at the touched position.
+            MouseControlLayout(
+                screenSize = screenSize,
+                isMoveOnlyPointer = { moveOnlyPointers.contains(it) },
+                onOccupiedPointer = { occupiedPointers.add(it) },
+                onReleasePointer = {
+                    occupiedPointers.remove(it)
+                    moveOnlyPointers.remove(it)
+                }
+            )
+        }
+    }
+}
+
+/**
+ * The generic mouse layer: SwitchableMouseLayout without the Java-game
+ * wrapper. Captured tap/long-press follow the vanilla gesture settings.
+ */
+@Composable
+private fun MouseControlLayout(
+    screenSize: IntSize,
+    isMoveOnlyPointer: (PointerId) -> Boolean,
+    onOccupiedPointer: (PointerId) -> Unit,
+    onReleasePointer: (PointerId) -> Unit
+) {
+    // Vanilla reads these in composition (GameScreen.kt:1116-1118) and gates
+    // the captured gestures on gestureControl at callback time (:1129-1147).
+    val capturedSpeedFactor = ControlSettings.mouseCaptureSensitivity.state / 100f
+    val tapAction = ControlSettings.gestureTapMouseAction.state.toAction()
+    val longPressAction = ControlSettings.gestureLongPressMouseAction.state.toAction()
+    val heldToken = remember { mutableStateOf<String?>(null) }
+
+    // A long press held when the hub opens or the panel goes away must not
+    // leave a mouse button stuck down.
+    DisposableEffect(Unit) {
+        onDispose {
+            heldToken.value?.let { StarlingActivity.sendCustomInputState(it, false) }
+            heldToken.value = null
+        }
+    }
+
+    SwitchableMouseLayout(
+        modifier = Modifier.fillMaxSize(),
+        screenSize = screenSize,
+        // Only composed in pure gameplay, where the pointer is captured.
+        cursorMode = CURSOR_DISABLED,
+        // The panel is not focusable and the game window owns pointer
+        // capture; do not fight it from this sub-window.
+        requestPointerCapture = false,
+        onCapturedMove = { delta ->
+            val width = screenSize.width.toFloat()
+            val height = screenSize.height.toFloat()
+            if (width > 0f && height > 0f) {
+                StarlingActivity.sendTouchLook(
+                    delta.x * capturedSpeedFactor / width,
+                    delta.y * capturedSpeedFactor / height
+                )
+            }
+        },
+        onCapturedTap = { position ->
+            if (ControlSettings.gestureControl.flow.value) {
+                when (tapAction) {
+                    // Vanilla puts a mouse event at the cursor; a left tap is
+                    // replayed as a touch so hotbar/attack/use keep location.
+                    LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_LEFT.toInt() ->
+                        sendSyntheticTap(position, screenSize)
+
+                    LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_RIGHT.toInt() -> {
+                        StarlingActivity.sendCustomInputState("key.mouse.right", true)
+                        StarlingActivity.sendCustomInputState("key.mouse.right", false)
+                    }
+                }
+            }
+        },
+        onCapturedLongPress = {
+            if (ControlSettings.gestureControl.flow.value) {
+                val token = when (longPressAction) {
+                    LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_LEFT.toInt() -> "key.mouse.left"
+                    LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_RIGHT.toInt() -> "key.mouse.right"
+                    else -> null
+                }
+                if (token != null) {
+                    heldToken.value = token
+                    StarlingActivity.sendCustomInputState(token, true)
+                }
+            }
+        },
+        onCapturedLongPressEnd = {
+            heldToken.value?.let {
+                StarlingActivity.sendCustomInputState(it, false)
+                heldToken.value = null
+            }
+        },
+        onMouseScroll = { scroll -> sendScroll(scroll) },
+        onMouseButton = { button, pressed -> sendMouseButton(button, pressed) },
+        isMoveOnlyPointer = isMoveOnlyPointer,
+        onOccupiedPointer = onOccupiedPointer,
+        onReleasePointer = onReleasePointer,
+        enableScrollGesture = ControlSettings.gestureControl.state,
+        onScrollGesture = { scroll -> sendScroll(scroll) }
+    )
+}
+
+/** Replays a tap at [position] (px in the panel) through the engine touch entry. */
+private fun sendSyntheticTap(position: Offset, screenSize: IntSize) {
+    val width = screenSize.width
+    val height = screenSize.height
+    if (width <= 0 || height <= 0) return
+    val x = position.x / width
+    val y = position.y / height
+    // A dedicated id so the tap cannot collide with a live finger.
+    val id = 1001
+    StarlingActivity.sendTouchEvent(StarlingActivity.TOUCH_ACTION_DOWN, id, x, y)
+    StarlingActivity.sendTouchEvent(StarlingActivity.TOUCH_ACTION_UP, id, x, y)
+}
+
+private fun sendMouseButton(button: Int, pressed: Boolean) {
+    val token = when (button) {
+        0 -> "key.mouse.left"
+        1 -> "key.mouse.right"
+        2 -> "key.mouse.middle"
+        else -> return
+    }
+    StarlingActivity.sendCustomInputState(token, pressed)
+}
+
+private fun sendScroll(scroll: Offset) {
+    if (scroll.y == 0f) return
+    val token = if (scroll.y < 0f) "mouse.scroll.up" else "mouse.scroll.down"
+    repeat(kotlin.math.abs(scroll.y).toInt().coerceIn(1, 4)) {
+        StarlingActivity.sendCustomInput(token)
+    }
 }
 
 /** ZL2 control event -> engine token (held while the control is pressed). */
