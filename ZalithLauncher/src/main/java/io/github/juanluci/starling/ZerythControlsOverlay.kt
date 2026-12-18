@@ -3,6 +3,7 @@ package io.github.juanluci.starling
 import android.zeryth.launcher.bridge.CURSOR_DISABLED
 import android.zeryth.launcher.bridge.CURSOR_ENABLED
 import android.zeryth.launcher.setting.GameUiSettings
+import android.zeryth.launcher.setting.enums.MouseControlMode
 import android.zeryth.launcher.setting.enums.toAction
 import android.zeryth.launcher.ui.components.MenuState
 import android.zeryth.launcher.ui.control.mouse.SwitchableMouseLayout
@@ -89,6 +90,8 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     private var gameHome: File? = null
     /** Whether the in-panel hub is open (outside Compose so Back can close it). */
     private var hubOpen by mutableStateOf(false)
+    /** The ZL2 scheme is active (`zeryth-controls.json`): its layer + mouse only then. */
+    private var zerythEnabled by mutableStateOf(false)
 
     val isHubOpen: Boolean get() = hubOpen
 
@@ -107,6 +110,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     /** Shows or removes the overlay to match `show`, on the UI thread. */
     fun sync(show: Boolean, routedGameHome: File? = null) {
         gameHome = routedGameHome
+        zerythEnabled = enabled(routedGameHome)
         if (!show) {
             removeHost()
             return
@@ -125,6 +129,8 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                     ZalithControls(
                         gameHome = gameHome,
                         hubOpen = hubOpen,
+                        zerythEnabled = zerythEnabled,
+                        onSchemePolled = { handleSchemePolled(it) },
                         onToggleHub = { hubOpen = !hubOpen },
                         onCloseHub = { hubOpen = false },
                         onCustomize = {
@@ -249,10 +255,17 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
      * drawing both control sets, and reload the touch settings.
      */
     private fun handleSchemeChanged(scheme: String) {
-        if (scheme != "mcpe") return
-        activity.window.decorView.post {
-            hubOpen = false
-            removeHost()
+        zerythEnabled = scheme != "mcpe"
+        // The engine re-reads the marker every frame; reload the touch
+        // settings so MCPE controls reflect sunrise-touch.json right away.
+        StarlingActivity.requestTouchReload()
+    }
+
+    /** The marker changed outside the hub (launcher settings, hub activity). */
+    private fun handleSchemePolled(enabledNow: Boolean) {
+        if (zerythEnabled != enabledNow) {
+            zerythEnabled = enabledNow
+            Log.i("ZerythControls", "scheme changed externally: zeryth=$enabledNow")
             StarlingActivity.requestTouchReload()
         }
     }
@@ -353,6 +366,8 @@ private class OverlayOwners :
 private fun ZalithControls(
     gameHome: File?,
     hubOpen: Boolean,
+    zerythEnabled: Boolean,
+    onSchemePolled: (Boolean) -> Unit,
     onToggleHub: () -> Unit,
     onCloseHub: () -> Unit,
     onCustomize: () -> Unit,
@@ -369,14 +384,26 @@ private fun ZalithControls(
         var ticks = 0
         while (true) {
             playing = StarlingActivity.isZerythPlaying()
-            if (ticks++ % 4 == 0) {
+            if (ticks % 4 == 0) {
                 Log.i("ZerythControls", "poll playing=$playing")
+                // The marker can change outside this hub (launcher settings,
+                // the hub activity): follow it while the panel is alive.
+                val markerOn = gameHome?.let {
+                    File(it, ZerythControlsOverlay.MARKER).isFile
+                } == true
+                onSchemePolled(markerOn)
             }
+            ticks++
             delay(250)
         }
     }
+    // The engine's own H button is hidden while the ZL2 ball is shown.
+    LaunchedEffect(GameUiSettings.showMenuBall.state) {
+        StarlingActivity.setZerythBallVisible(GameUiSettings.showMenuBall.state)
+    }
     val currentHubOpen by rememberUpdatedState(hubOpen)
     val currentPlaying by rememberUpdatedState(playing)
+    val currentZerythEnabled by rememberUpdatedState(zerythEnabled)
     var fps by remember { mutableStateOf<Int?>(null) }
     var fpsHistory by remember { mutableStateOf<List<Int>>(emptyList()) }
     LaunchedEffect(Unit) {
@@ -423,14 +450,14 @@ private fun ZalithControls(
                                 return@forEach
                             }
                             if (change.changedToDown()) {
-                                val occupied = occupiedPointers.contains(change.id)
-                                    && !moveOnlyPointers.contains(change.id)
-                                // In gameplay a move-only pointer (look area)
-                                // belongs to the mouse layer, which forwards it
-                                // as a look delta.
-                                val mouseLook = currentPlaying
-                                    && moveOnlyPointers.contains(change.id)
-                                if (!change.isConsumed && !occupied && !mouseLook) {
+                                // While the ZL2 mouse layer is hosted (any
+                                // cursor mode, hub closed) pointers it owns -
+                                // occupied or marked move-only - are handled by
+                                // its own callbacks, never replayed here.
+                                val mouseOwned = currentZerythEnabled && !currentHubOpen &&
+                                    (occupiedPointers.contains(change.id)
+                                        || moveOnlyPointers.contains(change.id))
+                                if (!change.isConsumed && !mouseOwned) {
                                     tracked.add(change.id)
                                     forward(change, StarlingActivity.TOUCH_ACTION_DOWN)
                                 }
@@ -455,13 +482,16 @@ private fun ZalithControls(
             with(density) { maxWidth.toPx() }.toInt(),
             with(density) { maxHeight.toPx() }.toInt()
         )
-        ZalithControlsLayer(
-            occupiedPointers = occupiedPointers,
-            moveOnlyPointers = moveOnlyPointers,
-            isCursorGrabbing = playing && !hubOpen,
-            dispatchEvents = !hubOpen,
-            screenSize = screenSize
-        )
+        if (zerythEnabled) {
+            ZalithControlsLayer(
+                occupiedPointers = occupiedPointers,
+                moveOnlyPointers = moveOnlyPointers,
+                isCursorGrabbing = playing && !hubOpen,
+                dispatchEvents = !hubOpen,
+                hubOpen = hubOpen,
+                screenSize = screenSize
+            )
+        }
         if (gameHome != null) {
             // Always composed while the panel lives (like the vanilla hub in
             // GameScreen) so DualMenuSubscreen can animate SHOW/HIDE and the
@@ -489,6 +519,7 @@ private fun ZalithControls(
                 showMemory = GameUiSettings.showMemory.state,
                 opened = hubOpen,
                 alpha = GameUiSettings.menuBallOpacity.state / 100f,
+                consumeBehind = true,
                 onClick = onToggleHub
             )
         }
@@ -501,6 +532,7 @@ private fun ZalithControlsLayer(
     moveOnlyPointers: MutableSet<PointerId>,
     isCursorGrabbing: Boolean,
     dispatchEvents: Boolean,
+    hubOpen: Boolean,
     screenSize: IntSize
 ) {
     Log.i("ZerythControls", "composing (playing=$isCursorGrabbing)")
@@ -561,21 +593,21 @@ private fun ZalithControlsLayer(
         hideLayerWhen = HideLayerWhen.None,
         isDark = isLauncherInDarkTheme()
     ) {
-        if (isCursorGrabbing) {
-            // The same mouse/pointer layer GameScreen adds as ControlBoxLayout's
-            // trailing content. It owns empty-area pointers, so a swipe cannot
-            // press the buttons it crosses, and it turns captured drags into
-            // look deltas and taps into taps at the touched position.
-            MouseControlLayout(
-                screenSize = screenSize,
-                isMoveOnlyPointer = { moveOnlyPointers.contains(it) },
-                onOccupiedPointer = { occupiedPointers.add(it) },
-                onReleasePointer = {
-                    occupiedPointers.remove(it)
-                    moveOnlyPointers.remove(it)
-                }
-            )
-        }
+        // The same mouse/pointer layer GameScreen adds as ControlBoxLayout's
+        // trailing content, in menus too (cursor visible) and in gameplay
+        // (cursor hidden, captured look/tap). It owns empty-area pointers, so
+        // a swipe cannot press the buttons it crosses.
+        MouseControlLayout(
+            screenSize = screenSize,
+            isCursorGrabbing = isCursorGrabbing,
+            hubOpen = hubOpen,
+            isMoveOnlyPointer = { moveOnlyPointers.contains(it) },
+            onOccupiedPointer = { occupiedPointers.add(it) },
+            onReleasePointer = {
+                occupiedPointers.remove(it)
+                moveOnlyPointers.remove(it)
+            }
+        )
     }
 }
 
@@ -586,31 +618,86 @@ private fun ZalithControlsLayer(
 @Composable
 private fun MouseControlLayout(
     screenSize: IntSize,
+    isCursorGrabbing: Boolean,
+    hubOpen: Boolean,
     isMoveOnlyPointer: (PointerId) -> Boolean,
     onOccupiedPointer: (PointerId) -> Unit,
     onReleasePointer: (PointerId) -> Unit
 ) {
     // Vanilla reads these in composition (GameScreen.kt:1116-1118) and gates
-    // the captured gestures on gestureControl at callback time (:1129-1147).
+    // the gestures on gestureControl at callback time (:1129-1147).
     val capturedSpeedFactor = ControlSettings.mouseCaptureSensitivity.state / 100f
     val tapAction = ControlSettings.gestureTapMouseAction.state.toAction()
     val longPressAction = ControlSettings.gestureLongPressMouseAction.state.toAction()
     val heldToken = remember { mutableStateOf<String?>(null) }
+    // The visible-mode cursor, as the pointer layer reports it.
+    var cursorPosition by remember { mutableStateOf(Offset.Zero) }
+    val enableMouseClick = ControlSettings.enableMouseClick.state
+    val slideMode = ControlSettings.mouseControlMode.state == MouseControlMode.SLIDE
+    // The pointer the mouse layer claimed, and the cursor-driven synthetic
+    // touch sent for a touchpad drag (menus). CURSOR_TOUCH_ID never collides
+    // with a live finger's replayed id in practice.
+    val cursorPointer = remember { mutableStateOf<PointerId?>(null) }
+    val cursorDragging = remember { mutableStateOf(false) }
+    val lastCursor = remember { mutableStateOf(Offset.Zero) }
 
-    // A long press held when the hub opens or the panel goes away must not
-    // leave a mouse button stuck down.
+    fun sendCursor(action: Int, position: Offset) {
+        val width = screenSize.width
+        val height = screenSize.height
+        if (width <= 0 || height <= 0) return
+        StarlingActivity.sendTouchEvent(
+            action,
+            CURSOR_TOUCH_ID,
+            position.x / width,
+            position.y / height
+        )
+    }
+
+    fun endCursorDrag() {
+        if (cursorDragging.value) {
+            sendCursor(StarlingActivity.TOUCH_ACTION_UP, lastCursor.value)
+        }
+        cursorDragging.value = false
+    }
+
+    // Finish a cursor drag when the hub opens or the panel goes away: no
+    // synthetic pointer may stay down in the engine.
+    LaunchedEffect(hubOpen) {
+        if (hubOpen) endCursorDrag()
+    }
     DisposableEffect(Unit) {
-        onDispose {
-            heldToken.value?.let { StarlingActivity.sendCustomInputState(it, false) }
+        onDispose { endCursorDrag() }
+    }
+
+    fun holdToken(action: Int) {
+        if (!ControlSettings.gestureControl.flow.value) return
+        val token = when (action) {
+            LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_LEFT.toInt() -> "key.mouse.left"
+            LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_RIGHT.toInt() -> "key.mouse.right"
+            else -> null
+        } ?: return
+        heldToken.value = token
+        StarlingActivity.sendCustomInputState(token, true)
+    }
+
+    fun releaseToken() {
+        heldToken.value?.let {
+            StarlingActivity.sendCustomInputState(it, false)
             heldToken.value = null
         }
+    }
+
+    // A held button must not stay stuck when the hub opens or the panel goes.
+    DisposableEffect(Unit) {
+        onDispose { releaseToken() }
     }
 
     SwitchableMouseLayout(
         modifier = Modifier.fillMaxSize(),
         screenSize = screenSize,
-        // Only composed in pure gameplay, where the pointer is captured.
-        cursorMode = CURSOR_DISABLED,
+        // Captured look in pure gameplay, a visible cursor everywhere else
+        // (menus, hub, pause), as GameScreen's cursorMode does.
+        cursorMode = if (isCursorGrabbing) CURSOR_DISABLED else CURSOR_ENABLED,
         // The panel is not focusable and the game window owns pointer
         // capture; do not fight it from this sub-window.
         requestPointerCapture = false,
@@ -625,48 +712,69 @@ private fun MouseControlLayout(
             }
         },
         onCapturedTap = { position ->
-            if (ControlSettings.gestureControl.flow.value) {
-                when (tapAction) {
-                    // Vanilla puts a mouse event at the cursor; a left tap is
-                    // replayed as a touch so hotbar/attack/use keep location.
-                    LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_LEFT.toInt() ->
-                        sendSyntheticTap(position, screenSize)
+            when (tapAction) {
+                // Vanilla puts a mouse event at the cursor; a left tap is
+                // replayed as a touch so hotbar/attack/use keep location.
+                LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_LEFT.toInt() ->
+                    sendSyntheticTap(position, screenSize)
 
-                    LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_RIGHT.toInt() -> {
-                        StarlingActivity.sendCustomInputState("key.mouse.right", true)
-                        StarlingActivity.sendCustomInputState("key.mouse.right", false)
-                    }
+                LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_RIGHT.toInt() -> {
+                    StarlingActivity.sendCustomInputState("key.mouse.right", true)
+                    StarlingActivity.sendCustomInputState("key.mouse.right", false)
                 }
             }
         },
-        onCapturedLongPress = {
-            if (ControlSettings.gestureControl.flow.value) {
-                val token = when (longPressAction) {
-                    LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_LEFT.toInt() -> "key.mouse.left"
-                    LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_RIGHT.toInt() -> "key.mouse.right"
-                    else -> null
-                }
-                if (token != null) {
-                    heldToken.value = token
-                    StarlingActivity.sendCustomInputState(token, true)
+        onCapturedLongPress = { holdToken(longPressAction) },
+        onCapturedLongPressEnd = { releaseToken() },
+        // Visible cursor (menus): the finger drives a cursor; a tap clicks at
+        // the reported position. Taps under the hub are ignored so the hub
+        // cannot click the engine menu behind it.
+        onPointerMove = { position ->
+            cursorPosition = position
+            lastCursor.value = position
+            // Touchpad drag in menus: hold a synthetic touch at the cursor
+            // while the finger drags (SLIDE + Touchpad Mode only; in Tap mode
+            // the cursor is the finger and a tap clicks once).
+            if (!isCursorGrabbing && !hubOpen && enableMouseClick && slideMode
+                && cursorPointer.value != null
+            ) {
+                if (cursorDragging.value) {
+                    sendCursor(StarlingActivity.TOUCH_ACTION_MOVE, position)
+                } else {
+                    cursorDragging.value = true
+                    sendCursor(StarlingActivity.TOUCH_ACTION_DOWN, position)
                 }
             }
         },
-        onCapturedLongPressEnd = {
-            heldToken.value?.let {
-                StarlingActivity.sendCustomInputState(it, false)
-                heldToken.value = null
+        onTap = { position ->
+            if (!hubOpen) {
+                endCursorDrag()
+                sendSyntheticTap(position, screenSize)
             }
         },
+        onLongPress = { holdToken(longPressAction) },
+        onLongPressEnd = { releaseToken() },
         onMouseScroll = { scroll -> sendScroll(scroll) },
         onMouseButton = { button, pressed -> sendMouseButton(button, pressed) },
         isMoveOnlyPointer = isMoveOnlyPointer,
-        onOccupiedPointer = onOccupiedPointer,
-        onReleasePointer = onReleasePointer,
+        onOccupiedPointer = { id ->
+            if (!isCursorGrabbing) cursorPointer.value = id
+            onOccupiedPointer(id)
+        },
+        onReleasePointer = { id ->
+            if (cursorPointer.value == id) {
+                endCursorDrag()
+                cursorPointer.value = null
+            }
+            onReleasePointer(id)
+        },
         enableScrollGesture = ControlSettings.gestureControl.state,
         onScrollGesture = { scroll -> sendScroll(scroll) }
     )
 }
+
+/** Engine pointer id for the cursor-driven touchpad drag (not a live finger). */
+private const val CURSOR_TOUCH_ID = 2001
 
 /** Replays a tap at [position] (px in the panel) through the engine touch entry. */
 private fun sendSyntheticTap(position: Offset, screenSize: IntSize) {

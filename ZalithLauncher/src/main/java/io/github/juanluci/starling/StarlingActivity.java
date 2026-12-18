@@ -257,6 +257,16 @@ public class StarlingActivity extends NativeActivity {
         }
     }
 
+    /** Zeryth integration: hide the engine's H hub button while the ZL2 ball shows. */
+    public static native void nativeZerythBallVisible(boolean visible);
+
+    public static void setZerythBallVisible(boolean visible) {
+        try {
+            nativeZerythBallVisible(visible);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private ZerythControlsOverlay zerythControls;
 
     /** The running game activity, for hub overlays that must close it (Force Close). */
@@ -451,7 +461,9 @@ public class StarlingActivity extends NativeActivity {
                 zerythControls = new ZerythControlsOverlay(this);
             }
             File homeFile = home == null ? null : new File(home);
-            zerythControls.sync(ZerythControlsOverlay.Companion.enabled(homeFile), homeFile);
+            // The panel now hosts the ball and hub in both schemes; the ZL2
+            // layer inside it follows the marker on its own.
+            zerythControls.sync(homeFile != null, homeFile);
             zerythControls.resume();
         } catch (Throwable t) {
             // The controls are optional: a hosting failure must never take

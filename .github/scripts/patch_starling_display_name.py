@@ -277,6 +277,16 @@ if "fn zeryth_controls()" not in _controls_layout_text:
             "}\n\n"
             "pub fn zeryth_controls() -> bool {\n"
             "    ZERYTH_CONTROLS.load(std::sync::atomic::Ordering::SeqCst)\n"
+            "}\n\n"
+            "/// Zeryth: the launcher's floating ball replaces the engine's H hub\n"
+            "/// button; only that button is suppressed, not the other controls.\n"
+            "pub static ZERYTH_BALL: std::sync::atomic::AtomicBool =\n"
+            "    std::sync::atomic::AtomicBool::new(false);\n\n"
+            "pub fn set_zeryth_ball(on: bool) {\n"
+            "    ZERYTH_BALL.store(on, std::sync::atomic::Ordering::SeqCst);\n"
+            "}\n\n"
+            "pub fn zeryth_ball() -> bool {\n"
+            "    ZERYTH_BALL.load(std::sync::atomic::Ordering::SeqCst)\n"
             "}\n\n" + _style_anchor,
             1,
         ),
@@ -329,13 +339,55 @@ if "set_zeryth_controls," not in _controls_draw_text:
             _reexport_anchor,
             "pub use layout::{\n"
             "    Control, ControlStyle, JoystickMoveArea, JoystickStyle, Mode, Placement, PresetMeta, Settings,\n"
-            "    set_zeryth_controls, zeryth_controls,\n"
+            "    set_zeryth_ball, set_zeryth_controls, zeryth_ball, zeryth_controls,\n"
             "};\n",
             1,
         ),
         encoding="utf-8",
     )
     print(f"patch: {_controls_draw.relative_to(ROOT)}: zeryth controls re-exported")
+
+# The engine's H hub button is replaced by the launcher's floating ball:
+# suppress only that button's draw and hit-test while the ball is shown.
+_control_ui = CRATES / "sunrise-client/src/android_control_ui.rs"
+_control_ui_text = _control_ui.read_text(encoding="utf-8")
+if "zeryth_ball()" not in _control_ui_text:
+    _draw_anchor = (
+        "        if !settings.show_control_hub {\n"
+        "            return;\n"
+        "        }\n"
+    )
+    _touch_anchor = (
+        "        if !settings.show_control_hub {\n"
+        "            self.floating_menu = false;\n"
+        "            self.floating_drag = None;\n"
+        "            return None;\n"
+        "        }\n"
+    )
+    if _control_ui_text.count(_draw_anchor) != 1:
+        raise SystemExit(f"patch: floating menu draw anchor not unique/found in {_control_ui} (pin drift?)")
+    if _control_ui_text.count(_touch_anchor) != 1:
+        raise SystemExit(f"patch: floating menu touch anchor not unique/found in {_control_ui} (pin drift?)")
+    _control_ui_text = _control_ui_text.replace(
+        _draw_anchor,
+        _draw_anchor
+        + "        if crate::android_controls::zeryth_ball() {\n"
+        "            return;\n"
+        "        }\n",
+        1,
+    )
+    _control_ui_text = _control_ui_text.replace(
+        _touch_anchor,
+        _touch_anchor
+        + "        if crate::android_controls::zeryth_ball() {\n"
+        "            self.floating_menu = false;\n"
+        "            self.floating_drag = None;\n"
+        "            return None;\n"
+        "        }\n",
+        1,
+    )
+    _control_ui.write_text(_control_ui_text, encoding="utf-8")
+    print(f"patch: {_control_ui.relative_to(ROOT)}: engine H hub button suppressed")
 
 _controls_hud = CRATES / "sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs"
 _controls_hud_text = _controls_hud.read_text(encoding="utf-8")
@@ -952,6 +1004,27 @@ if "nativeZerythFps" not in _android_lib_text:
     )
     _android_lib.write_text(_android_lib_text.replace(_anchor, _anchor + _jni_fps, 1), encoding="utf-8")
     print(f"patch: {_android_lib.relative_to(ROOT)}: nativeZerythFps inserted")
+
+_android_lib_text = _android_lib.read_text(encoding="utf-8")
+if "nativeZerythBallVisible" not in _android_lib_text:
+    _anchor = (
+        "    sunrise_client::android::zeryth_fps()\n"
+        "}"
+    )
+    if _android_lib_text.count(_anchor) != 1:
+        raise SystemExit(f"patch: ball JNI anchor not unique/found in {_android_lib} (pin drift?)")
+    _jni_ball = (
+        "\n\n#[unsafe(no_mangle)]\n"
+        "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeZerythBallVisible(\n"
+        "    _env: jni::JNIEnv,\n"
+        "    _class: jni::objects::JClass,\n"
+        "    visible: jni::sys::jboolean,\n"
+        ") {\n"
+        "    sunrise_client::android_controls::set_zeryth_ball(visible != 0);\n"
+        "}"
+    )
+    _android_lib.write_text(_android_lib_text.replace(_anchor, _anchor + _jni_ball, 1), encoding="utf-8")
+    print(f"patch: {_android_lib.relative_to(ROOT)}: nativeZerythBallVisible inserted")
 
 # Language files: values only, keys untouched, credits keep attribution.
 lang_roots = [CRATES / "starling-platform/assets/lang"]

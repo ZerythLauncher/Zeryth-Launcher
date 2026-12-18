@@ -68,12 +68,14 @@ fun DraggableGameBall(
     showMemory: Boolean,
     opened: Boolean,
     alpha: Float = 1f,
+    consumeBehind: Boolean = false,
     onClick: () -> Unit = {}
 ) {
     FloatingBall(
         modifier = Modifier.focusProperties {
             canFocus = false
         },
+        consumeBehind = consumeBehind,
         position = position,
         onPositionChanged = onPositionChanged,
         onSavePos = onSavePos,

@@ -57,6 +57,8 @@ fun FloatingBall(
     onSavePos: () -> Unit = {},
     onClick: () -> Unit = {},
     alpha: Float = 1f,
+    /** Take the pointer at the Initial pass, before widgets under the ball. */
+    consumeBehind: Boolean = false,
     color: Color = Color.Black.copy(alpha = 0.25f),
     contentColor: Color = Color.White.copy(alpha = 0.95f),
     shape: Shape = MaterialTheme.shapes.medium,
@@ -117,6 +119,24 @@ fun FloatingBall(
                         renderPosition.y.roundToInt().coerceIn(0, maxY)
                     )
                 }
+                .then(
+                    if (consumeBehind) {
+                        // Before the controls layer's Initial pass: a ball
+                        // press must not reach the widgets or the engine.
+                        Modifier.pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    event.changes.forEach { change ->
+                                        if (change.pressed) change.consume()
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
