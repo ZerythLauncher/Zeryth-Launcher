@@ -235,6 +235,7 @@ class LauncherUpgradeViewModel: ViewModel() {
      * stable release exists yet: same outcome as up to date, not an error.
      */
     private suspend fun checkGitHubLatest(onIsLatest: suspend () -> Unit): Boolean {
+        var failed = false
         val release = withContext(Dispatchers.IO) {
             runCatching {
                 val connection = java.net.URL(GITHUB_LATEST_RELEASE)
@@ -244,6 +245,7 @@ class LauncherUpgradeViewModel: ViewModel() {
                 connection.connectTimeout = 10_000
                 connection.readTimeout = 10_000
                 val status = connection.responseCode
+                // 404: no stable release yet, not a failure.
                 if (status == 404) return@runCatching null
                 if (status !in 200..299) error("HTTP $status")
                 val text = connection.inputStream.bufferedReader().use { it.readText() }
@@ -251,9 +253,11 @@ class LauncherUpgradeViewModel: ViewModel() {
             }.getOrElse { e ->
                 if (e is CancellationException) throw e
                 Logger.warning(TAG, "GitHub release check failed", e)
-                return false
+                failed = true
+                null
             }
         }
+        if (failed) return false
         if (release == null) {
             Logger.info(TAG, "No stable GitHub release yet: treated as latest")
             onIsLatest()
