@@ -135,6 +135,11 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                             }
                             hubOpen = false
                         },
+                        // Qualified: apply's ComposeView receiver is in scope.
+                        onSchemeChanged = { scheme ->
+                            this@ZerythControlsOverlay.handleSchemeChanged(scheme)
+                        },
+                        onForceClose = { this@ZerythControlsOverlay.handleForceClose() },
                         onSubmitError = { message ->
                             val text = message.message.toAndroidString(activity)
                             android.widget.Toast
@@ -238,6 +243,25 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
         resume()
     }
 
+    /**
+     * Switching to MCPE inside the panel hub: the engine re-enables its own
+     * controls from the marker every frame, so drop the panel instead of
+     * drawing both control sets, and reload the touch settings.
+     */
+    private fun handleSchemeChanged(scheme: String) {
+        if (scheme != "mcpe") return
+        activity.window.decorView.post {
+            hubOpen = false
+            removeHost()
+            StarlingActivity.requestTouchReload()
+        }
+    }
+
+    /** Force Close from the panel: finish the game activity (it returns to the launcher). */
+    private fun handleForceClose() {
+        activity.finish()
+    }
+
     private fun removeHost() {
         wantResumed = false
         pendingAdd = false
@@ -332,6 +356,8 @@ private fun ZalithControls(
     onToggleHub: () -> Unit,
     onCloseHub: () -> Unit,
     onCustomize: () -> Unit,
+    onSchemeChanged: (String) -> Unit,
+    onForceClose: () -> Unit,
     onSubmitError: (android.zeryth.launcher.viewmodel.ErrorViewModel.ThrowableMessage) -> Unit
 ) {
     // Pure gameplay: the same predicate as the engine's custom-token ticking
@@ -446,19 +472,8 @@ private fun ZalithControls(
                 onCustomize = onCustomize,
                 submitError = onSubmitError,
                 menuState = if (hubOpen) MenuState.SHOW else MenuState.HIDE,
-                onSchemeChanged = { scheme ->
-                    if (scheme == "mcpe") {
-                        // The engine re-enables its MCPE controls from the
-                        // marker every frame; drop the panel so both control
-                        // sets never coexist, and reload the touch settings.
-                        activity.window.decorView.post {
-                            hubOpen = false
-                            removeHost()
-                            StarlingActivity.requestTouchReload()
-                        }
-                    }
-                },
-                onForceClose = { activity.finish() }
+                onSchemeChanged = onSchemeChanged,
+                onForceClose = onForceClose
             )
         }
         if (GameUiSettings.showMenuBall.state) {
