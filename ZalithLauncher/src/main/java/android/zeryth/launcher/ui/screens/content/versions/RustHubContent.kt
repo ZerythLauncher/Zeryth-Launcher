@@ -6,6 +6,8 @@ import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Tab
 import android.zeryth.launcher.setting.GameUiSettings
 import android.zeryth.launcher.setting.enums.FpsDisplayMode
+import android.zeryth.launcher.setting.unit.floatRange
+import android.zeryth.launcher.ui.theme.cardTitleColor
 import android.zeryth.launcher.ui.components.DualMenuSubscreen
 import android.zeryth.launcher.ui.components.MenuListLayout
 import android.zeryth.launcher.ui.components.MenuSliderLayout
