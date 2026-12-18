@@ -281,6 +281,9 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
         if (was == enabled) return
         zerythEnabled = enabled
         Log.i("ZerythControls", "scheme zeryth=$enabled (was $was)")
+        // ZL2 draws a crosshair: enter in crosshair mode and restore the
+        // player's MCPE mode when leaving.
+        applyZerythMode(enabled)
         if (!was && enabled && host != null) {
             activity.window.decorView.post {
                 if (!zerythEnabled || host == null) return@post
@@ -289,6 +292,39 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                 removeHost()
                 sync(true, gameHome)
             }
+        }
+    }
+
+    /**
+     * ZL2 uses a crosshair: save the MCPE mode on entry, write crosshair, and
+     * restore it on return. The engine reloads the file from the reload flag.
+     */
+    private fun applyZerythMode(enabled: Boolean) {
+        val home = gameHome ?: return
+        val prefs = activity.getSharedPreferences(
+            "zeryth_controls",
+            android.content.Context.MODE_PRIVATE
+        )
+        runCatching {
+            val touch = android.zeryth.launcher.game.rustengine.RustContentStore
+                .readTouchConfig(home)
+            if (enabled) {
+                if (!prefs.contains("mode_before_zl2")) {
+                    prefs.edit()
+                        .putString("mode_before_zl2", touch.optString("mode", "crosshair"))
+                        .apply()
+                }
+                touch.put("mode", "crosshair")
+            } else {
+                val saved = prefs.getString("mode_before_zl2", null) ?: return@runCatching
+                touch.put("mode", saved)
+                prefs.edit().remove("mode_before_zl2").apply()
+            }
+            android.zeryth.launcher.game.rustengine.RustContentStore
+                .writeTouchConfig(home, touch)
+            StarlingActivity.requestTouchReload()
+        }.onFailure {
+            Log.w("ZerythControls", "mode switch failed: ${it.message}")
         }
     }
 
@@ -429,6 +465,8 @@ private fun ZalithControls(
     val currentHubOpen by rememberUpdatedState(hubOpen)
     val currentPlaying by rememberUpdatedState(playing)
     val currentZerythEnabled by rememberUpdatedState(zerythEnabled)
+    val clickMode = ControlSettings.mouseControlMode.state == MouseControlMode.CLICK
+    val currentClickMode by rememberUpdatedState(clickMode)
     var fps by remember { mutableStateOf<Int?>(null) }
     var fpsHistory by remember { mutableStateOf<List<Int>>(emptyList()) }
     LaunchedEffect(Unit) {
@@ -507,7 +545,11 @@ private fun ZalithControls(
                                 // its own callbacks, never replayed here.
                                 val mouseOwned = currentZerythEnabled && !currentHubOpen &&
                                     (occupiedPointers.contains(change.id)
-                                        || moveOnlyPointers.contains(change.id))
+                                        // Tap mode is MCPE-like: move-only fingers
+                                        // are replayed (the mouse layer only
+                                        // follows them with the cursor).
+                                        || (moveOnlyPointers.contains(change.id)
+                                            && !currentClickMode))
                                 if (!change.isConsumed && !mouseOwned) {
                                     tracked[change.id] = change.position
                                     forwardAt(
@@ -548,22 +590,37 @@ private fun ZalithControls(
                     // ControlBoxLayout hit-tests) without consuming it, so the
                     // mouse layer still sees it.
                     val secondFingers = mutableSetOf<PointerId>()
+                    val clickFingers = mutableSetOf<PointerId>()
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (currentPlaying || currentHubOpen || cursorPointer.value == null) {
+                        if (currentPlaying || currentHubOpen) {
                             secondFingers.forEach { occupiedPointers.remove(it) }
                             secondFingers.clear()
+                            clickFingers.forEach { moveOnlyPointers.remove(it) }
+                            clickFingers.clear()
                             continue
                         }
                         event.changes.forEach { change ->
-                            if (change.changedToDown()) {
-                                val primary = cursorPointer.value
-                                if (primary != null && change.id != primary) {
-                                    secondFingers.add(change.id)
-                                    occupiedPointers.add(change.id)
+                            if (currentClickMode) {
+                                // Tap mode is MCPE-like: keep the finger a
+                                // plain touch (the observer replays it) while
+                                // the mouse layer follows it with the cursor.
+                                if (change.changedToDown()) {
+                                    clickFingers.add(change.id)
+                                    moveOnlyPointers.add(change.id)
+                                } else if (!change.pressed && clickFingers.remove(change.id)) {
+                                    moveOnlyPointers.remove(change.id)
                                 }
-                            } else if (!change.pressed && secondFingers.remove(change.id)) {
-                                occupiedPointers.remove(change.id)
+                            } else if (cursorPointer.value != null) {
+                                if (change.changedToDown()) {
+                                    val primary = cursorPointer.value
+                                    if (primary != null && change.id != primary) {
+                                        secondFingers.add(change.id)
+                                        occupiedPointers.add(change.id)
+                                    }
+                                } else if (!change.pressed && secondFingers.remove(change.id)) {
+                                    occupiedPointers.remove(change.id)
+                                }
                             }
                         }
                     }
@@ -729,7 +786,6 @@ private fun MouseControlLayout(
     val heldToken = remember { mutableStateOf<String?>(null) }
     // The visible-mode cursor, as the pointer layer reports it.
     var cursorPosition by remember { mutableStateOf(Offset.Zero) }
-    val slideMode = ControlSettings.mouseControlMode.state == MouseControlMode.SLIDE
     // The cursor-driven synthetic touch sent for a touchpad drag (menus).
     // CURSOR_TOUCH_ID never collides with a live finger's replayed id.
     val cursorDragging = remember { mutableStateOf(false) }
@@ -842,29 +898,12 @@ private fun MouseControlLayout(
             lastCursor.value = position
             // Hover: menus highlight under the cursor like a desktop mouse.
             sendCursorMove(position)
-            // Tap mode (CLICK) is direct finger interaction, like MCPE tap:
-            // replay the finger as a held touch while it drags. Swipe mode
-            // (SLIDE) stays a mouse: drags move the cursor only.
-            if (!isCursorGrabbing && !hubOpen && !slideMode
-                && cursorPointer.value != null
-            ) {
-                if (cursorDragging.value) {
-                    sendCursor(StarlingActivity.TOUCH_ACTION_MOVE, position)
-                } else {
-                    cursorDragging.value = true
-                    sendCursor(StarlingActivity.TOUCH_ACTION_DOWN, position)
-                }
-            }
         },
         onTap = { position ->
-            if (!hubOpen) {
-                if (cursorDragging.value) {
-                    sendCursor(StarlingActivity.TOUCH_ACTION_UP, position)
-                    cursorDragging.value = false
-                } else {
-                    sendSyntheticTap(position, screenSize)
-                }
-            }
+            // Swipe mode: the cursor is a mouse, a tap clicks once at it.
+            // Tap mode forwards the finger itself (see the Initial guard), so
+            // this is not reached there.
+            if (!hubOpen) sendSyntheticTap(position, screenSize)
         },
         onLongPress = { holdToken(longPressAction) },
         onLongPressEnd = { releaseToken() },

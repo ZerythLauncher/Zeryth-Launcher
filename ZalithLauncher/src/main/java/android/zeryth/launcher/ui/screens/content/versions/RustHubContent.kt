@@ -7,6 +7,7 @@ import androidx.compose.material3.Tab
 import android.zeryth.launcher.setting.ControlSettings
 import android.zeryth.launcher.setting.GameUiSettings
 import android.zeryth.launcher.setting.enums.FpsDisplayMode
+import android.zeryth.launcher.setting.enums.GestureActionType
 import android.zeryth.launcher.setting.enums.MouseControlMode
 import android.zeryth.launcher.setting.enums.MouseTouchBlockMode
 import android.zeryth.launcher.setting.unit.floatRange
@@ -153,6 +154,10 @@ fun RustHubContent(
                         message = android.zeryth.launcher.ui.androidText(it.message ?: "")
                     )) }
             }
+            // The engine reloads sunrise-touch.json from this flag: apply the
+            // change live (mode, sensitivities, layout) instead of waiting
+            // for a restart or the engine's own settings screen.
+            StarlingActivity.requestTouchReload()
         }
     }
 
@@ -478,6 +483,32 @@ fun RustHubContent(
                                     enabled = javaMouseEnabled,
                                     onValueChange = { ControlSettings.mouseLongPressDelay.updateState(it) },
                                     onValueChangeFinished = { ControlSettings.mouseLongPressDelay.save(it) }
+                                )
+                                // Gesture actions of the panel mouse layer;
+                                // they only exist under ZL2.
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.settings_control_gesture_control_title),
+                                    switch = ControlSettings.gestureControl.state,
+                                    onSwitch = { ControlSettings.gestureControl.save(it) },
+                                    enabled = !engineControlsEnabled
+                                )
+                                MenuListLayout(
+                                    title = stringResource(R.string.settings_control_gesture_tap_action_title),
+                                    items = GestureActionType.entries,
+                                    currentItem = ControlSettings.gestureTapMouseAction.state,
+                                    onItemChange = { ControlSettings.gestureTapMouseAction.save(it) },
+                                    getItemText = { stringResource(it.nameRes) },
+                                    enabled = !engineControlsEnabled &&
+                                        ControlSettings.gestureControl.state
+                                )
+                                MenuListLayout(
+                                    title = stringResource(R.string.settings_control_gesture_long_press_action_title),
+                                    items = GestureActionType.entries,
+                                    currentItem = ControlSettings.gestureLongPressMouseAction.state,
+                                    onItemChange = { ControlSettings.gestureLongPressMouseAction.save(it) },
+                                    getItemText = { stringResource(it.nameRes) },
+                                    enabled = !engineControlsEnabled &&
+                                        ControlSettings.gestureControl.state
                                 )
                             }
                             // Touch controls: layout, HUD and button set.
