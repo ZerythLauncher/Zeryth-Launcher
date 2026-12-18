@@ -1062,13 +1062,13 @@ fun RustSettingsScreen(
                                     checked = cfgBool("gpu_profile", false),
                                     onCheckedChange = { v -> putConfig { put("gpu_profile", v) } },
                                     title = stringResource(R.string.rust_settings_gpu_profile),
-                                    position = CardPosition.Middle
+                                    position = CardPosition.Top
                                 )
                                 SwitchSettingsCard(
                                     checked = cfgBool("experimental_leaf_culling", false),
                                     onCheckedChange = { v -> putConfig { put("experimental_leaf_culling", v) } },
                                     title = stringResource(R.string.rust_exp_leaf_culling),
-                                    position = CardPosition.Top
+                                    position = CardPosition.Middle
                                 )
                                 SwitchSettingsCard(
                                     checked = cfgBool("super_perf_mode", false),

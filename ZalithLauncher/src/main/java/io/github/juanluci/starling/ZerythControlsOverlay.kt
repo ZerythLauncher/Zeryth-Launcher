@@ -433,9 +433,17 @@ private fun ZalithControls(
     val currentClickMode by rememberUpdatedState(clickMode)
     val hideMouse = ControlSettings.hideMouse.state
     val currentHideMouse by rememberUpdatedState(hideMouse)
+    val showFps = GameUiSettings.showFPS.state
     var fps by remember { mutableStateOf<Int?>(null) }
     var fpsHistory by remember { mutableStateOf<List<Int>>(emptyList()) }
-    LaunchedEffect(Unit) {
+    // Vanilla only captures FPS while the display is on (GameScreen's
+    // DisposableEffect(showFps)); toggling it back on restarts live.
+    LaunchedEffect(showFps) {
+        if (!showFps) {
+            fps = null
+            return@LaunchedEffect
+        }
+        fpsHistory = emptyList()
         while (true) {
             StarlingActivity.getZerythFps()?.let { value ->
                 fps = value
@@ -631,7 +639,7 @@ private fun ZalithControls(
                 position = GameUiSettings.menuBallPos.state,
                 onPositionChanged = { GameUiSettings.menuBallPos.updateState(it) },
                 onSavePos = { GameUiSettings.menuBallPos.save() },
-                gameFps = { fps },
+                gameFps = { if (showFps) fps else null },
                 fpsDisplayMode = GameUiSettings.fpsDisplayMode.state,
                 fpsHistory = { fpsHistory },
                 fpsMax = { fpsHistory.maxOrNull() ?: 0 },
