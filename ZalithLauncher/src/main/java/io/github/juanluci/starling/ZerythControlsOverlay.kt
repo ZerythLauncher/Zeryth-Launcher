@@ -913,17 +913,29 @@ private fun MouseControlLayout(
 /** Engine pointer id for the cursor-driven touchpad drag (not a live finger). */
 private const val CURSOR_TOUCH_ID = 2001
 
-/** Replays a tap at [position] (px in the panel) through the engine touch entry. */
+/** Synthetic tap pointer id and its delayed release. */
+private const val TAP_TOUCH_ID = 1001
+private val tapReleaseHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+/**
+ * Replays a tap at [position] (px in the panel) through the engine touch
+ * entry. DOWN and UP are split across frames (like a real finger): the
+ * engine can coalesce a same-frame pair before its Started handling
+ * registers the pointer, which lost hotbar slot selection.
+ */
 private fun sendSyntheticTap(position: Offset, screenSize: IntSize) {
     val width = screenSize.width
     val height = screenSize.height
     if (width <= 0 || height <= 0) return
     val x = position.x / width
     val y = position.y / height
-    // A dedicated id so the tap cannot collide with a live finger.
-    val id = 1001
-    StarlingActivity.sendTouchEvent(StarlingActivity.TOUCH_ACTION_DOWN, id, x, y)
-    StarlingActivity.sendTouchEvent(StarlingActivity.TOUCH_ACTION_UP, id, x, y)
+    StarlingActivity.sendTouchEvent(StarlingActivity.TOUCH_ACTION_DOWN, TAP_TOUCH_ID, x, y)
+    // TEMP diagnostic for the next device run.
+    Log.i("ZerythControls", "TEMP synthetic tap down x=$x y=$y")
+    tapReleaseHandler.removeCallbacksAndMessages(null)
+    tapReleaseHandler.postDelayed({
+        StarlingActivity.sendTouchEvent(StarlingActivity.TOUCH_ACTION_UP, TAP_TOUCH_ID, x, y)
+    }, 50L)
 }
 
 private fun sendMouseButton(button: Int, pressed: Boolean) {
