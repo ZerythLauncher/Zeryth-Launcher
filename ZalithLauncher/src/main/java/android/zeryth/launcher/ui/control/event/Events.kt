@@ -45,6 +45,10 @@ fun lwjglEvent(
 const val LAUNCHER_EVENT_SWITCH_IME = "launcher.event.switch_ime"
 /** 切换菜单 */
 const val LAUNCHER_EVENT_SWITCH_MENU = "launcher.event.switch_menu"
+/** 显示/隐藏控制按钮（ZL1 的 GUI / TOGGLECTRL 按钮） */
+const val LAUNCHER_EVENT_TOGGLE_GUI = "launcher.event.toggle_gui"
+/** 切换虚拟鼠标的点击/滑动模式（ZL1 的虚拟鼠标按钮） */
+const val LAUNCHER_EVENT_TOGGLE_MOUSE_MODE = "launcher.event.toggle_mouse_mode"
 /** 控制虚拟鼠标滚轮上-长按一直触发 */
 const val LAUNCHER_EVENT_SCROLL_UP = "launcher.event.scroll_up"
 /** 控制虚拟鼠标滚轮上-单次点击 */

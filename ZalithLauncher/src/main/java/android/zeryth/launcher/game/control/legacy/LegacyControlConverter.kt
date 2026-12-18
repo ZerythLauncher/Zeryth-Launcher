@@ -38,6 +38,8 @@ import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SCROLL_DOWN
 import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SCROLL_UP
 import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SWITCH_IME
 import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SWITCH_MENU
+import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_TOGGLE_GUI
+import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_TOGGLE_MOUSE_MODE
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -569,6 +571,7 @@ object LegacyControlConverter {
         val joystickStyles = JoystickStyleFactory()
 
         val mainButtons = mutableListOf<NormalData>()
+        val specialButtons = mutableListOf<NormalData>()
         legacy.buttons.forEach { button ->
             val widgetGeometry = geometry(button, legacy.scaledAt, metrics)
             val converted = convertNormalButton(
@@ -577,7 +580,11 @@ object LegacyControlConverter {
                 styleId = buttonStyles.styleId(button, widgetGeometry),
                 metrics = metrics
             ) ?: return@forEach
-            mainButtons += converted
+            if (button.isPersistent()) {
+                specialButtons += converted
+            } else {
+                mainButtons += converted
+            }
         }
 
         val drawerLayers = mutableListOf<ControlLayer>()
@@ -616,7 +623,12 @@ object LegacyControlConverter {
                 metrics = metrics
             )
             if (trigger != null) {
-                mainButtons += trigger.prependEvent(ClickEvent(ClickEvent.Type.SwitchLayer, layerUuid))
+                val withSwitch = trigger.prependEvent(ClickEvent(ClickEvent.Type.SwitchLayer, layerUuid))
+                if (drawer.properties.isPersistent()) {
+                    specialButtons += withSwitch
+                } else {
+                    mainButtons += withSwitch
+                }
             } else {
                 // Same fallback as the old converter: keep the drawer's buttons reachable.
                 mainButtons += children
@@ -638,6 +650,20 @@ object LegacyControlConverter {
             joystickButtons = joysticks
         )
 
+        // ZL1 keeps buttons with TOGGLECTRL/VIRTUALMOUSE visible while the GUI is
+        // hidden; they live in their own layer so the overlay can hide the rest.
+        val specialLayer = specialButtons.takeIf { it.isNotEmpty() }?.let { buttons ->
+            ControlLayer(
+                name = SPECIAL_LAYER_NAME,
+                uuid = newControlUuid(),
+                hide = false,
+                hideWhenMouse = false,
+                hideWhenGamepad = false,
+                visibilityType = VisibilityType.ALWAYS,
+                normalButtons = buttons
+            )
+        }
+
         return ControlLayout(
             info = ControlLayout.Info(
                 name = TranslatableString(legacy.info.name, emptyList()),
@@ -646,7 +672,7 @@ object LegacyControlConverter {
                 versionCode = 0,
                 versionName = legacy.info.version
             ),
-            layers = listOf(mainLayer) + drawerLayers,
+            layers = listOfNotNull(specialLayer, mainLayer) + drawerLayers,
             styles = buttonStyles.styles(),
             joystickStyles = joystickStyles.styles(),
             editorVersion = 12
@@ -761,8 +787,8 @@ object LegacyControlConverter {
 
     private fun keycodeToEvent(keycode: Int): ClickEvent? = when (keycode) {
         SPECIALBTN_KEYBOARD -> ClickEvent(ClickEvent.Type.LauncherEvent, LAUNCHER_EVENT_SWITCH_IME)
-        // Toggle-controls and virtual-mouse have no LayerController event equivalent.
-        SPECIALBTN_TOGGLECTRL, SPECIALBTN_VIRTUALMOUSE -> null
+        SPECIALBTN_TOGGLECTRL -> ClickEvent(ClickEvent.Type.LauncherEvent, LAUNCHER_EVENT_TOGGLE_GUI)
+        SPECIALBTN_VIRTUALMOUSE -> ClickEvent(ClickEvent.Type.LauncherEvent, LAUNCHER_EVENT_TOGGLE_MOUSE_MODE)
         SPECIALBTN_MOUSEPRI -> mouseEvent("GLFW_MOUSE_BUTTON_LEFT")
         SPECIALBTN_MOUSESEC -> mouseEvent("GLFW_MOUSE_BUTTON_RIGHT")
         SPECIALBTN_MOUSEMID -> mouseEvent("GLFW_MOUSE_BUTTON_MIDDLE")
@@ -772,6 +798,13 @@ object LegacyControlConverter {
         0 -> null
         else -> glfwIntToName[keycode]?.let { keyEvent(it) }
     }
+
+    /**
+     * ZL1 keeps buttons containing TOGGLECTRL or VIRTUALMOUSE visible when the
+     * GUI is hidden (ControlInterface.isHideable), so they get their own layer.
+     */
+    private fun LegacyButton.isPersistent(): Boolean =
+        keycodes.any { it == SPECIALBTN_TOGGLECTRL || it == SPECIALBTN_VIRTUALMOUSE }
 
     private fun mouseEvent(name: String) = ClickEvent(ClickEvent.Type.LauncherEvent, name)
 
@@ -1110,3 +1143,9 @@ object LegacyControlConverter {
 /** A short widget/layer identifier, matching the LayerController style. */
 private fun newControlUuid(): String =
     UUID.randomUUID().toString().replace("-", "").take(18)
+
+/**
+ * Layer holding ZL1 buttons that stay visible while the GUI is hidden
+ * (buttons with TOGGLECTRL or VIRTUALMOUSE keycodes).
+ */
+const val SPECIAL_LAYER_NAME = "special"

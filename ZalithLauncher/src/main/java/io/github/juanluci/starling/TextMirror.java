@@ -56,6 +56,8 @@ final class TextMirror extends EditText {
     private int generation;
     /** The game's own text going in: no edit goes back for it, no limit cuts it. */
     private boolean muted;
+    /** Only the keyboard's anchor: edits are kept here and never sent to the game. */
+    private boolean keyboardOnly;
     /** An edit waits to be sent, at the end of the keyboard's batch of changes. */
     private boolean reportPosted;
     /** Set at the end of the constructor: EditText's own calls the overrides before. */
@@ -99,6 +101,9 @@ final class TextMirror extends EditText {
                     // An Enter key in a field of several lines: the line break.
                     return false;
                 }
+                if (keyboardOnly) {
+                    return true;
+                }
                 flush();
                 onMirrorAction();
                 return true;
@@ -109,9 +114,22 @@ final class TextMirror extends EditText {
 
     /** Focused, holding the game's field, and the keyboard up. */
     void show(String text, int cursor, int anchor, int maxLength, int flags, int generation) {
+        // Any pending edit from a keyboard-only session must not reach the game
+        // with the field's generation: flush it while reporting is still suppressed.
+        flush();
+        keyboardOnly = false;
+        update(text, cursor, anchor, maxLength, flags, generation);
+        focusAndShowKeyboard();
+    }
+
+    /** Whether the mirror is only the keyboard's anchor (no game text field). */
+    void setKeyboardOnly(boolean only) {
+        keyboardOnly = only;
+    }
+
+    void focusAndShowKeyboard() {
         setFocusable(true);
         setFocusableInTouchMode(true);
-        update(text, cursor, anchor, maxLength, flags, generation);
         requestFocus();
         removeCallbacks(showKeyboard);
         showTries = 0;
@@ -241,6 +259,10 @@ final class TextMirror extends EditText {
     }
 
     private void report() {
+        if (keyboardOnly) {
+            // No game field is open: nothing typed here may reach the engine.
+            return;
+        }
         String text = getText().toString();
         int length = text.length();
         // Selection's start is the end that stays (the anchor), its end the cursor.
@@ -278,7 +300,7 @@ final class TextMirror extends EditText {
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
                 if ((flags & MULTILINE) == 0) {
-                    if (down) {
+                    if (down && !keyboardOnly) {
                         flush();
                         onMirrorAction();
                     }
@@ -303,7 +325,7 @@ final class TextMirror extends EditText {
                 break;
         }
         if (game) {
-            if (down) {
+            if (down && !keyboardOnly) {
                 flush();
                 onMirrorKey(code);
             }

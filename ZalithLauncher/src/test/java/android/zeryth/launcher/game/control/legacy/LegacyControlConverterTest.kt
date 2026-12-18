@@ -260,10 +260,72 @@ class LegacyControlConverterTest {
     fun bundledLegacyLayoutConverts() {
         val layout = requireNotNull(convertFixture("zeryth_default_legacy_layout.json"))
         assertEquals(12, layout.editorVersion)
-        assertEquals(1, layout.layers.size)
-        assertEquals(24, layout.layers[0].normalButtons.size)
+        // GUI (-2) and Mouse (-5) live in the persistent special layer.
+        assertEquals(2, layout.layers.size)
+        assertEquals(SPECIAL_LAYER_NAME, layout.layers[0].name)
+        assertEquals(2, layout.layers[0].normalButtons.size)
+        assertEquals(24, layout.layers.sumOf { it.normalButtons.size })
         assertEquals(1, layout.styles.size)
-        assertTrue(layout.layers[0].joystickButtons.isEmpty())
+        assertTrue(layout.layers.all { it.joystickButtons.isEmpty() })
+    }
+
+    @Test
+    fun specialButtonsMapToOverlayEventsInSpecialLayer() {
+        val json = """
+            {
+              "version": 8,
+              "scaledAt": 100.0,
+              "mControlDataList": [
+                {
+                  "name": "Gui",
+                  "dynamicX": "0",
+                  "dynamicY": "0",
+                  "width": 50.0,
+                  "height": 50.0,
+                  "keycodes": [-2],
+                  "displayInGame": true,
+                  "displayInMenu": true
+                },
+                {
+                  "name": "VMouse",
+                  "dynamicX": "0",
+                  "dynamicY": "0",
+                  "width": 50.0,
+                  "height": 50.0,
+                  "keycodes": [-5],
+                  "displayInGame": true,
+                  "displayInMenu": true
+                },
+                {
+                  "name": "Normal",
+                  "dynamicX": "0",
+                  "dynamicY": "0",
+                  "width": 50.0,
+                  "height": 50.0,
+                  "keycodes": [65],
+                  "displayInGame": true,
+                  "displayInMenu": true
+                }
+              ],
+              "mDrawerDataList": [],
+              "mJoystickDataList": []
+            }
+        """.trimIndent()
+        val layout = requireNotNull(LegacyControlConverter.convert(json, "Special", metrics))
+
+        val special = layout.layers.first { it.name == SPECIAL_LAYER_NAME }
+        assertEquals(setOf("Gui", "VMouse"), special.normalButtons.map { it.text.default }.toSet())
+        assertEquals(
+            "launcher.event.toggle_gui",
+            special.normalButtons.first { it.text.default == "Gui" }.clickEvents.single().key
+        )
+        assertEquals(
+            "launcher.event.toggle_mouse_mode",
+            special.normalButtons.first { it.text.default == "VMouse" }.clickEvents.single().key
+        )
+
+        val main = layout.layers.first { it.name == "main" }
+        assertEquals(listOf("Normal"), main.normalButtons.map { it.text.default })
     }
 
     @Test

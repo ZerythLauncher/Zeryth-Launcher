@@ -8,6 +8,9 @@ import android.zeryth.launcher.setting.enums.MouseControlMode
 import android.zeryth.launcher.setting.enums.toAction
 import android.zeryth.launcher.ui.components.MenuState
 import android.zeryth.launcher.ui.control.mouse.SwitchableMouseLayout
+import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SWITCH_IME
+import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_TOGGLE_GUI
+import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_TOGGLE_MOUSE_MODE
 import android.zeryth.launcher.ui.screens.content.versions.RustHubContent
 import android.zeryth.launcher.ui.screens.game.elements.DraggableGameBall
 import android.zeryth.launcher.ui.toAndroidString
@@ -108,6 +111,8 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     private var versionDir by mutableStateOf<File?>(null)
     /** Bumped when control-layout settings change, to reload the layer. */
     private var layoutRevision by mutableIntStateOf(0)
+    /** ZL1 GUI toggle: when true, control layers except the special one are hidden. */
+    private var guiHidden by mutableStateOf(false)
     /** Whether the in-panel hub is open (outside Compose so Back can close it). */
     private var hubOpen by mutableStateOf(false)
     /** The ZL2 scheme is active (`zeryth-controls.json`): its layer + mouse only then. */
@@ -135,6 +140,9 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     /** Shows or removes the overlay to match `show`, on the UI thread. */
     fun sync(show: Boolean, routedGameHome: File? = null) {
         gameHome = routedGameHome
+        // ZL1 re-shows the controls whenever the layout view refreshes; a new
+        // panel starts with the GUI visible.
+        guiHidden = false
         versionDir = activity.intent
             ?.getStringExtra(RustEngineLauncher.EXTRA_VERSION_DIR)
             ?.takeIf { it.isNotEmpty() }
@@ -162,10 +170,12 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                         gameHome = gameHome,
                         versionDir = versionDir,
                         layoutRevision = layoutRevision,
+                        guiHidden = guiHidden,
                         hubOpen = hubOpen,
                         zerythEnabled = zerythEnabled,
                         onSchemePolled = { handleSchemePolled(it) },
                         onLayoutChanged = { reloadLayout() },
+                        onToggleGui = { guiHidden = !guiHidden },
                         onToggleHub = { hubOpen = !hubOpen },
                         onCloseHub = {
                             hubOpen = false
@@ -440,10 +450,12 @@ private fun ZalithControls(
     gameHome: File?,
     versionDir: File?,
     layoutRevision: Int,
+    guiHidden: Boolean,
     hubOpen: Boolean,
     zerythEnabled: Boolean,
     onSchemePolled: (Boolean) -> Unit,
     onLayoutChanged: () -> Unit,
+    onToggleGui: () -> Unit,
     onToggleHub: () -> Unit,
     onCloseHub: () -> Unit,
     onCustomize: () -> Unit,
@@ -728,6 +740,8 @@ private fun ZalithControls(
                 cursorPointer = cursorPointer,
                 versionDir = versionDir,
                 layoutRevision = layoutRevision,
+                guiHidden = guiHidden,
+                onToggleGui = onToggleGui,
                 isCursorGrabbing = playing && !hubOpen,
                 dispatchEvents = !hubOpen,
                 hubOpen = hubOpen,
@@ -775,6 +789,8 @@ private fun ZalithControlsLayer(
     cursorPointer: MutableState<PointerId?>,
     versionDir: File?,
     layoutRevision: Int,
+    guiHidden: Boolean,
+    onToggleGui: () -> Unit,
     isCursorGrabbing: Boolean,
     dispatchEvents: Boolean,
     hubOpen: Boolean,
@@ -829,11 +845,37 @@ private fun ZalithControlsLayer(
         }
         return
     }
+    // ZL1 GUI toggle: hide every layer except the ones holding the persistent
+    // buttons (GUI / virtual mouse), and restore the exact previous state.
+    // This mirrors ControlLayout.setControlVisible (Java ZL1), which keeps
+    // non-hideable buttons visible and hides the rest.
+    val savedLayerHides = remember(layout) { mutableMapOf<String, Boolean>() }
+    LaunchedEffect(guiHidden, layout) {
+        val layers = layout.layers.value
+        if (guiHidden) {
+            if (savedLayerHides.isEmpty()) {
+                layers.forEach { savedLayerHides[it.uuid] = it.hide }
+            }
+            val persistentLayers = layers.filter { layer ->
+                layer.normalButtons.value.any { widget ->
+                    widget.clickEvents.any { it.isOverlayToggleEvent() }
+                }
+            }.map { it.uuid }.toSet()
+            layers.forEach { layer ->
+                if (layer.uuid !in persistentLayers) layer.hide = true
+            }
+        } else {
+            layers.forEach { layer ->
+                savedLayerHides[layer.uuid]?.let { layer.hide = it }
+            }
+            savedLayerHides.clear()
+        }
+    }
     ControlBoxLayout(
         modifier = Modifier.fillMaxSize(),
         observedLayout = layout,
         eventHandler = EventHandler { event, pressed ->
-            if (dispatchEvents) dispatchControlEvent(event, pressed)
+            if (dispatchEvents) dispatchControlEvent(event, pressed, onToggleGui)
         },
         checkOccupiedPointers = { occupiedPointers.contains(it) },
         markPointerAsMoveOnly = { moveOnlyPointers.add(it) },
@@ -1080,7 +1122,7 @@ private fun sendScroll(scroll: Offset) {
 }
 
 /** ZL2 control event -> engine token (held while the control is pressed). */
-private fun dispatchControlEvent(event: ClickEvent, pressed: Boolean) {
+private fun dispatchControlEvent(event: ClickEvent, pressed: Boolean, onToggleGui: () -> Unit) {
     // Layouts put engine keys in either slot: the default PRI/SEC are
     // launcher_event entries whose key is GLFW_MOUSE_BUTTON_*. Map any GLFW
     // name first, whatever the event type says, so mouse buttons reach the
@@ -1100,12 +1142,34 @@ private fun dispatchControlEvent(event: ClickEvent, pressed: Boolean) {
             "launcher.event.scroll_down", "launcher.event.scroll_down.single" ->
                 if (pressed) StarlingActivity.sendCustomInput("mouse.scroll.down")
 
+            LAUNCHER_EVENT_SWITCH_IME -> if (pressed) StarlingActivity.toggleSoftKeyboard()
+
+            LAUNCHER_EVENT_TOGGLE_GUI -> if (pressed) onToggleGui()
+
+            LAUNCHER_EVENT_TOGGLE_MOUSE_MODE -> if (pressed) toggleMouseControlMode()
+
             else -> {}
         }
 
         else -> {}
     }
 }
+
+/** ZL1 virtual-mouse button: Tap (CLICK) <-> Swipe (SLIDE), saved like the hub's Mouse tab. */
+private fun toggleMouseControlMode() {
+    val next = if (ControlSettings.mouseControlMode.getValue() == MouseControlMode.CLICK) {
+        MouseControlMode.SLIDE
+    } else {
+        MouseControlMode.CLICK
+    }
+    ControlSettings.mouseControlMode.save(next)
+    Log.i("ZerythControls", "mouse control mode -> $next")
+}
+
+/** Event carried by a ZL1 button that must stay visible while the GUI is hidden. */
+private fun ClickEvent.isOverlayToggleEvent(): Boolean =
+    type == ClickEvent.Type.LauncherEvent &&
+            (key == LAUNCHER_EVENT_TOGGLE_GUI || key == LAUNCHER_EVENT_TOGGLE_MOUSE_MODE)
 
 /** GLFW event name (ZL2 layout key) -> the engine's vanilla-style token. */
 private fun glfwToken(name: String): String? {

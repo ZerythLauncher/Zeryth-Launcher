@@ -414,7 +414,9 @@ public class StarlingActivity extends NativeActivity {
                         public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
                             view.post(() -> displayPreferences.layout());
                             if (Build.VERSION.SDK_INT >= 30) {
-                                onImeHeight(insets.getInsets(WindowInsets.Type.ime()).bottom);
+                                imeHeight = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                                softKeyboardWanted = imeHeight > 0;
+                                onImeHeight(imeHeight);
                                 // The keyboard brings the navigation bar back, and it stayed
                                 // after the keyboard went: home sat beside the chat's keys.
                                 if (insets.isVisible(WindowInsets.Type.navigationBars())
@@ -729,6 +731,12 @@ public class StarlingActivity extends NativeActivity {
 
     /** The editor behind the keyboard (TextMirror), made the first time the game asks for it. */
     private TextMirror mirror;
+    /** Whether the engine currently owns the mirror (a game text field is open). */
+    private boolean textFieldActive;
+    /** Whether the on-screen keyboard is wanted (controls overlay's IME button toggles it). */
+    private boolean softKeyboardWanted;
+    /** The keyboard's height in window pixels, 0 when hidden (onImeHeight's source). */
+    private int imeHeight;
 
     /**
      * The game's text field in the keyboard's editor, which takes the focus and shows the keyboard
@@ -743,6 +751,8 @@ public class StarlingActivity extends NativeActivity {
                     mirror = new TextMirror(StarlingActivity.this);
                     addContentView(mirror, new android.view.ViewGroup.LayoutParams(1, 1));
                 }
+                textFieldActive = true;
+                softKeyboardWanted = true;
                 mirror.show(text, cursor, anchor, maxLength, flags, generation);
             }
         });
@@ -766,6 +776,8 @@ public class StarlingActivity extends NativeActivity {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                textFieldActive = false;
+                softKeyboardWanted = false;
                 if (mirror != null) {
                     mirror.hide();
                     android.view.View game = getWindow().getDecorView();
@@ -774,6 +786,38 @@ public class StarlingActivity extends NativeActivity {
                 }
             }
         });
+    }
+
+    /**
+     * The controls overlay's IME button: shows or hides the on-screen keyboard.
+     * With a game text field open this toggles its keyboard; otherwise it shows
+     * a keyboard-only mirror whose edits never reach the engine.
+     */
+    public static void toggleSoftKeyboard() {
+        final StarlingActivity game = currentInstance == null ? null : currentInstance.get();
+        if (game == null) return;
+        game.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                game.toggleSoftKeyboardOnUi();
+            }
+        });
+    }
+
+    private void toggleSoftKeyboardOnUi() {
+        if (softKeyboardWanted || imeHeight > 0) {
+            hideKeyboard();
+            softKeyboardWanted = false;
+            return;
+        }
+        if (mirror == null) {
+            mirror = new TextMirror(this);
+            addContentView(mirror, new android.view.ViewGroup.LayoutParams(1, 1));
+        }
+        // Only a real game field may send edits to the engine.
+        mirror.setKeyboardOnly(!textFieldActive);
+        mirror.focusAndShowKeyboard();
+        softKeyboardWanted = true;
     }
 
     /** The game drew its first frame: let the window show. */
