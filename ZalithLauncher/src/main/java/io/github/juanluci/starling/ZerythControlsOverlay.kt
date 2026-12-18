@@ -971,8 +971,6 @@ private fun sendSyntheticTap(position: Offset, screenSize: IntSize) {
     val x = position.x / width
     val y = position.y / height
     StarlingActivity.sendTouchEvent(StarlingActivity.TOUCH_ACTION_DOWN, TAP_TOUCH_ID, x, y)
-    // TEMP diagnostic for the next device run.
-    Log.i("ZerythControls", "TEMP synthetic tap down x=$x y=$y")
     tapReleaseHandler.removeCallbacksAndMessages(null)
     tapReleaseHandler.postDelayed({
         StarlingActivity.sendTouchEvent(StarlingActivity.TOUCH_ACTION_UP, TAP_TOUCH_ID, x, y)
