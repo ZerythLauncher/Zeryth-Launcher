@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,7 +110,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     /** Shows or removes the overlay to match `show`, on the UI thread. */
     fun sync(show: Boolean, routedGameHome: File? = null) {
         gameHome = routedGameHome
-        zerythEnabled = enabled(routedGameHome)
+        setZerythEnabled(enabled(routedGameHome))
         if (!show) {
             removeHost()
             return
@@ -254,7 +255,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
      * drawing both control sets, and reload the touch settings.
      */
     private fun handleSchemeChanged(scheme: String) {
-        zerythEnabled = scheme != "mcpe"
+        setZerythEnabled(scheme != "mcpe")
         // The engine re-reads the marker every frame; reload the touch
         // settings so MCPE controls reflect sunrise-touch.json right away.
         StarlingActivity.requestTouchReload()
@@ -263,9 +264,31 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     /** The marker changed outside the hub (launcher settings, hub activity). */
     private fun handleSchemePolled(enabledNow: Boolean) {
         if (zerythEnabled != enabledNow) {
-            zerythEnabled = enabledNow
             Log.i("ZerythControls", "scheme changed externally: zeryth=$enabledNow")
+            setZerythEnabled(enabledNow)
             StarlingActivity.requestTouchReload()
+        }
+    }
+
+    /**
+     * ZL2 -> MCPE just hides the layer; MCPE -> ZL2 rebuilds the panel so
+     * every remember and coroutine starts from the first-launch state
+     * (stale pointer/touch state after a round trip is otherwise invisible).
+     * The in-panel hub closes on that switch; the ball position persists.
+     */
+    private fun setZerythEnabled(enabled: Boolean) {
+        val was = zerythEnabled
+        if (was == enabled) return
+        zerythEnabled = enabled
+        Log.i("ZerythControls", "scheme zeryth=$enabled (was $was)")
+        if (!was && enabled && host != null) {
+            activity.window.decorView.post {
+                if (!zerythEnabled || host == null) return@post
+                Log.i("ZerythControls", "scheme ZL2: recreating panel")
+                hubOpen = false
+                removeHost()
+                sync(true, gameHome)
+            }
         }
     }
 
@@ -419,6 +442,9 @@ private fun ZalithControls(
     }
     val occupiedPointers = remember { mutableStateSetOf<PointerId>() }
     val moveOnlyPointers = remember { mutableStateSetOf<PointerId>() }
+    // The pointer the visible mouse layer owns (shared with the Initial-pass
+    // second-finger guard below).
+    val cursorPointer = remember { mutableStateOf<PointerId?>(null) }
     // The mouse layer leaves composition when MCPE is selected; drop any
     // pointer bookkeeping it left so the next ZL2 session starts clean.
     LaunchedEffect(zerythEnabled) {
@@ -514,6 +540,35 @@ private fun ZalithControls(
                     }
                 }
             }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    // While the visible mouse layer holds a cursor finger, a
+                    // second finger is reserved for the two-finger scroll
+                    // gesture: mark it occupied at the Initial pass (before
+                    // ControlBoxLayout hit-tests) without consuming it, so the
+                    // mouse layer still sees it.
+                    val secondFingers = mutableSetOf<PointerId>()
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (currentPlaying || currentHubOpen || cursorPointer.value == null) {
+                            secondFingers.forEach { occupiedPointers.remove(it) }
+                            secondFingers.clear()
+                            continue
+                        }
+                        event.changes.forEach { change ->
+                            if (change.changedToDown()) {
+                                val primary = cursorPointer.value
+                                if (primary != null && change.id != primary) {
+                                    secondFingers.add(change.id)
+                                    occupiedPointers.add(change.id)
+                                }
+                            } else if (!change.pressed && secondFingers.remove(change.id)) {
+                                occupiedPointers.remove(change.id)
+                            }
+                        }
+                    }
+                }
+            }
     ) {
         val density = LocalDensity.current
         val screenSize = IntSize(
@@ -524,6 +579,7 @@ private fun ZalithControls(
             ZalithControlsLayer(
                 occupiedPointers = occupiedPointers,
                 moveOnlyPointers = moveOnlyPointers,
+                cursorPointer = cursorPointer,
                 isCursorGrabbing = playing && !hubOpen,
                 dispatchEvents = !hubOpen,
                 hubOpen = hubOpen,
@@ -568,6 +624,7 @@ private fun ZalithControls(
 private fun ZalithControlsLayer(
     occupiedPointers: MutableSet<PointerId>,
     moveOnlyPointers: MutableSet<PointerId>,
+    cursorPointer: MutableState<PointerId?>,
     isCursorGrabbing: Boolean,
     dispatchEvents: Boolean,
     hubOpen: Boolean,
@@ -639,6 +696,7 @@ private fun ZalithControlsLayer(
             screenSize = screenSize,
             isCursorGrabbing = isCursorGrabbing,
             hubOpen = hubOpen,
+            cursorPointer = cursorPointer,
             isMoveOnlyPointer = { moveOnlyPointers.contains(it) },
             onOccupiedPointer = { occupiedPointers.add(it) },
             onReleasePointer = {
@@ -658,6 +716,7 @@ private fun MouseControlLayout(
     screenSize: IntSize,
     isCursorGrabbing: Boolean,
     hubOpen: Boolean,
+    cursorPointer: MutableState<PointerId?>,
     isMoveOnlyPointer: (PointerId) -> Boolean,
     onOccupiedPointer: (PointerId) -> Unit,
     onReleasePointer: (PointerId) -> Unit
@@ -671,10 +730,8 @@ private fun MouseControlLayout(
     // The visible-mode cursor, as the pointer layer reports it.
     var cursorPosition by remember { mutableStateOf(Offset.Zero) }
     val slideMode = ControlSettings.mouseControlMode.state == MouseControlMode.SLIDE
-    // The pointer the mouse layer claimed, and the cursor-driven synthetic
-    // touch sent for a touchpad drag (menus). CURSOR_TOUCH_ID never collides
-    // with a live finger's replayed id in practice.
-    val cursorPointer = remember { mutableStateOf<PointerId?>(null) }
+    // The cursor-driven synthetic touch sent for a touchpad drag (menus).
+    // CURSOR_TOUCH_ID never collides with a live finger's replayed id.
     val cursorDragging = remember { mutableStateOf(false) }
     val lastCursor = remember { mutableStateOf(Offset.Zero) }
 
