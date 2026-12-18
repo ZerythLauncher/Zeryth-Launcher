@@ -48,4 +48,14 @@ class VersionConfigTest {
         assertEquals(SettingState.FOLLOW_GLOBAL, config.sfpewPluginLayer)
         assertEquals(SettingState.FOLLOW_GLOBAL, config.sfpewRelaxedContext)
     }
+
+    @Test
+    fun testControlLayoutSurvivesCopyAndSerialization() {
+        val config = VersionConfig(filePath = File("test"), control = "my_layout.json")
+
+        assertEquals("my_layout.json", config.copy().control)
+
+        val restored = GSON.fromJson(GSON.toJson(config), VersionConfig::class.java)
+        assertEquals("my_layout.json", restored.control)
+    }
 }

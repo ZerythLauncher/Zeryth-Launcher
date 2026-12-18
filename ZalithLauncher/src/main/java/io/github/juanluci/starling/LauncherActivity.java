@@ -122,6 +122,10 @@ public final class LauncherActivity extends Activity {
         // Zeryth integration: keep the hosting launcher's game home.
         String routedHome = getIntent() == null ? null : getIntent().getStringExtra("zeryth_rust_home");
         if (routedHome != null) game.putExtra("zeryth_rust_home", routedHome);
+        // Keep the version folder too: the in-game controls overlay reads the
+        // per-version control layout override from it.
+        String routedVersion = getIntent() == null ? null : getIntent().getStringExtra("zeryth_version_dir");
+        if (routedVersion != null) game.putExtra("zeryth_version_dir", routedVersion);
         startActivity(game);
         finish();
         // Straight into the game's black first frame, no window animation between.

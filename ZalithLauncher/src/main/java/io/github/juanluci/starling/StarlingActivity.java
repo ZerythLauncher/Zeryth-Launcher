@@ -995,6 +995,8 @@ public class StarlingActivity extends NativeActivity {
         // Zeryth integration: keep the hosting launcher's game home across the restart.
         String routedHome = getIntent().getStringExtra("zeryth_rust_home");
         if (routedHome != null) again.putExtra("zeryth_rust_home", routedHome);
+        String routedVersion = getIntent().getStringExtra("zeryth_version_dir");
+        if (routedVersion != null) again.putExtra("zeryth_version_dir", routedVersion);
         if (message != null && !message.isEmpty()) {
             again.putExtra(LauncherActivity.MESSAGE, message);
         }

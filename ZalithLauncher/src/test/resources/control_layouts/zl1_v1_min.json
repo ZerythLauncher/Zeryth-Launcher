@@ -1,0 +1,20 @@
+{
+  "scaledAt": 100.0,
+  "mControlDataList": [
+    {
+      "name": "V1",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 100,
+      "height": 50,
+      "keycode": 65,
+      "holdShift": true,
+      "isRound": true,
+      "transparency": 50,
+      "passThruEnabled": false,
+      "isToggle": false
+    }
+  ],
+  "mDrawerDataList": [],
+  "mJoystickDataList": []
+}

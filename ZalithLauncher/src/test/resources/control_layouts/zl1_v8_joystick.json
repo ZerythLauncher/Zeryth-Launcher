@@ -1,0 +1,31 @@
+{
+  "version": 8,
+  "scaledAt": 100.0,
+  "mControlInfoDataList": {
+    "name": "Joystick",
+    "author": "test",
+    "desc": "",
+    "version": "1.0"
+  },
+  "mControlDataList": [],
+  "mDrawerDataList": [],
+  "mJoystickDataList": [
+    {
+      "name": "Stick",
+      "dynamicX": "200.0",
+      "dynamicY": "300.0",
+      "width": 300.0,
+      "height": 300.0,
+      "keycodes": [999],
+      "forwardLock": true,
+      "absolute": true,
+      "opacity": 1.0,
+      "bgColor": 1291845632,
+      "strokeColor": -1,
+      "strokeWidth": 2.0,
+      "cornerRadius": 50.0,
+      "displayInGame": true,
+      "displayInMenu": true
+    }
+  ]
+}

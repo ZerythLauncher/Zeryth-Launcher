@@ -49,7 +49,7 @@ object LegacyControlManager {
      * Only writes the file on first install or if the file was removed; never overwrites
      * an existing built-in file so user edits or future bundled updates are handled correctly.
      */
-    private fun seedBuiltInLayout() {
+    fun seedBuiltInLayout() {
         try {
             val dir = PathManager.DIR_LEGACY_CONTROL_LAYOUTS
             if (!dir.exists()) dir.mkdirs()

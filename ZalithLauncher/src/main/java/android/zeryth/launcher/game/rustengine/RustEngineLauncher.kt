@@ -59,6 +59,9 @@ object RustEngineLauncher {
     /** Intent extra carrying the game home; keep in sync with StarlingActivity. */
     const val EXTRA_HOME = "zeryth_rust_home"
 
+    /** Intent extra carrying the version folder (for per-version control overrides). */
+    const val EXTRA_VERSION_DIR = "zeryth_version_dir"
+
     private const val VULKAN_1_3_FEATURE = "android.hardware.vulkan.version"
     private const val VULKAN_1_3_VERSION = 0x400003
 
@@ -274,6 +277,7 @@ object RustEngineLauncher {
 
             val intent = Intent(context, io.github.juanluci.starling.GameActivity::class.java).apply {
                 putExtra(EXTRA_HOME, engineHome.absolutePath)
+                putExtra(EXTRA_VERSION_DIR, versionDir.absolutePath)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
             context.startActivity(intent)

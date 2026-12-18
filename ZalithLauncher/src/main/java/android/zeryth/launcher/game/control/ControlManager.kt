@@ -90,7 +90,7 @@ object ControlManager {
      * Only seeds the file when it is absent so that user edits are preserved across launches.
      * Use [restoreBuiltInLayout] to explicitly reset to the factory default.
      */
-    private fun seedBuiltInControlLayout(context: Context) {
+    fun seedBuiltInControlLayout(context: Context) {
         try {
             val dir = PathManager.DIR_CONTROL_LAYOUTS
             if (!dir.exists()) dir.mkdirs()

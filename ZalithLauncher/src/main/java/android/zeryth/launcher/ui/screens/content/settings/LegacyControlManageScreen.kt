@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -294,9 +295,20 @@ fun LegacyControlManageContent(
     // Convert legacy layouts to ControlData so this tab reuses the exact Zalith2
     // list/info components; every callback is routed back to LegacyControlManager.
     val locale = LocalConfiguration.current.locales[0]
-    val convertedList = remember(dataList) {
+    val density = LocalDensity.current.density
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val conversionMetrics = remember(density, screenWidthDp, screenHeightDp) {
+        LegacyControlConverter.ConversionMetrics(
+            screenWidthPx = (screenWidthDp * density).toInt(),
+            screenHeightPx = (screenHeightDp * density).toInt(),
+            density = density,
+            buttonScale = ControlSettings.buttonScale.getValue().toFloat()
+        )
+    }
+    val convertedList = remember(dataList, conversionMetrics) {
         dataList.mapNotNull { legacy ->
-            val layout = LegacyControlConverter.convert(legacy.file) ?: return@mapNotNull null
+            val layout = LegacyControlConverter.convert(legacy.file, conversionMetrics) ?: return@mapNotNull null
             legacy to ControlData(
                 file = legacy.file,
                 controlLayout = ObservableControlLayout(layout),

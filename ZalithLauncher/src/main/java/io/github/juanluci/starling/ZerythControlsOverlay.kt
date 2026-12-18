@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -38,6 +39,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -63,8 +66,20 @@ import com.movtery.inputmap.keycodes.LwjglGlfwKeycode
 import com.movtery.layer_controller.ControlBoxLayout
 import com.movtery.layer_controller.event.ClickEvent
 import com.movtery.layer_controller.event.EventHandler
-import com.movtery.layer_controller.layout.loadLayoutFromFile
 import com.movtery.layer_controller.observable.ObservableControlLayout
+import android.zeryth.launcher.R
+import android.zeryth.launcher.context.GlobalContext
+import android.zeryth.launcher.context.readRawContent
+import android.zeryth.launcher.game.control.ControlLayoutResolver
+import android.zeryth.launcher.game.control.ControlManager
+import android.zeryth.launcher.game.control.BUILTIN_CONTROL_FILENAME
+import android.zeryth.launcher.game.control.LayoutRequest
+import android.zeryth.launcher.game.control.legacy.BUILTIN_LEGACY_FILENAME
+import android.zeryth.launcher.game.control.legacy.LegacyControlConverter
+import android.zeryth.launcher.game.control.legacy.LegacyControlManager
+import android.zeryth.launcher.game.rustengine.RustEngineLauncher
+import android.zeryth.launcher.game.version.installed.VersionConfig
+import android.zeryth.launcher.game.version.installed.getZalithVersionPath
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.setting.ControlSettings
 import android.zeryth.launcher.setting.enums.isLauncherInDarkTheme
@@ -89,6 +104,10 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     private var wantResumed = false
     /** The routed game home, for the hub's settings files. */
     private var gameHome: File? = null
+    /** The version folder, for the per-version control layout override. */
+    private var versionDir by mutableStateOf<File?>(null)
+    /** Bumped when control-layout settings change, to reload the layer. */
+    private var layoutRevision by mutableIntStateOf(0)
     /** Whether the in-panel hub is open (outside Compose so Back can close it). */
     private var hubOpen by mutableStateOf(false)
     /** The ZL2 scheme is active (`zeryth-controls.json`): its layer + mouse only then. */
@@ -98,6 +117,11 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
 
     fun closeHub() {
         hubOpen = false
+        layoutRevision++
+    }
+
+    private fun reloadLayout() {
+        layoutRevision++
     }
 
     /** Marker the engine and the hub share (`zeryth-controls.json`). */
@@ -111,11 +135,18 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     /** Shows or removes the overlay to match `show`, on the UI thread. */
     fun sync(show: Boolean, routedGameHome: File? = null) {
         gameHome = routedGameHome
+        versionDir = activity.intent
+            ?.getStringExtra(RustEngineLauncher.EXTRA_VERSION_DIR)
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { File(it) }
         updateZerythEnabled(enabled(routedGameHome))
         if (!show) {
             removeHost()
             return
         }
+        // The overlay resolves layouts from the :game process: make sure the
+        // bundled defaults exist there before the resolver looks for them.
+        seedBuiltIns()
         Log.i("ZerythControls", "sync show=true")
         if (host != null || pendingAdd) return
         val newOwners = OverlayOwners().apply { attach() }
@@ -129,11 +160,17 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                 ZalithLauncherTheme {
                     ZalithControls(
                         gameHome = gameHome,
+                        versionDir = versionDir,
+                        layoutRevision = layoutRevision,
                         hubOpen = hubOpen,
                         zerythEnabled = zerythEnabled,
                         onSchemePolled = { handleSchemePolled(it) },
+                        onLayoutChanged = { reloadLayout() },
                         onToggleHub = { hubOpen = !hubOpen },
-                        onCloseHub = { hubOpen = false },
+                        onCloseHub = {
+                            hubOpen = false
+                            reloadLayout()
+                        },
                         onCustomize = {
                             try {
                                 StarlingActivity.requestHubEditor()
@@ -164,6 +201,14 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
         view.setViewTreeSavedStateRegistryOwner(newOwners)
         pendingAdd = true
         scheduleAdd(view, newOwners)
+    }
+
+    /** Seeds the bundled ZL2/ZL1 defaults; failures leave the resolver's other fallbacks. */
+    private fun seedBuiltIns() {
+        runCatching { ControlManager.seedBuiltInControlLayout(activity.applicationContext) }
+            .onFailure { Log.w("ZerythControls", "seed ZL2 builtin failed: ${it.message}") }
+        runCatching { LegacyControlManager.seedBuiltInLayout() }
+            .onFailure { Log.w("ZerythControls", "seed ZL1 builtin failed: ${it.message}") }
     }
 
     /**
@@ -257,6 +302,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
      */
     private fun handleSchemeChanged(scheme: String) {
         updateZerythEnabled(scheme != "mcpe")
+        reloadLayout()
         // The engine re-reads the marker every frame; reload the touch
         // settings so MCPE controls reflect sunrise-touch.json right away.
         StarlingActivity.requestTouchReload()
@@ -322,6 +368,10 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
      */
     fun resume() {
         wantResumed = true
+        // Settings may have changed while the game was in the background:
+        // refresh the in-process caches, then reload the layout.
+        ControlSettings.reloadAll()
+        reloadLayout()
         val view = host ?: return
         val current = owners ?: return
         fun apply() {
@@ -388,9 +438,12 @@ private class OverlayOwners :
 @Composable
 private fun ZalithControls(
     gameHome: File?,
+    versionDir: File?,
+    layoutRevision: Int,
     hubOpen: Boolean,
     zerythEnabled: Boolean,
     onSchemePolled: (Boolean) -> Unit,
+    onLayoutChanged: () -> Unit,
     onToggleHub: () -> Unit,
     onCloseHub: () -> Unit,
     onCustomize: () -> Unit,
@@ -403,8 +456,11 @@ private fun ZalithControls(
     // controls layer's IN_GAME/IN_MENU visibility only - the panel itself
     // stays touchable and every non-control touch is replayed to the engine.
     var playing by remember { mutableStateOf(StarlingActivity.isZerythPlaying()) }
+    val currentVersionDir by rememberUpdatedState(versionDir)
+    val currentOnLayoutChanged by rememberUpdatedState(onLayoutChanged)
     LaunchedEffect(Unit) {
         var ticks = 0
+        var lastLayoutStamp: String? = null
         while (true) {
             playing = StarlingActivity.isZerythPlaying()
             if (ticks % 4 == 0) {
@@ -415,6 +471,18 @@ private fun ZalithControls(
                     File(it, ZerythControlsOverlay.MARKER).isFile
                 } == true
                 onSchemePolled(markerOn)
+                // Layout settings can also change in the launcher process while
+                // this panel lives: compare a cheap stamp and reload on change.
+                val stamp = withContext(Dispatchers.IO) { layoutStamp(currentVersionDir) }
+                if (stamp != null) {
+                    if (lastLayoutStamp == null) {
+                        lastLayoutStamp = stamp
+                    } else if (stamp != lastLayoutStamp) {
+                        lastLayoutStamp = stamp
+                        Log.i("ZerythControls", "layout settings changed; reloading")
+                        currentOnLayoutChanged()
+                    }
+                }
             }
             ticks++
             delay(250)
@@ -658,6 +726,8 @@ private fun ZalithControls(
                 occupiedPointers = occupiedPointers,
                 moveOnlyPointers = moveOnlyPointers,
                 cursorPointer = cursorPointer,
+                versionDir = versionDir,
+                layoutRevision = layoutRevision,
                 isCursorGrabbing = playing && !hubOpen,
                 dispatchEvents = !hubOpen,
                 hubOpen = hubOpen,
@@ -703,34 +773,48 @@ private fun ZalithControlsLayer(
     occupiedPointers: MutableSet<PointerId>,
     moveOnlyPointers: MutableSet<PointerId>,
     cursorPointer: MutableState<PointerId?>,
+    versionDir: File?,
+    layoutRevision: Int,
     isCursorGrabbing: Boolean,
     dispatchEvents: Boolean,
     hubOpen: Boolean,
     screenSize: IntSize
 ) {
     Log.i("ZerythControls", "composing (playing=$isCursorGrabbing)")
-    val layoutFileName = ControlSettings.controlLayout.getValue()
-    val layout = remember(layoutFileName) {
+    val density = LocalDensity.current
+    val buttonScale = ControlSettings.buttonScale.getValue().toFloat()
+    val metrics = remember(screenSize, density.density, buttonScale) {
+        LegacyControlConverter.ConversionMetrics(
+            screenWidthPx = screenSize.width,
+            screenHeightPx = screenSize.height,
+            density = density.density,
+            buttonScale = buttonScale
+        )
+    }
+    val layout = remember(layoutRevision, metrics, versionDir) {
         runCatching {
-            val file = File(PathManager.DIR_CONTROL_LAYOUTS, layoutFileName)
-            if (!file.isFile) {
-                android.util.Log.w("ZerythControls", "layout file missing: $layoutFileName")
-                return@runCatching null
-            }
-            val observable = ObservableControlLayout(loadLayoutFromFile(file))
+            val request = buildLayoutRequest(versionDir)
+            val resolved = ControlLayoutResolver.resolve(request, metrics) { message ->
+                Log.w("ZerythControls", message)
+            } ?: return@runCatching null
+            Log.i(
+                "ZerythControls",
+                "layout source=${resolved.source} file=${resolved.file?.absolutePath ?: "inline"}"
+            )
+            val observable = ObservableControlLayout(resolved.layout)
             val layers = observable.layers.value
             val widgetCount = layers.sumOf { layer ->
                 layer.normalButtons.value.size +
                     layer.textBoxes.value.size +
                     layer.joystickButtons.value.size
             }
-            android.util.Log.i(
+            Log.i(
                 "ZerythControls",
-                "layout loaded: ${file.name} layers=${layers.size} widgets=$widgetCount"
+                "layout loaded: layers=${layers.size} widgets=$widgetCount"
             )
             observable
         }.onFailure {
-            android.util.Log.w("ZerythControls", "layout load failed: ${it.message}")
+            Log.w("ZerythControls", "layout load failed: ${it.message}")
         }.getOrNull()
     }
     if (layout == null) {
@@ -1073,3 +1157,36 @@ private fun glfwToken(name: String): String? {
     }
     return special?.let { "key.keyboard.$it" }
 }
+
+/**
+ * Builds the resolver request from the current settings. Reads go through
+ * getValue() (a fresh MMKV read) instead of the Compose .state cache: the
+ * launcher process writes these settings while this :game process is alive.
+ */
+private fun buildLayoutRequest(versionDir: File?): LayoutRequest {
+    val versionControl = versionDir?.let { dir ->
+        runCatching {
+            val configFile = File(getZalithVersionPath(dir), "version.config")
+            if (configFile.isFile) VersionConfig.parseConfig(dir).control else null
+        }.getOrNull()
+    }
+    return LayoutRequest(
+        versionControlName = versionControl,
+        globalZl2Name = ControlSettings.controlLayout.getValue(),
+        legacyZl1Name = ControlSettings.legacyControlLayout.getValue(),
+        controlType = ControlSettings.controlType.getValue(),
+        zl2Dir = PathManager.DIR_CONTROL_LAYOUTS,
+        zl1Dir = PathManager.DIR_LEGACY_CONTROL_LAYOUTS,
+        builtinZl2 = File(PathManager.DIR_CONTROL_LAYOUTS, BUILTIN_CONTROL_FILENAME),
+        builtinZl1 = File(PathManager.DIR_LEGACY_CONTROL_LAYOUTS, BUILTIN_LEGACY_FILENAME),
+        builtinZl1Raw = { GlobalContext.readRawContent(R.raw.zeryth_default_legacy_layout) }
+    )
+}
+
+/** Cheap fingerprint of the layout-affecting settings and candidate file stats. */
+private fun layoutStamp(versionDir: File?): String? = runCatching {
+    val versionConfigFile = versionDir?.let { File(getZalithVersionPath(it), "version.config") }
+    ControlLayoutResolver.layoutStamp(buildLayoutRequest(versionDir)) +
+            "|buttonScale=" + ControlSettings.buttonScale.getValue() +
+            "|versionConfig=" + (versionConfigFile?.lastModified() ?: 0L)
+}.getOrNull()

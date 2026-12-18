@@ -1,727 +1,1112 @@
 /*
-   * Zalith Launcher 2
-   * Copyright (C) 2025 MovTery <movtery228@qq.com> and contributors
-   *
-   * This program is free software: you can redistribute it and/or modify
-   * it under the terms of the GNU General Public License as published by
-   * the Free Software Foundation, either version 3 of the License, or
-   * (at your option) any later version.
-   *
-   * This program is distributed in the hope that it will be useful,
-   * but WITHOUT ANY WARRANTY; without even the implied warranty of
-   * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-   * See the GNU General Public License for more details.
-   *
-   * You should have received a copy of the GNU General Public License
-   * along with this program.  If not, see <https://www.gnu.org/licenses/gpl-3.0.txt>.
-   */
+ * Zalith Launcher 2
+ * Copyright (C) 2025 MovTery <movtery228@qq.com> and contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/gpl-3.0.txt>.
+ */
 
-  package android.zeryth.launcher.game.control.legacy
+package android.zeryth.launcher.game.control.legacy
 
-  import com.movtery.layer_controller.layout.ControlLayout
-  import com.movtery.layer_controller.layout.loadLayoutFromString
-  import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SCROLL_DOWN
-  import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SCROLL_UP
-  import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SWITCH_IME
-  import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SWITCH_MENU
-  import org.json.JSONArray
-  import org.json.JSONObject
-  import java.io.File
-  import java.util.UUID
+import androidx.compose.ui.graphics.Color
+import com.movtery.layer_controller.data.ButtonPosition
+import com.movtery.layer_controller.data.ButtonShape
+import com.movtery.layer_controller.data.ButtonSize
+import com.movtery.layer_controller.data.ButtonStyle
+import com.movtery.layer_controller.data.JoystickData
+import com.movtery.layer_controller.data.JoystickDirection
+import com.movtery.layer_controller.data.JoystickStyle
+import com.movtery.layer_controller.data.JoystickTriggerMode
+import com.movtery.layer_controller.data.NormalData
+import com.movtery.layer_controller.data.TextAlignment
+import com.movtery.layer_controller.data.VisibilityType
+import com.movtery.layer_controller.data.lang.TranslatableString
+import com.movtery.layer_controller.event.ClickEvent
+import com.movtery.layer_controller.layout.ControlLayer
+import com.movtery.layer_controller.layout.ControlLayout
+import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SCROLL_DOWN
+import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SCROLL_UP
+import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SWITCH_IME
+import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SWITCH_MENU
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import java.io.File
+import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
-  /**
-   * Converts Zalith Launcher 1 legacy control layouts to the LayerController ControlLayout format.
-   *
-   * ZL1 coordinate system:
-   *   - dynamicX/Y expressions evaluate to pixel positions (LEFT/TOP edge of the button).
-   *   - Variables: screen_width/screen_height = physical screen pixels; width/height = button
-   *     size in PIXELS (stored as dp in JSON, converted at runtime via density).
-   *   - dp = display density (px per dp); px(v) converts dp→px; dp(v) converts px→dp.
-   *   - margin = a small padding constant (8dp).
-   *   - right = screen_width - button_width_px; bottom = screen_height - button_height_px.
-   *
-   * Conversion approach:
-   *   1. Substitute all variables with pixel values using REF_W x REF_H reference screen.
-   *   2. Evaluate the resulting arithmetic expression to get a pixel LEFT/TOP position.
-   *   3. Divide by REF_W (X) or REF_H (Y) to normalise to [0,1].
-   *   4. Add half the button size fraction to obtain the CENTER position.
-   *   5. Multiply by 10000 for the LayerController coordinate space.
-   *
-   * ZL1 keycodes: the 'keycodes' JSON array stores GLFW integer values directly
-   * (e.g. GLFW_KEY_A=65, GLFW_KEY_ESCAPE=256) — NOT LWJGL2 scan-codes.
-   * glfwIntToName provides the complete integer→string-name conversion.
-   */
-  object LegacyControlConverter {
+/**
+ * Converts Zalith Launcher 1 (Pojav-style) control layouts into the LayerController
+ * [ControlLayout] format used by Zalith Launcher 2.
+ *
+ * ZL1 coordinate system:
+ *   - dynamicX/Y expressions evaluate to pixel positions (LEFT/TOP edge of the button).
+ *   - Variables: screen_width/screen_height = physical screen pixels; width/height = button
+ *     size in PIXELS; margin = 8dp in pixels; preferred_scale = ControlSettings.buttonScale.
+ *   - dp = display density (px per dp); px(v) converts dp->px; dp(v) converts px->dp.
+ *   - right = screen_width - button_width_px; bottom = screen_height - button_height_px.
+ *   - The rendered button size is dp * density * buttonScale / (scaledAt / 100).
+ *
+ * LayerController positions are top-left fractions of the space left after the widget:
+ *   x = leftPx / (screenWidth - widgetWidth), y = topPx / (screenHeight - widgetHeight)
+ * (see `Buttons.kt: widgetPosition`), so the conversion divides by the available space
+ * rather than adding half the widget size.
+ *
+ * ZL1 keycodes: the 'keycodes' JSON array stores GLFW integer values directly
+ * (e.g. GLFW_KEY_A=65, GLFW_KEY_ESCAPE=256) - NOT LWJGL2 scan-codes.
+ */
+object LegacyControlConverter {
 
-      private const val SPECIALBTN_KEYBOARD     = -1
-      private const val SPECIALBTN_TOGGLECTRL   = -2
-      private const val SPECIALBTN_MOUSEPRI     = -3
-      private const val SPECIALBTN_MOUSESEC     = -4
-      private const val SPECIALBTN_VIRTUALMOUSE = -5
-      private const val SPECIALBTN_MOUSEMID     = -6
-      private const val SPECIALBTN_SCROLLUP     = -7
-      private const val SPECIALBTN_SCROLLDOWN   = -8
-      private const val SPECIALBTN_MENU         = -9
+    /**
+     * Screen metrics used to evaluate ZL1 position expressions.
+     *
+     * @param screenWidthPx physical screen width in pixels
+     * @param screenHeightPx physical screen height in pixels
+     * @param density display density (px per dp)
+     * @param buttonScale ZL1 global button scale, in percent (${preferred_scale})
+     * @param scaledAt fallback layout scale when the layout file has no scaledAt
+     */
+    data class ConversionMetrics(
+        val screenWidthPx: Int,
+        val screenHeightPx: Int,
+        val density: Float,
+        val buttonScale: Float = 100f,
+        val scaledAt: Float = 100f
+    ) {
+        companion object {
+            /** Fallback for callers without display metrics (previews, tests). */
+            val DEFAULT = ConversionMetrics(
+                screenWidthPx = 1280,
+                screenHeightPx = 720,
+                density = 2f
+            )
+        }
+    }
 
-      private const val GLFW_MOUSE_LEFT   = "GLFW_MOUSE_BUTTON_LEFT"
-      private const val GLFW_MOUSE_RIGHT  = "GLFW_MOUSE_BUTTON_RIGHT"
-      private const val GLFW_MOUSE_MIDDLE = "GLFW_MOUSE_BUTTON_MIDDLE"
+    // ─────────────────────────────────────────────────────────────────────────
+    // Entry points
+    // ─────────────────────────────────────────────────────────────────────────
 
-      /** Reference screen resolution used for position normalisation. */
-      private const val REF_W = 1280f
-      private const val REF_H = 720f
+    /** Converts a ZL1 layout file. Returns null for unreadable, malformed or non-legacy JSON. */
+    fun convert(
+        file: File,
+        metrics: ConversionMetrics = ConversionMetrics.DEFAULT
+    ): ControlLayout? = convert(
+        jsonString = runCatching { file.readText() }.getOrNull(),
+        layoutName = file.nameWithoutExtension,
+        metrics = metrics
+    )
 
-      /**
-       * Reference display density (dp→px multiplier) assumed when converting ZL1 layouts.
-       * ZL1 stores button sizes in dp; at XHDPI (density 2.0) 50dp = 100px.
-       * Using 2.0 matches the most common Android device class.
-       */
-      private const val DEFAULT_DENSITY = 2f
+    /** Converts raw ZL1 layout JSON text. Returns null on any parse or conversion failure. */
+    fun convert(
+        jsonString: String?,
+        layoutName: String = "Legacy Layout",
+        metrics: ConversionMetrics = ConversionMetrics.DEFAULT
+    ): ControlLayout? {
+        if (jsonString.isNullOrBlank()) return null
+        return try {
+            val root = Json.parseToJsonElement(jsonString) as? JsonObject ?: return null
+            convert(root, metrics, layoutName)
+        } catch (_: Exception) {
+            null
+        }
+    }
 
-      /**
-       * Standard margin distance used by ZL1 (ControlInterface.getMarginDistance()).
-       * Typically 8dp converted to pixels = 8 * density.
-       */
-      private const val MARGIN_DP = 8f
+    /** Converts an already parsed ZL1 layout. Returns null for a non-legacy document. */
+    fun convert(
+        json: JsonObject,
+        metrics: ConversionMetrics = ConversionMetrics.DEFAULT,
+        layoutName: String = "Legacy Layout"
+    ): ControlLayout? = try {
+        if (!isLegacyLayout(json)) {
+            null
+        } else {
+            val parsed = parseLayout(json, layoutName, metrics)
+            buildControlLayout(parsed, metrics)
+        }
+    } catch (_: Exception) {
+        null
+    }
 
-      // ─────────────────────────────────────────────────────────────────────────
-      // ZL1 keycodes are stored as GLFW integer values (the same constants as
-      // org.lwjgl.glfw.GLFW / LwjglGlfwKeycode).  This map converts those integers
-      // to the GLFW key-name strings expected by ControlEventKeycode.getKeycodeFromEvent().
-      // ─────────────────────────────────────────────────────────────────────────
-      private val glfwIntToName: Map<Int, String> = mapOf(
-          // Printable keys
-          32  to "GLFW_KEY_SPACE",
-          39  to "GLFW_KEY_APOSTROPHE",
-          44  to "GLFW_KEY_COMMA",
-          45  to "GLFW_KEY_MINUS",
-          46  to "GLFW_KEY_PERIOD",
-          47  to "GLFW_KEY_SLASH",
-          48  to "GLFW_KEY_0",
-          49  to "GLFW_KEY_1",
-          50  to "GLFW_KEY_2",
-          51  to "GLFW_KEY_3",
-          52  to "GLFW_KEY_4",
-          53  to "GLFW_KEY_5",
-          54  to "GLFW_KEY_6",
-          55  to "GLFW_KEY_7",
-          56  to "GLFW_KEY_8",
-          57  to "GLFW_KEY_9",
-          59  to "GLFW_KEY_SEMICOLON",
-          61  to "GLFW_KEY_EQUAL",
-          65  to "GLFW_KEY_A",
-          66  to "GLFW_KEY_B",
-          67  to "GLFW_KEY_C",
-          68  to "GLFW_KEY_D",
-          69  to "GLFW_KEY_E",
-          70  to "GLFW_KEY_F",
-          71  to "GLFW_KEY_G",
-          72  to "GLFW_KEY_H",
-          73  to "GLFW_KEY_I",
-          74  to "GLFW_KEY_J",
-          75  to "GLFW_KEY_K",
-          76  to "GLFW_KEY_L",
-          77  to "GLFW_KEY_M",
-          78  to "GLFW_KEY_N",
-          79  to "GLFW_KEY_O",
-          80  to "GLFW_KEY_P",
-          81  to "GLFW_KEY_Q",
-          82  to "GLFW_KEY_R",
-          83  to "GLFW_KEY_S",
-          84  to "GLFW_KEY_T",
-          85  to "GLFW_KEY_U",
-          86  to "GLFW_KEY_V",
-          87  to "GLFW_KEY_W",
-          88  to "GLFW_KEY_X",
-          89  to "GLFW_KEY_Y",
-          90  to "GLFW_KEY_Z",
-          91  to "GLFW_KEY_LEFT_BRACKET",
-          92  to "GLFW_KEY_BACKSLASH",
-          93  to "GLFW_KEY_RIGHT_BRACKET",
-          96  to "GLFW_KEY_GRAVE_ACCENT",
-          161 to "GLFW_KEY_WORLD_1",
-          162 to "GLFW_KEY_WORLD_2",
-          // Function / control keys
-          256 to "GLFW_KEY_ESCAPE",
-          257 to "GLFW_KEY_ENTER",
-          258 to "GLFW_KEY_TAB",
-          259 to "GLFW_KEY_BACKSPACE",
-          260 to "GLFW_KEY_INSERT",
-          261 to "GLFW_KEY_DELETE",
-          262 to "GLFW_KEY_RIGHT",
-          263 to "GLFW_KEY_LEFT",
-          264 to "GLFW_KEY_DOWN",
-          265 to "GLFW_KEY_UP",
-          266 to "GLFW_KEY_PAGE_UP",
-          267 to "GLFW_KEY_PAGE_DOWN",
-          268 to "GLFW_KEY_HOME",
-          269 to "GLFW_KEY_END",
-          280 to "GLFW_KEY_CAPS_LOCK",
-          281 to "GLFW_KEY_SCROLL_LOCK",
-          282 to "GLFW_KEY_NUM_LOCK",
-          283 to "GLFW_KEY_PRINT_SCREEN",
-          284 to "GLFW_KEY_PAUSE",
-          // F-keys
-          290 to "GLFW_KEY_F1",
-          291 to "GLFW_KEY_F2",
-          292 to "GLFW_KEY_F3",
-          293 to "GLFW_KEY_F4",
-          294 to "GLFW_KEY_F5",
-          295 to "GLFW_KEY_F6",
-          296 to "GLFW_KEY_F7",
-          297 to "GLFW_KEY_F8",
-          298 to "GLFW_KEY_F9",
-          299 to "GLFW_KEY_F10",
-          300 to "GLFW_KEY_F11",
-          301 to "GLFW_KEY_F12",
-          302 to "GLFW_KEY_F13",
-          303 to "GLFW_KEY_F14",
-          304 to "GLFW_KEY_F15",
-          305 to "GLFW_KEY_F16",
-          306 to "GLFW_KEY_F17",
-          307 to "GLFW_KEY_F18",
-          308 to "GLFW_KEY_F19",
-          309 to "GLFW_KEY_F20",
-          310 to "GLFW_KEY_F21",
-          311 to "GLFW_KEY_F22",
-          312 to "GLFW_KEY_F23",
-          313 to "GLFW_KEY_F24",
-          314 to "GLFW_KEY_F25",
-          // Numpad
-          320 to "GLFW_KEY_KP_0",
-          321 to "GLFW_KEY_KP_1",
-          322 to "GLFW_KEY_KP_2",
-          323 to "GLFW_KEY_KP_3",
-          324 to "GLFW_KEY_KP_4",
-          325 to "GLFW_KEY_KP_5",
-          326 to "GLFW_KEY_KP_6",
-          327 to "GLFW_KEY_KP_7",
-          328 to "GLFW_KEY_KP_8",
-          329 to "GLFW_KEY_KP_9",
-          330 to "GLFW_KEY_KP_DECIMAL",
-          331 to "GLFW_KEY_KP_DIVIDE",
-          332 to "GLFW_KEY_KP_MULTIPLY",
-          333 to "GLFW_KEY_KP_SUBTRACT",
-          334 to "GLFW_KEY_KP_ADD",
-          335 to "GLFW_KEY_KP_ENTER",
-          336 to "GLFW_KEY_KP_EQUAL",
-          // Modifiers
-          340 to "GLFW_KEY_LEFT_SHIFT",
-          341 to "GLFW_KEY_LEFT_CONTROL",
-          342 to "GLFW_KEY_LEFT_ALT",
-          343 to "GLFW_KEY_LEFT_SUPER",
-          344 to "GLFW_KEY_RIGHT_SHIFT",
-          345 to "GLFW_KEY_RIGHT_CONTROL",
-          346 to "GLFW_KEY_RIGHT_ALT",
-          347 to "GLFW_KEY_RIGHT_SUPER",
-          348 to "GLFW_KEY_MENU",
-      )
+    // ─────────────────────────────────────────────────────────────────────────
+    // ZL1 model
+    // ─────────────────────────────────────────────────────────────────────────
 
-      fun convert(file: File): ControlLayout? =
-          try { convert(file.readText(), file.nameWithoutExtension) } catch (_: Exception) { null }
+    private data class LegacyInfo(
+        val name: String,
+        val author: String,
+        val description: String,
+        val version: String
+    )
 
-      fun convertToJson(file: File): String? = try {
-          buildLayoutJson(JSONObject(file.readText()), file.nameWithoutExtension)
-      } catch (_: Exception) { null }
+    private data class LegacyButton(
+        val name: String,
+        val dynamicX: String,
+        val dynamicY: String,
+        val widthDp: Float,
+        val heightDp: Float,
+        val keycodes: List<Int>,
+        val isToggle: Boolean,
+        val isSwipeable: Boolean,
+        val passThrough: Boolean,
+        val opacity: Float,
+        val bgColor: Int,
+        val strokeColor: Int,
+        val strokeWidthDp: Float,
+        val cornerRadiusPercent: Float,
+        val displayInGame: Boolean,
+        val displayInMenu: Boolean
+    )
 
-      fun convert(jsonString: String, layoutName: String = "Legacy Layout"): ControlLayout? = try {
-          loadLayoutFromString(buildLayoutJson(JSONObject(jsonString), layoutName))
-      } catch (_: Exception) { null }
+    private data class LegacyDrawer(
+        val properties: LegacyButton,
+        val orientation: String,
+        val children: List<LegacyButton>
+    )
 
-      private fun buildLayoutJson(src: JSONObject, layoutName: String): String {
-          val infoJson = src.optJSONObject("mControlInfoDataList")
-          val name    = infoJson?.optString("name",    "")?.nullIfLiteralOrBlank() ?: layoutName
-          val author  = infoJson?.optString("author",  "")?.nullIfLiteralOrBlank() ?: ""
-          val desc    = infoJson?.optString("desc",    "")?.nullIfLiteralOrBlank() ?: ""
-          val verName = infoJson?.optString("version", "")?.nullIfLiteralOrBlank() ?: ""
-          val scaledAt = src.optDouble("scaledAt", 100.0).toFloat()
+    private data class LegacyJoystick(
+        val button: LegacyButton,
+        val forwardLock: Boolean,
+        val absolute: Boolean
+    )
 
-          val mainButtons = JSONArray()
-          val extraLayers = JSONArray()
+    private data class LegacyLayout(
+        val version: Int,
+        val scaledAt: Float,
+        val info: LegacyInfo,
+        val buttons: List<LegacyButton>,
+        val drawers: List<LegacyDrawer>,
+        val joysticks: List<LegacyJoystick>
+    )
 
-          // ── Regular buttons ──────────────────────────────────────────────────
-          src.optJSONArray("mControlDataList")?.let { arr ->
-              for (i in 0 until arr.length()) {
-                  arr.optJSONObject(i)?.let { buildButton(it, scaledAt)?.let(mainButtons::put) }
-              }
-          }
+    private data class WidgetGeometry(
+        val leftPx: Float,
+        val topPx: Float,
+        val widthPx: Float,
+        val heightPx: Float
+    )
 
-          // ── Drawer controls ──────────────────────────────────────────────────
-          src.optJSONArray("mDrawerDataList")?.let { arr ->
-              for (i in 0 until arr.length()) {
-                  arr.optJSONObject(i)?.let { drawer ->
-                      val drawerLayerUuid = UUID.randomUUID().toString()
-                      val drawerButtons = JSONArray()
-                      drawer.optJSONArray("buttonProperties")?.let { btnArr ->
-                          for (j in 0 until btnArr.length()) {
-                              btnArr.optJSONObject(j)?.let { buildButton(it, scaledAt)?.let(drawerButtons::put) }
-                          }
-                      }
-                      val drawerLayer = JSONObject().apply {
-                          put("name", "Drawer " + (i + 1))
-                          put("uuid", drawerLayerUuid)
-                          put("hide", true)
-                          put("hideWhenMouse", false)
-                          put("hideWhenGamepad", false)
-                          put("hideWhenJoystick", false)
-                          put("visibilityType", "always")
-                          put("normalButtons", drawerButtons)
-                          put("textBoxes", JSONArray())
-                      }
-                      extraLayers.put(drawerLayer)
+    private const val SPECIALBTN_KEYBOARD = -1
+    private const val SPECIALBTN_TOGGLECTRL = -2
+    private const val SPECIALBTN_MOUSEPRI = -3
+    private const val SPECIALBTN_MOUSESEC = -4
+    private const val SPECIALBTN_VIRTUALMOUSE = -5
+    private const val SPECIALBTN_MOUSEMID = -6
+    private const val SPECIALBTN_SCROLLUP = -7
+    private const val SPECIALBTN_SCROLLDOWN = -8
+    private const val SPECIALBTN_MENU = -9
 
-                      val triggerBtn = drawer.optJSONObject("properties")?.let { buildButton(it, scaledAt) }
-                      if (triggerBtn != null) {
-                          val switchEvent = JSONObject().apply {
-                              put("type", "switch_layer")
-                              put("key", drawerLayerUuid)
-                          }
-                          val events = triggerBtn.optJSONArray("clickEvents") ?: JSONArray()
-                          val newEvents = JSONArray().put(switchEvent)
-                          for (k in 0 until events.length()) newEvents.put(events.getJSONObject(k))
-                          triggerBtn.put("clickEvents", newEvents)
-                          mainButtons.put(triggerBtn)
-                      } else {
-                          for (j in 0 until drawerButtons.length()) mainButtons.put(drawerButtons.getJSONObject(j))
-                      }
-                  }
-              }
-          }
+    private const val MARGIN_DP = 8f
+    private const val JOYSTICK_MIN_SIZE_DP = 20f
+    private const val JOYSTICK_MIN_SIZE_PERCENTAGE = 2000
+    private const val JOYSTICK_FORWARD_LOCK_DP = 60f
+    private const val JOYSTICK_DEAD_ZONE = 0.35f
 
-          // ── Joystick controls ─────────────────────────────────────────────────
-          // ZL1 joysticks are analog directional controls that send WASD-style keycodes.
-          // ZL2's ControlLayer has no native analog joystick widget, so we represent each
-          // joystick as four swipeable directional buttons arranged in a D-pad pattern.
-          src.optJSONArray("mJoystickDataList")?.let { arr ->
-              for (i in 0 until arr.length()) {
-                  arr.optJSONObject(i)?.let { joystick ->
-                      buildJoystickButtons(joystick, scaledAt).forEach(mainButtons::put)
-                  }
-              }
-          }
+    // ─────────────────────────────────────────────────────────────────────────
+    // Parsing (with ZL1 format normalization v1..v8)
+    // ─────────────────────────────────────────────────────────────────────────
 
-          val mainLayer = JSONObject().apply {
-              put("name", "Converted Layer")
-              put("uuid", UUID.randomUUID().toString())
-              put("hide", false)
-              put("hideWhenMouse", false)
-              put("hideWhenGamepad", false)
-              put("hideWhenJoystick", false)
-              put("visibilityType", "always")
-              put("normalButtons", mainButtons)
-              put("textBoxes", JSONArray())
-          }
-          val allLayers = JSONArray().put(mainLayer)
-          for (k in 0 until extraLayers.length()) allLayers.put(extraLayers.getJSONObject(k))
+    private fun isLegacyLayout(json: JsonObject): Boolean =
+        json.containsKey("mControlDataList") ||
+                json.containsKey("mControlInfoDataList") ||
+                (json.containsKey("scaledAt") &&
+                        (json.containsKey("mControlDataList") || json.containsKey("mJoystickDataList")))
 
-          val info = JSONObject().apply {
-              put("name",        tsJson(name))
-              put("author",      tsJson(author))
-              put("description", tsJson(desc))
-              put("versionCode", 0)
-              put("versionName", verName)
-          }
-          return JSONObject().apply {
-              put("info",          info)
-              put("layers",        allLayers)
-              put("styles",        JSONArray())
-              put("special",       JSONObject())
-              put("editorVersion", 11)
-          }.toString()
-      }
+    private fun parseLayout(root: JsonObject, fallbackName: String, metrics: ConversionMetrics): LegacyLayout {
+        // No "version" key means the v1 format (see LayoutConverter.loadAndConvertIfNecessary).
+        val version = if (root.containsKey("version")) root.int("version", 1) else 1
+        val scaledAt = root.float("scaledAt", metrics.scaledAt).let { if (it > 0f) it else 100f }
 
-      private fun String.nullIfLiteralOrBlank(): String? =
-          if (this == "null" || isBlank()) null else this
+        val infoJson = root.objectOrNull("mControlInfoDataList")
+        val info = LegacyInfo(
+            name = infoJson?.string("name").orEmpty().sanitize().ifEmpty { fallbackName },
+            author = infoJson?.string("author").orEmpty().sanitize(),
+            description = infoJson?.string("desc").orEmpty().sanitize(),
+            version = infoJson?.string("version").orEmpty().sanitize()
+        )
 
-      private fun tsJson(value: String) = JSONObject().apply {
-          put("default", value)
-          put("matchQueue", JSONArray())
-      }
+        val buttons = root.arrayOrNull("mControlDataList")
+            ?.mapNotNull { it as? JsonObject }
+            ?.mapNotNull { parseButton(it, version, metrics) }
+            .orEmpty()
 
-      // ─────────────────────────────────────────────────────────────────────────
-      // Button conversion
-      // ─────────────────────────────────────────────────────────────────────────
+        val drawers = root.arrayOrNull("mDrawerDataList")
+            ?.mapNotNull { it as? JsonObject }
+            ?.mapNotNull { drawerJson ->
+                val properties = drawerJson.objectOrNull("properties")
+                    ?.let { parseButton(it, version, metrics) }
+                    ?: return@mapNotNull null
+                val children = drawerJson.arrayOrNull("buttonProperties")
+                    ?.mapNotNull { it as? JsonObject }
+                    ?.mapNotNull { parseButton(it, version, metrics) }
+                    .orEmpty()
+                LegacyDrawer(
+                    properties = properties,
+                    orientation = drawerJson.string("orientation", "LEFT"),
+                    children = children
+                )
+            }
+            .orEmpty()
 
-      private fun buildButton(btn: JSONObject, preferredScale: Float = 100f): JSONObject? = try {
-          // ZL1 JSON stores width/height in dp.  Convert dp→px for position evaluation.
-          val widthDp  = btn.optDouble("width",  50.0).toFloat().coerceAtLeast(5f)
-          val heightDp = btn.optDouble("height", 50.0).toFloat().coerceAtLeast(5f)
-          val widthPx  = widthDp  * DEFAULT_DENSITY
-          val heightPx = heightDp * DEFAULT_DENSITY
+        var joysticks = root.arrayOrNull("mJoystickDataList")
+            ?.mapNotNull { it as? JsonObject }
+            ?.mapNotNull { joystickJson ->
+                val button = parseButton(joystickJson, version, metrics) ?: return@mapNotNull null
+                LegacyJoystick(
+                    button = button,
+                    forwardLock = joystickJson.boolean("forwardLock", false),
+                    absolute = joystickJson.boolean("absolute", false)
+                )
+            }
+            .orEmpty()
 
-          // Parse dynamicX/Y (pixel expressions) → normalised [0,1] fraction.
-          val xLeftNorm = parseExpr(btn.optString("dynamicX", ""), widthPx, heightPx, REF_W, preferredScale)
-          val yTopNorm  = parseExpr(btn.optString("dynamicY", ""), widthPx, heightPx, REF_H, preferredScale)
+        if (version == 6 || version == 7) {
+            // LayoutConverter.convertV6_7Layout: make the joystick square and keep the
+            // vertical extent in the dynamic expressions.
+            joysticks = joysticks.map { joystick ->
+                val button = joystick.button
+                if (button.heightDp > button.widthDp) {
+                    val ratio = button.heightDp / button.widthDp
+                    val dynamicX = button.dynamicX.replace("\${height}", "($ratio * \${height})")
+                    val dynamicY = button.dynamicY.replace("\${height}", "($ratio * \${height})") +
+                            " + (${ratio - 1} * \${height})"
+                    joystick.copy(
+                        button = button.copy(
+                            dynamicX = dynamicX,
+                            dynamicY = dynamicY,
+                            heightDp = button.widthDp
+                        )
+                    )
+                } else {
+                    joystick
+                }
+            }
+        }
 
-          // Convert left/top fraction to center position fraction, then to [0,10000].
-          val xCenter = (xLeftNorm + widthPx  / REF_W / 2f).coerceIn(0f, 1f)
-          val yCenter = (yTopNorm  + heightPx / REF_H / 2f).coerceIn(0f, 1f)
-          val xPos = (xCenter * 10000).toInt().coerceIn(0, 10000)
-          val yPos = (yCenter * 10000).toInt().coerceIn(0, 10000)
+        return LegacyLayout(version, scaledAt, info, buttons, drawers, joysticks)
+    }
 
-          val nameText = btn.optString("name", "Button")
-              .let { if (it == "null" || it.isBlank()) "Button" else it }
+    private fun parseButton(json: JsonObject, version: Int, metrics: ConversionMetrics): LegacyButton? {
+        val density = metrics.density.takeIf { it > 0f } ?: 1f
 
-          val displayInGame = btn.optBoolean("displayInGame", true)
-          val displayInMenu = btn.optBoolean("displayInMenu", true)
-          val visType = when {
-              displayInGame && displayInMenu -> "always"
-              displayInGame -> "in_game"
-              displayInMenu -> "in_menu"
-              else -> "always"
-          }
+        var dynamicX = json.string("dynamicX")
+        var dynamicY = json.string("dynamicY")
+        var widthDp = json.float("width", 50f)
+        var heightDp = json.float("height", 50f)
+        var opacity = json.float("opacity", 1f)
+        var bgColor = json.int("bgColor", 0x4D000000)
+        var strokeColor = json.int("strokeColor", -1)
+        var strokeWidthDp = json.float("strokeWidth", 0f)
+        var cornerRadius = json.float("cornerRadius", 0f)
 
-          val clickEventsArr = JSONArray()
-          parseKeycodes(btn).forEach { kc -> keycodeToEventJson(kc)?.let(clickEventsArr::put) }
+        when (version) {
+            1 -> {
+                // LayoutConverter.convertV1Layout: v1 stores width/height in pixels,
+                // transparency (0..100), isRound, and modifier flags.
+                widthDp /= density
+                heightDp /= density
+                opacity = (100 - json.int("transparency", 0)) / 100f
+                bgColor = 0x4D000000
+                strokeWidthDp = 0f
+                if (json.boolean("isRound", false)) cornerRadius = 35f
+                if (dynamicX.isBlank() && json.containsKey("x")) {
+                    dynamicX = "${json.float("x", 0f) / metrics.screenWidthPx} * \${screen_width}"
+                }
+                if (dynamicY.isBlank() && json.containsKey("y")) {
+                    dynamicY = "${json.float("y", 0f) / metrics.screenHeightPx} * \${screen_height}"
+                }
+            }
 
-          JSONObject().apply {
-              put("text",           tsJson(nameText))
-              put("uuid",           UUID.randomUUID().toString())
-              put("position",       JSONObject().apply { put("x", xPos); put("y", yPos) })
-              put("buttonSize",     JSONObject().apply {
-                  put("type",             "dp")
-                  put("widthDp",          widthDp.toDouble())
-                  put("heightDp",         heightDp.toDouble())
-                  put("widthPercentage",  1000)
-                  put("heightPercentage", 1000)
-                  put("widthReference",   "screen_width")
-                  put("heightReference",  "screen_height")
-              })
-              put("textAlignment",  "Left")
-              put("textBold",       false)
-              put("textItalic",     false)
-              put("textUnderline",  false)
-              put("visibilityType", visType)
-              put("clickEvents",    clickEventsArr)
-              put("isSwipple",      btn.optBoolean("isSwipeable", false))
-              put("isPenetrable",   false)
-              put("isToggleable",   btn.optBoolean("isToggle", false))
-          }
-      } catch (_: Exception) { null }
+            2 -> {
+                // LayoutConverter.convertV2Layout: x/y fallback for buttons and drawers.
+                if (dynamicX.isBlank() && json.containsKey("x")) {
+                    dynamicX = "${json.float("x", 0f) / metrics.screenWidthPx} * \${screen_width}"
+                }
+                if (dynamicY.isBlank() && json.containsKey("y")) {
+                    dynamicY = "${json.float("y", 0f) / metrics.screenHeightPx} * \${screen_height}"
+                }
+            }
+        }
 
-      // ─────────────────────────────────────────────────────────────────────────
-      // Joystick → D-pad button group conversion
-      //
-      // ZL1 joysticks hard-code W/A/S/D as the directional keys by default.
-      // Each joystick becomes four swipeable directional buttons placed around
-      // the joystick's centre position.  Button size matches the joystick size.
-      // ─────────────────────────────────────────────────────────────────────────
+        // LayoutConverter routes v1/v2 through v3 and then converts the stroke width:
+        // it was a percentage of half the button's max dimension, now it is dp.
+        if (version in 1..5) {
+            val widthPx = widthDp * density
+            val heightPx = heightDp * density
+            strokeWidthDp = computeStrokeWidth(strokeWidthDp, widthPx, heightPx) / density
+        }
 
-      // Default ZL1 joystick GLFW keycodes (forward/backward/left/right)
-      private const val JOYSTICK_FORWARD  = 87  // GLFW_KEY_W
-      private const val JOYSTICK_BACKWARD = 83  // GLFW_KEY_S
-      private const val JOYSTICK_LEFT     = 65  // GLFW_KEY_A
-      private const val JOYSTICK_RIGHT    = 68  // GLFW_KEY_D
+        if (widthDp <= 0f || heightDp <= 0f) return null
 
-      private fun buildJoystickButtons(joystick: JSONObject, preferredScale: Float): List<JSONObject> {
-          val widthDp  = joystick.optDouble("width",  100.0).toFloat().coerceAtLeast(20f)
-          val heightDp = joystick.optDouble("height", 100.0).toFloat().coerceAtLeast(20f)
-          val widthPx  = widthDp  * DEFAULT_DENSITY
-          val heightPx = heightDp * DEFAULT_DENSITY
+        val name = json.string("name", "Button").let { if (it == "null" || it.isBlank()) "Button" else it }
 
-          val xCenterNorm = run {
-              val xLeft = parseExpr(joystick.optString("dynamicX", ""), widthPx, heightPx, REF_W, preferredScale)
-              (xLeft + widthPx / REF_W / 2f).coerceIn(0f, 1f)
-          }
-          val yCenterNorm = run {
-              val yTop = parseExpr(joystick.optString("dynamicY", ""), widthPx, heightPx, REF_H, preferredScale)
-              (yTop + heightPx / REF_H / 2f).coerceIn(0f, 1f)
-          }
+        return LegacyButton(
+            name = name,
+            dynamicX = dynamicX,
+            dynamicY = dynamicY,
+            widthDp = widthDp,
+            heightDp = heightDp,
+            keycodes = json.readKeycodes(),
+            isToggle = json.boolean("isToggle", false),
+            isSwipeable = json.boolean("isSwipeable", false),
+            passThrough = json.boolean("passThruEnabled", false),
+            opacity = opacity.coerceIn(0f, 1f),
+            bgColor = bgColor,
+            strokeColor = strokeColor,
+            strokeWidthDp = strokeWidthDp.coerceAtLeast(0f),
+            cornerRadiusPercent = cornerRadius.coerceIn(0f, 100f),
+            displayInGame = json.boolean("displayInGame", true),
+            displayInMenu = json.boolean("displayInMenu", true)
+        )
+    }
 
-          val xCenter = (xCenterNorm * 10000).toInt()
-          val yCenter = (yCenterNorm * 10000).toInt()
+    /**
+     * Mirrors LayoutConverter's keycode handling: the new format is a "keycodes" array,
+     * the old one is a single "keycode" plus holdShift/holdCtrl/holdAlt booleans.
+     */
+    private fun JsonObject.readKeycodes(): List<Int> {
+        val array = arrayOrNull("keycodes")
+        if (array != null) {
+            return array
+                .mapNotNull { (it as? JsonPrimitive)?.doubleOrNull?.toInt() }
+                .filter { it != 0 }
+        }
+        val result = mutableListOf<Int>()
+        if (boolean("holdShift", false)) result += 340 // GLFW_KEY_LEFT_SHIFT
+        if (boolean("holdCtrl", false)) result += 341  // GLFW_KEY_LEFT_CONTROL
+        if (boolean("holdAlt", false)) result += 342   // GLFW_KEY_LEFT_ALT
+        val keycode = int("keycode", 0)
+        if (keycode != 0) result += keycode
+        return result
+    }
 
-          // Button size for each D-pad direction: half the joystick size
-          val btnWDp = (widthDp  / 2f).coerceAtLeast(15f)
-          val btnHDp = (heightDp / 2f).coerceAtLeast(15f)
-          val btnWPx = btnWDp * DEFAULT_DENSITY
-          val btnHPx = btnHDp * DEFAULT_DENSITY
+    private fun computeStrokeWidth(widthInPercent: Float, width: Float, height: Float): Float =
+        max(width, height) / 2f * (widthInPercent / 100f)
 
-          // Offset from center in normalised units to place each direction button
-          val offsetX = ((widthPx / 2f + btnWPx / 2f) / REF_W * 10000).toInt()
-          val offsetY = ((heightPx / 2f + btnHPx / 2f) / REF_H * 10000).toInt()
+    // ─────────────────────────────────────────────────────────────────────────
+    // Geometry
+    // ─────────────────────────────────────────────────────────────────────────
 
-          val displayInGame = joystick.optBoolean("displayInGame", true)
-          val displayInMenu = joystick.optBoolean("displayInMenu", true)
-          val visType = when {
-              displayInGame && displayInMenu -> "always"
-              displayInGame -> "in_game"
-              displayInMenu -> "in_menu"
-              else -> "always"
-          }
+    /**
+     * Rendered geometry in pixels, matching ControlInterface.preProcessProperties:
+     * size = dp * density * buttonScale / (scaledAt / 100).
+     */
+    private fun geometry(
+        button: LegacyButton,
+        scaledAt: Float,
+        metrics: ConversionMetrics
+    ): WidgetGeometry {
+        val density = metrics.density.takeIf { it > 0f } ?: 1f
+        val layoutScale = scaledAt.takeIf { it > 0f }?.div(100f) ?: 1f
+        val scale = (metrics.buttonScale / 100f) / layoutScale
 
-          // Read custom keycodes if available; fall back to W/A/S/D for any missing slot.
-          // ZL1 joysticks store [forward, backward, left, right] but may have fewer than 4 entries.
-          val keycodes = run {
-              val defaults = intArrayOf(JOYSTICK_FORWARD, JOYSTICK_BACKWARD, JOYSTICK_LEFT, JOYSTICK_RIGHT)
-              val arr = joystick.optJSONArray("keycodes")
-              if (arr != null && arr.length() > 0) {
-                  IntArray(4) { i -> arr.optInt(i, 0).let { v -> if (v != 0) v else defaults[i] } }
-              } else {
-                  defaults
-              }
-          }
+        val widthPx = button.widthDp * density * scale
+        val heightPx = button.heightDp * density * scale
+        val leftPx = evaluateExpression(button.dynamicX, widthPx, heightPx, metrics)
+        val topPx = evaluateExpression(button.dynamicY, widthPx, heightPx, metrics)
+        return WidgetGeometry(leftPx, topPx, widthPx, heightPx)
+    }
 
-          fun dirBtn(label: String, x: Int, y: Int, keycode: Int): JSONObject {
-              val events = JSONArray()
-              if (keycode != 0) keycodeToEventJson(keycode)?.let(events::put)
-              return JSONObject().apply {
-                  put("text",           tsJson(label))
-                  put("uuid",           UUID.randomUUID().toString())
-                  put("position",       JSONObject().apply { put("x", x.coerceIn(0,10000)); put("y", y.coerceIn(0,10000)) })
-                  put("buttonSize",     JSONObject().apply {
-                      put("type",             "dp")
-                      put("widthDp",          btnWDp.toDouble())
-                      put("heightDp",         btnHDp.toDouble())
-                      put("widthPercentage",  1000)
-                      put("heightPercentage", 1000)
-                      put("widthReference",   "screen_width")
-                      put("heightReference",  "screen_height")
-                  })
-                  put("textAlignment",  "Left")
-                  put("textBold",       false)
-                  put("textItalic",     false)
-                  put("textUnderline",  false)
-                  put("visibilityType", visType)
-                  put("clickEvents",    events)
-                  put("isSwipple",      true)
-                  put("isPenetrable",   false)
-                  put("isToggleable",   false)
-              }
-          }
+    /**
+     * Evaluates a ZL1 dynamic position expression to a pixel value.
+     * Substitution mirrors ControlData.fillConversionMap.
+     */
+    private fun evaluateExpression(
+        expression: String,
+        widthPx: Float,
+        heightPx: Float,
+        metrics: ConversionMetrics
+    ): Float {
+        if (expression.isBlank()) return 0f
+        return try {
+            val density = metrics.density.takeIf { it > 0f } ?: 1f
+            val screenWidth = metrics.screenWidthPx.toFloat()
+            val screenHeight = metrics.screenHeightPx.toFloat()
+            val marginPx = MARGIN_DP * density
 
-          return listOf(
-              dirBtn("↑", xCenter,           yCenter - offsetY, keycodes[0]),  // Forward
-              dirBtn("↓", xCenter,           yCenter + offsetY, keycodes[1]),  // Backward
-              dirBtn("←", xCenter - offsetX, yCenter,           keycodes[2]),  // Left
-              dirBtn("→", xCenter + offsetX, yCenter,           keycodes[3]),  // Right
-          )
-      }
+            var value = expression.trim()
+                .replace("\${screen_width}", screenWidth.toString())
+                .replace("\${screen_height}", screenHeight.toString())
+                .replace("\${right}", "($screenWidth-$widthPx)")
+                .replace("\${bottom}", "($screenHeight-$heightPx)")
+                .replace("\${width}", widthPx.toString())
+                .replace("\${height}", heightPx.toString())
+                .replace("\${dp}", density.toString())
+                .replace("\${preferred_scale}", metrics.buttonScale.toString())
+                .replace("\${ratio}", "1.0")
+                .replace("\${margin}", marginPx.toString())
+                .replace("\${top}", "0.0")
+                .replace("\${left}", "0.0")
 
-      // ─────────────────────────────────────────────────────────────────────────
-      // Keycode parsing helpers
-      // ─────────────────────────────────────────────────────────────────────────
+            // px(v) = v * density, dp(v) = v / density (see ControlData.buildExpressionBuilder).
+            value = replaceFunctionCalls(value, "px", density)
+            value = replaceFunctionCalls(value, "dp", if (density != 0f) 1f / density else 0f)
+            value = stripUnresolvedTokens(value)
 
-      /**
-       * Extract GLFW integer keycodes from a ZL1 button JSON object.
-       *
-       * ZL1 has two storage formats:
-       *  - New: "keycodes" array of GLFW integers (directly usable with glfwIntToName).
-       *  - Old: single "keycode" GLFW integer + boolean modifier flags.
-       *
-       * The holdShift/holdCtrl/holdAlt flags map to GLFW modifier key codes:
-       *   LEFT_SHIFT=340, LEFT_CONTROL=341, LEFT_ALT=342.
-       */
-      private fun parseKeycodes(btn: JSONObject): List<Int> {
-          val arr = btn.optJSONArray("keycodes")
-          if (arr != null) {
-              // New format: array of GLFW integers. Filter out zero (GLFW_KEY_UNKNOWN).
-              return (0 until arr.length()).mapNotNull { i -> arr.optInt(i, 0).takeIf { it != 0 } }
-          }
-          // Old format: single keycode + modifier booleans
-          val result = mutableListOf<Int>()
-          if (btn.optBoolean("holdShift", false)) result.add(340) // GLFW_KEY_LEFT_SHIFT
-          if (btn.optBoolean("holdCtrl",  false)) result.add(341) // GLFW_KEY_LEFT_CONTROL
-          if (btn.optBoolean("holdAlt",   false)) result.add(342) // GLFW_KEY_LEFT_ALT
-          val kc = btn.optInt("keycode", 0)
-          if (kc != 0) result.add(kc)
-          return result
-      }
+            ExprParser(value).parse()
+        } catch (_: Exception) {
+            0f
+        }
+    }
 
-      /**
-       * Convert a ZL1 keycode integer to a ZL2 click event JSON object.
-       *
-       * Negative values are ZL1 special-button codes mapped to launcher events.
-       * Non-negative values are GLFW integer codes converted via glfwIntToName.
-       * Unknown GLFW codes (not in glfwIntToName) are silently dropped.
-       */
-      private fun keycodeToEventJson(keycode: Int): JSONObject? = when (keycode) {
-          SPECIALBTN_KEYBOARD     -> launcherEventJson(LAUNCHER_EVENT_SWITCH_IME)
-          SPECIALBTN_TOGGLECTRL,
-          SPECIALBTN_MENU         -> launcherEventJson(LAUNCHER_EVENT_SWITCH_MENU)
-          SPECIALBTN_MOUSEPRI     -> launcherEventJson(GLFW_MOUSE_LEFT)
-          SPECIALBTN_MOUSESEC     -> launcherEventJson(GLFW_MOUSE_RIGHT)
-          SPECIALBTN_MOUSEMID     -> launcherEventJson(GLFW_MOUSE_MIDDLE)
-          SPECIALBTN_SCROLLUP     -> launcherEventJson(LAUNCHER_EVENT_SCROLL_UP)
-          SPECIALBTN_SCROLLDOWN   -> launcherEventJson(LAUNCHER_EVENT_SCROLL_DOWN)
-          SPECIALBTN_VIRTUALMOUSE -> null
-          0                       -> null
-          else -> {
-              val glfwName = glfwIntToName[keycode]
-              if (glfwName != null) {
-                  JSONObject().apply { put("type", "key"); put("key", glfwName) }
-              } else {
-                  null // Unknown GLFW code — drop silently
-              }
-          }
-      }
+    private fun replaceFunctionCalls(expression: String, name: String, factor: Float): String {
+        val builder = StringBuilder()
+        var index = 0
+        while (index < expression.length) {
+            if (expression.startsWith("$name(", index)) {
+                val start = index + name.length + 1
+                val end = expression.indexOf(')', start)
+                if (end > start) {
+                    val argument = expression.substring(start, end).toFloatOrNull()
+                    if (argument != null) {
+                        builder.append(argument * factor)
+                        index = end + 1
+                        continue
+                    }
+                }
+            }
+            builder.append(expression[index])
+            index++
+        }
+        return builder.toString()
+    }
 
-      private fun launcherEventJson(key: String) = JSONObject().apply {
-          put("type", "launcher_event"); put("key", key)
-      }
+    private fun stripUnresolvedTokens(expression: String): String {
+        val builder = StringBuilder()
+        var index = 0
+        while (index < expression.length) {
+            if (expression.startsWith("\${", index)) {
+                val end = expression.indexOf('}', index + 2)
+                if (end >= 0) {
+                    builder.append("0.0")
+                    index = end + 1
+                    continue
+                }
+            }
+            builder.append(expression[index])
+            index++
+        }
+        return builder.toString()
+    }
 
-      // ─────────────────────────────────────────────────────────────────────────
-      // Position expression evaluator
-      // ─────────────────────────────────────────────────────────────────────────
+    private fun toPosition(geometry: WidgetGeometry, metrics: ConversionMetrics): ButtonPosition {
+        val availableWidth = (metrics.screenWidthPx - geometry.widthPx).coerceAtLeast(1f)
+        val availableHeight = (metrics.screenHeightPx - geometry.heightPx).coerceAtLeast(1f)
+        return ButtonPosition(
+            x = (geometry.leftPx / availableWidth * 10000f).roundToInt().coerceIn(0, 10000),
+            y = (geometry.topPx / availableHeight * 10000f).roundToInt().coerceIn(0, 10000)
+        )
+    }
 
-      /**
-       * Evaluate a ZL1 dynamic position expression and return a normalised [0,1] fraction.
-       *
-       * @param expr          The dynamicX or dynamicY expression string from the ZL1 JSON.
-       * @param widthPx       Button width in pixels at the reference density.
-       * @param heightPx      Button height in pixels at the reference density.
-       * @param screenDimPx   REF_W for an X expression, REF_H for a Y expression.
-       * @param preferredScale The layout's scaledAt value (default 100).
-       *
-       * All variable tokens are substituted with their pixel equivalents, the
-       * arithmetic is evaluated, and the result is divided by [screenDimPx] to
-       * obtain a [0,1] fraction for the button's LEFT (or TOP) edge.
-       */
-      private fun parseExpr(
-          expr: String,
-          widthPx: Float,
-          heightPx: Float,
-          screenDimPx: Float,
-          preferredScale: Float = 100f
-      ): Float {
-          if (expr.isBlank()) return 0f
-          return try {
-              val d = "$"
-              val marginPx = MARGIN_DP * DEFAULT_DENSITY
+    private fun toButtonSize(geometry: WidgetGeometry, metrics: ConversionMetrics): ButtonSize {
+        val density = metrics.density.takeIf { it > 0f } ?: 1f
+        return ButtonSize(
+            type = ButtonSize.Type.Dp,
+            widthDp = (geometry.widthPx / density).coerceAtLeast(5f),
+            heightDp = (geometry.heightPx / density).coerceAtLeast(5f),
+            widthPercentage = (geometry.widthPx / metrics.screenWidthPx * 10000f)
+                .roundToInt().coerceIn(100, 10000),
+            heightPercentage = (geometry.heightPx / metrics.screenHeightPx * 10000f)
+                .roundToInt().coerceIn(100, 10000),
+            widthReference = ButtonSize.Reference.ScreenWidth,
+            heightReference = ButtonSize.Reference.ScreenHeight
+        )
+    }
 
-              // Substitute variable tokens with their pixel-value equivalents.
-              // Order matters: replace longer/more-specific names before shorter ones
-              // (e.g. screen_width before width) to avoid partial replacements.
-              var s = expr.trim()
-                  .replace(d + "{screen_width}",    "%.4f".format(REF_W))
-                  .replace(d + "{screen_height}",   "%.4f".format(REF_H))
-                  .replace(d + "{right}",           "(%.4f-%.4f)".format(REF_W, widthPx))
-                  .replace(d + "{bottom}",          "(%.4f-%.4f)".format(REF_H, heightPx))
-                  .replace(d + "{width}",           "%.4f".format(widthPx))
-                  .replace(d + "{height}",          "%.4f".format(heightPx))
-                  .replace(d + "{dp}",              "%.4f".format(DEFAULT_DENSITY))
-                  .replace(d + "{preferred_scale}", "%.2f".format(preferredScale))
-                  .replace(d + "{ratio}",           "1.0")
-                  .replace(d + "{margin}",          "%.4f".format(marginPx))
+    private fun drawerChildGeometry(
+        drawer: LegacyDrawer,
+        drawerGeometry: WidgetGeometry,
+        index: Int,
+        scaledAt: Float,
+        metrics: ConversionMetrics
+    ): WidgetGeometry {
+        return when (drawer.orientation.uppercase()) {
+            "FREE" -> geometry(drawer.children[index], scaledAt, metrics)
+            else -> {
+                val density = metrics.density.takeIf { it > 0f } ?: 1f
+                val marginPx = MARGIN_DP * density
+                val stepX = drawerGeometry.widthPx + marginPx
+                val stepY = drawerGeometry.heightPx + marginPx
+                val offset = (index + 1).toFloat()
+                val left = when (drawer.orientation.uppercase()) {
+                    "RIGHT" -> drawerGeometry.leftPx + stepX * offset
+                    "LEFT" -> drawerGeometry.leftPx - stepX * offset
+                    else -> drawerGeometry.leftPx
+                }
+                val top = when (drawer.orientation.uppercase()) {
+                    "DOWN" -> drawerGeometry.topPx + stepY * offset
+                    "UP" -> drawerGeometry.topPx - stepY * offset
+                    else -> drawerGeometry.topPx
+                }
+                // ControlDrawer.resizeButtons: children take the drawer's size.
+                WidgetGeometry(left, top, drawerGeometry.widthPx, drawerGeometry.heightPx)
+            }
+        }
+    }
 
-              // Replace px(value) calls: converts dp→px = value * DEFAULT_DENSITY.
-              s = replacePxCalls(s, DEFAULT_DENSITY)
-              // Replace dp(value) calls: converts px→dp = value / DEFAULT_DENSITY.
-              s = replaceDpCalls(s, DEFAULT_DENSITY)
-              // Strip any remaining unresolved tokens.
-              s = stripUnresolved(s, d)
+    // ─────────────────────────────────────────────────────────────────────────
+    // ZL2 model construction
+    // ─────────────────────────────────────────────────────────────────────────
 
-              // Evaluate arithmetic expression (result is in pixels).
-              // Divide by screen dimension to get normalised [0,1] fraction.
-              (ExprParser(s).parse() / screenDimPx).coerceIn(0f, 1f)
-          } catch (_: Exception) { 0f }
-      }
+    private fun buildControlLayout(legacy: LegacyLayout, metrics: ConversionMetrics): ControlLayout {
+        val buttonStyles = ButtonStyleFactory(metrics)
+        val joystickStyles = JoystickStyleFactory()
 
-      /**
-       * Replace px(number) calls: px(v) converts dp value v to pixels = v * density.
-       */
-      private fun replacePxCalls(expr: String, density: Float): String {
-          val sb = StringBuilder()
-          var i = 0
-          while (i < expr.length) {
-              if (expr.startsWith("px(", i)) {
-                  val start = i + 3
-                  val end   = expr.indexOf(')', start)
-                  if (end > start) {
-                      val dpVal = expr.substring(start, end).toFloatOrNull() ?: 0f
-                      sb.append("%.4f".format(dpVal * density))
-                      i = end + 1
-                      continue
-                  }
-              }
-              sb.append(expr[i])
-              i++
-          }
-          return sb.toString()
-      }
+        val mainButtons = mutableListOf<NormalData>()
+        legacy.buttons.forEach { button ->
+            val widgetGeometry = geometry(button, legacy.scaledAt, metrics)
+            val converted = convertNormalButton(
+                button = button,
+                geometry = widgetGeometry,
+                styleId = buttonStyles.styleId(button, widgetGeometry),
+                metrics = metrics
+            ) ?: return@forEach
+            mainButtons += converted
+        }
 
-      /**
-       * Replace dp(number) calls: dp(v) converts pixel value v to dp = v / density.
-       */
-      private fun replaceDpCalls(expr: String, density: Float): String {
-          val sb = StringBuilder()
-          var i = 0
-          while (i < expr.length) {
-              if (expr.startsWith("dp(", i)) {
-                  val start = i + 3
-                  val end   = expr.indexOf(')', start)
-                  if (end > start) {
-                      val pxVal = expr.substring(start, end).toFloatOrNull() ?: 0f
-                      sb.append("%.4f".format(if (density != 0f) pxVal / density else 0f))
-                      i = end + 1
-                      continue
-                  }
-              }
-              sb.append(expr[i])
-              i++
-          }
-          return sb.toString()
-      }
+        val drawerLayers = mutableListOf<ControlLayer>()
+        legacy.drawers.forEachIndexed { index, drawer ->
+            val drawerGeometry = geometry(drawer.properties, legacy.scaledAt, metrics)
+            val layerUuid = newControlUuid()
+            val children = drawer.children.mapIndexedNotNull { childIndex, child ->
+                val childGeometry = drawerChildGeometry(
+                    drawer = drawer,
+                    drawerGeometry = drawerGeometry,
+                    index = childIndex,
+                    scaledAt = legacy.scaledAt,
+                    metrics = metrics
+                )
+                convertNormalButton(
+                    button = child,
+                    geometry = childGeometry,
+                    styleId = buttonStyles.styleId(child, childGeometry),
+                    metrics = metrics
+                )
+            }
+            drawerLayers += ControlLayer(
+                name = "Drawer ${index + 1}",
+                uuid = layerUuid,
+                hide = true,
+                hideWhenMouse = false,
+                hideWhenGamepad = false,
+                visibilityType = VisibilityType.ALWAYS,
+                normalButtons = children
+            )
 
-      /**
-       * Replace any remaining variable tokens (dollar + brace-enclosed name) with "0.0".
-       */
-      private fun stripUnresolved(expr: String, dollar: String): String {
-          val sb = StringBuilder()
-          var i = 0
-          while (i < expr.length) {
-              if (expr.startsWith(dollar + "{", i)) {
-                  val end = expr.indexOf('}', i + dollar.length + 1)
-                  if (end >= 0) { sb.append("0.0"); i = end + 1; continue }
-              }
-              sb.append(expr[i])
-              i++
-          }
-          return sb.toString()
-      }
+            val trigger = convertNormalButton(
+                button = drawer.properties,
+                geometry = drawerGeometry,
+                styleId = buttonStyles.styleId(drawer.properties, drawerGeometry),
+                metrics = metrics
+            )
+            if (trigger != null) {
+                mainButtons += trigger.prependEvent(ClickEvent(ClickEvent.Type.SwitchLayer, layerUuid))
+            } else {
+                // Same fallback as the old converter: keep the drawer's buttons reachable.
+                mainButtons += children
+            }
+        }
 
-      // ─────────────────────────────────────────────────────────────────────────
-      // Minimal recursive-descent arithmetic parser
-      // Supports: +, -, *, /, (, ), unary minus, float literals.
-      // ─────────────────────────────────────────────────────────────────────────
+        val joysticks = legacy.joysticks.mapNotNull { joystick ->
+            convertJoystick(joystick, legacy.scaledAt, metrics, joystickStyles.styleId(joystick))
+        }
 
-      private class ExprParser(private val s: String) {
-          private var i = 0
-          fun parse() = expr()
-          private fun expr(): Float {
-              var r = term(); spaces()
-              while (i < s.length) {
-                  val op = s[i]
-                  if (op == '+' || op == '-') { i++; spaces(); r = if (op == '+') r + term() else r - term(); spaces() } else break
-              }
-              return r
-          }
-          private fun term(): Float {
-              var r = unary(); spaces()
-              while (i < s.length) {
-                  val op = s[i]
-                  if (op == '*' || op == '/') { i++; spaces(); val d = unary(); r = if (op == '*') r * d else if (d != 0f) r / d else 0f; spaces() } else break
-              }
-              return r
-          }
-          private fun unary(): Float {
-              spaces()
-              return if (i < s.length && s[i] == '-') { i++; -unary() }
-              else if (i < s.length && s[i] == '+') { i++; unary() }
-              else primary()
-          }
-          private fun primary(): Float {
-              spaces()
-              if (i < s.length && s[i] == '(') {
-                  i++; val v = expr(); spaces(); if (i < s.length && s[i] == ')') i++; return v
-              }
-              val start = i
-              if (i < s.length && (s[i] == '-' || s[i] == '+')) i++
-              while (i < s.length && (s[i].isDigit() || s[i] == '.' || s[i] == 'E' || s[i] == 'e' ||
-                         ((s[i] == '+' || s[i] == '-') && i > 0 && (s[i-1] == 'E' || s[i-1] == 'e')))) i++
-              return s.substring(start, i).toFloatOrNull() ?: 0f
-          }
-          private fun spaces() { while (i < s.length && s[i].isWhitespace()) i++ }
-      }
-  }
-  
+        val mainLayer = ControlLayer(
+            name = "main",
+            uuid = newControlUuid(),
+            hide = false,
+            hideWhenMouse = false,
+            hideWhenGamepad = false,
+            visibilityType = VisibilityType.ALWAYS,
+            normalButtons = mainButtons,
+            joystickButtons = joysticks
+        )
+
+        return ControlLayout(
+            info = ControlLayout.Info(
+                name = TranslatableString(legacy.info.name, emptyList()),
+                author = TranslatableString(legacy.info.author, emptyList()),
+                description = TranslatableString(legacy.info.description, emptyList()),
+                versionCode = 0,
+                versionName = legacy.info.version
+            ),
+            layers = listOf(mainLayer) + drawerLayers,
+            styles = buttonStyles.styles(),
+            joystickStyles = joystickStyles.styles(),
+            editorVersion = 12
+        )
+    }
+
+    private fun convertNormalButton(
+        button: LegacyButton,
+        geometry: WidgetGeometry,
+        styleId: String,
+        metrics: ConversionMetrics
+    ): NormalData? {
+        val visibility = visibilityOf(button.displayInGame, button.displayInMenu) ?: return null
+        // Positional on purpose: the event list parameter backs a private property.
+        return NormalData(
+            TranslatableString(button.name, emptyList()),
+            newControlUuid(),
+            toPosition(geometry, metrics),
+            toButtonSize(geometry, metrics),
+            styleId,
+            TextAlignment.Center,
+            false,
+            false,
+            false,
+            visibility,
+            button.keycodes.mapNotNull(::keycodeToEvent),
+            button.isSwipeable,
+            button.passThrough,
+            button.isToggle
+        )
+    }
+
+    /** Returns a copy with [event] before the existing click events. */
+    private fun NormalData.prependEvent(event: ClickEvent): NormalData = NormalData(
+        text,
+        uuid,
+        position,
+        buttonSize,
+        buttonStyle,
+        textAlignment,
+        textBold,
+        textItalic,
+        textUnderline,
+        visibilityType,
+        listOf(event) + clickEvents,
+        isSwipple,
+        isPenetrable,
+        isToggleable
+    )
+
+    private fun convertJoystick(
+        joystick: LegacyJoystick,
+        scaledAt: Float,
+        metrics: ConversionMetrics,
+        styleId: String
+    ): JoystickData? {
+        val button = joystick.button
+        val visibility = visibilityOf(button.displayInGame, button.displayInMenu) ?: return null
+        val geometry = geometry(button, scaledAt, metrics)
+
+        val density = metrics.density.takeIf { it > 0f } ?: 1f
+        val sizePx = min(geometry.widthPx, geometry.heightPx).coerceAtLeast(1f)
+        val sizePercentage = (sizePx / metrics.screenHeightPx * 10000f)
+            .roundToInt().coerceIn(JOYSTICK_MIN_SIZE_PERCENTAGE, 10000)
+        // The LayerController joystick is square and driven by sizePercentage, so the
+        // position must use the size that will actually be rendered, not the raw ZL1 one.
+        val renderedSizePx = sizePercentage / 10000f * metrics.screenHeightPx
+        val sizeDp = (renderedSizePx / density).coerceAtLeast(JOYSTICK_MIN_SIZE_DP)
+        val halfSize = renderedSizePx / 2f
+        val lockThreshold = ((JOYSTICK_FORWARD_LOCK_DP * density) / halfSize).coerceIn(0f, 1f)
+        val squareGeometry = WidgetGeometry(geometry.leftPx, geometry.topPx, renderedSizePx, renderedSizePx)
+
+        return JoystickData(
+            uuid = newControlUuid(),
+            position = toPosition(squareGeometry, metrics),
+            sizeType = ButtonSize.Type.Percentage,
+            sizeDp = sizeDp,
+            sizePercentage = sizePercentage,
+            visibilityType = visibility,
+            joystickStyleId = styleId,
+            deadZoneRatio = JOYSTICK_DEAD_ZONE,
+            lockThreshold = lockThreshold,
+            canLock = joystick.forwardLock,
+            // ZL1 "absolute" fixes the joystick center; ZL2's center is always fixed, so
+            // absolute layouts map to drag-from-knob and floating ones to touch-to-start.
+            triggerMode = if (joystick.absolute) JoystickTriggerMode.DRAG else JoystickTriggerMode.TOUCH,
+            directionEvents = zl1DirectionEvents(),
+            lockEvents = listOf(ClickEvent(ClickEvent.Type.Key, "GLFW_KEY_LEFT_CONTROL"))
+        )
+    }
+
+    private fun zl1DirectionEvents(): Map<JoystickDirection, List<ClickEvent>> = mapOf(
+        JoystickDirection.North to listOf(keyEvent("GLFW_KEY_W")),
+        JoystickDirection.NorthEast to listOf(keyEvent("GLFW_KEY_W"), keyEvent("GLFW_KEY_D")),
+        JoystickDirection.East to listOf(keyEvent("GLFW_KEY_D")),
+        JoystickDirection.SouthEast to listOf(keyEvent("GLFW_KEY_S"), keyEvent("GLFW_KEY_D")),
+        JoystickDirection.South to listOf(keyEvent("GLFW_KEY_S")),
+        JoystickDirection.SouthWest to listOf(keyEvent("GLFW_KEY_S"), keyEvent("GLFW_KEY_A")),
+        JoystickDirection.West to listOf(keyEvent("GLFW_KEY_A")),
+        JoystickDirection.NorthWest to listOf(keyEvent("GLFW_KEY_W"), keyEvent("GLFW_KEY_A"))
+    )
+
+    private fun keyEvent(name: String) = ClickEvent(ClickEvent.Type.Key, name)
+
+    private fun visibilityOf(inGame: Boolean, inMenu: Boolean): VisibilityType? = when {
+        inGame && inMenu -> VisibilityType.ALWAYS
+        inGame -> VisibilityType.IN_GAME
+        inMenu -> VisibilityType.IN_MENU
+        // ZL1 hides the button in both cases; LayerController has no "never".
+        else -> null
+    }
+
+    private fun keycodeToEvent(keycode: Int): ClickEvent? = when (keycode) {
+        SPECIALBTN_KEYBOARD -> ClickEvent(ClickEvent.Type.LauncherEvent, LAUNCHER_EVENT_SWITCH_IME)
+        // Toggle-controls and virtual-mouse have no LayerController event equivalent.
+        SPECIALBTN_TOGGLECTRL, SPECIALBTN_VIRTUALMOUSE -> null
+        SPECIALBTN_MOUSEPRI -> mouseEvent("GLFW_MOUSE_BUTTON_LEFT")
+        SPECIALBTN_MOUSESEC -> mouseEvent("GLFW_MOUSE_BUTTON_RIGHT")
+        SPECIALBTN_MOUSEMID -> mouseEvent("GLFW_MOUSE_BUTTON_MIDDLE")
+        SPECIALBTN_SCROLLUP -> ClickEvent(ClickEvent.Type.LauncherEvent, LAUNCHER_EVENT_SCROLL_UP)
+        SPECIALBTN_SCROLLDOWN -> ClickEvent(ClickEvent.Type.LauncherEvent, LAUNCHER_EVENT_SCROLL_DOWN)
+        SPECIALBTN_MENU -> ClickEvent(ClickEvent.Type.LauncherEvent, LAUNCHER_EVENT_SWITCH_MENU)
+        0 -> null
+        else -> glfwIntToName[keycode]?.let { keyEvent(it) }
+    }
+
+    private fun mouseEvent(name: String) = ClickEvent(ClickEvent.Type.LauncherEvent, name)
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Style synthesis
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private class ButtonStyleFactory(private val metrics: ConversionMetrics) {
+        private val styles = mutableListOf<ButtonStyle>()
+        private val styleIds = mutableMapOf<String, String>()
+        private val density = metrics.density.takeIf { it > 0f } ?: 1f
+
+        fun styleId(button: LegacyButton, geometry: WidgetGeometry): String {
+            val radiusDp = (min(geometry.widthPx, geometry.heightPx) / 2f *
+                    (button.cornerRadiusPercent / 100f) / density).coerceIn(0f, 100f)
+            val borderWidth = button.strokeWidthDp.roundToInt().coerceIn(0, 50)
+            val key = "${button.bgColor}|${button.strokeColor}|$borderWidth|" +
+                    "${button.opacity}|$radiusDp"
+            return styleIds.getOrPut(key) {
+                val uuid = newControlUuid()
+                val alpha = button.opacity.coerceIn(0f, 1f)
+                val config = ButtonStyle.StyleConfig(
+                    alpha = alpha,
+                    pressedAlpha = alpha,
+                    backgroundColor = Color(button.bgColor),
+                    pressedBackgroundColor = Color(button.bgColor),
+                    contentColor = Color.White,
+                    pressedContentColor = Color.White,
+                    fontSize = null,
+                    pressedFontSize = null,
+                    borderWidth = borderWidth,
+                    pressedBorderWidth = borderWidth,
+                    borderColor = Color(button.strokeColor),
+                    pressedBorderColor = Color(button.strokeColor),
+                    borderRadius = ButtonShape(radiusDp),
+                    pressedBorderRadius = ButtonShape(radiusDp)
+                )
+                styles += ButtonStyle(
+                    name = "ZL1 ${styles.size + 1}",
+                    uuid = uuid,
+                    animateSwap = false,
+                    commonStyle = true,
+                    lightStyle = config,
+                    darkStyle = config
+                )
+                uuid
+            }
+        }
+
+        fun styles(): List<ButtonStyle> = styles
+    }
+
+    private class JoystickStyleFactory {
+        private val styles = mutableListOf<JoystickStyle>()
+        private val styleIds = mutableMapOf<String, String>()
+
+        fun styleId(joystick: LegacyJoystick): String {
+            val button = joystick.button
+            val borderWidth = button.strokeWidthDp.roundToInt().coerceIn(0, 50)
+            val shape = (button.cornerRadiusPercent / 2f).roundToInt().coerceIn(0, 50)
+            val key = "${button.bgColor}|${button.strokeColor}|$borderWidth|" +
+                    "${button.opacity}|$shape"
+            return styleIds.getOrPut(key) {
+                val uuid = newControlUuid()
+                val config = JoystickStyle.StyleConfig(
+                    alpha = button.opacity.coerceIn(0f, 1f),
+                    backgroundColor = Color(button.bgColor),
+                    joystickColor = Color.White.copy(alpha = 0.5f),
+                    joystickCanLockColor = Color.Yellow.copy(alpha = 0.5f),
+                    joystickLockedColor = Color.Green.copy(alpha = 0.5f),
+                    lockMarkColor = Color.White,
+                    borderWidthRatio = borderWidth,
+                    borderColor = Color(button.strokeColor),
+                    backgroundShape = shape,
+                    joystickShape = 50,
+                    joystickSize = 0.5f
+                )
+                styles += JoystickStyle(
+                    name = "ZL1 Joystick ${styles.size + 1}",
+                    uuid = uuid,
+                    commonStyle = true,
+                    lightStyle = config,
+                    darkStyle = config
+                )
+                uuid
+            }
+        }
+
+        fun styles(): List<JoystickStyle> = styles
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // JSON helpers
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private fun JsonObject.string(key: String, default: String = ""): String =
+        (this[key] as? JsonPrimitive)?.contentOrNull ?: default
+
+    private fun JsonObject.float(key: String, default: Float): Float =
+        (this[key] as? JsonPrimitive)?.doubleOrNull?.toFloat() ?: default
+
+    private fun JsonObject.int(key: String, default: Int): Int =
+        (this[key] as? JsonPrimitive)?.doubleOrNull?.toInt() ?: default
+
+    private fun JsonObject.boolean(key: String, default: Boolean): Boolean =
+        (this[key] as? JsonPrimitive)?.booleanOrNull ?: default
+
+    private fun JsonObject.objectOrNull(key: String): JsonObject? = this[key] as? JsonObject
+
+    private fun JsonObject.arrayOrNull(key: String): JsonArray? = this[key] as? JsonArray
+
+    private fun String.sanitize(): String = if (this == "null" || isBlank()) "" else this
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Minimal recursive-descent arithmetic parser
+    // Supports: +, -, *, /, (, ), unary minus, float literals.
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private class ExprParser(private val source: String) {
+        private var index = 0
+
+        fun parse(): Float = expr()
+
+        private fun expr(): Float {
+            var result = term()
+            spaces()
+            while (index < source.length) {
+                val op = source[index]
+                if (op == '+' || op == '-') {
+                    index++
+                    spaces()
+                    result = if (op == '+') result + term() else result - term()
+                    spaces()
+                } else {
+                    break
+                }
+            }
+            return result
+        }
+
+        private fun term(): Float {
+            var result = unary()
+            spaces()
+            while (index < source.length) {
+                val op = source[index]
+                if (op == '*' || op == '/') {
+                    index++
+                    spaces()
+                    val divisor = unary()
+                    result = if (op == '*') result * divisor else if (divisor != 0f) result / divisor else 0f
+                    spaces()
+                } else {
+                    break
+                }
+            }
+            return result
+        }
+
+        private fun unary(): Float {
+            spaces()
+            return when {
+                index < source.length && source[index] == '-' -> {
+                    index++
+                    -unary()
+                }
+                index < source.length && source[index] == '+' -> {
+                    index++
+                    unary()
+                }
+                else -> primary()
+            }
+        }
+
+        private fun primary(): Float {
+            spaces()
+            if (index < source.length && source[index] == '(') {
+                index++
+                val value = expr()
+                spaces()
+                if (index < source.length && source[index] == ')') index++
+                return value
+            }
+            val start = index
+            if (index < source.length && (source[index] == '-' || source[index] == '+')) index++
+            while (index < source.length && (
+                        source[index].isDigit() ||
+                                source[index] == '.' ||
+                                source[index] == 'E' || source[index] == 'e' ||
+                                ((source[index] == '+' || source[index] == '-') &&
+                                        index > 0 && (source[index - 1] == 'E' || source[index - 1] == 'e'))
+                        )
+            ) {
+                index++
+            }
+            return source.substring(start, index).toFloatOrNull() ?: 0f
+        }
+
+        private fun spaces() {
+            while (index < source.length && source[index].isWhitespace()) index++
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // ZL1 GLFW integer -> GLFW key name
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private val glfwIntToName: Map<Int, String> = mapOf(
+        // Printable keys
+        32 to "GLFW_KEY_SPACE",
+        39 to "GLFW_KEY_APOSTROPHE",
+        44 to "GLFW_KEY_COMMA",
+        45 to "GLFW_KEY_MINUS",
+        46 to "GLFW_KEY_PERIOD",
+        47 to "GLFW_KEY_SLASH",
+        48 to "GLFW_KEY_0",
+        49 to "GLFW_KEY_1",
+        50 to "GLFW_KEY_2",
+        51 to "GLFW_KEY_3",
+        52 to "GLFW_KEY_4",
+        53 to "GLFW_KEY_5",
+        54 to "GLFW_KEY_6",
+        55 to "GLFW_KEY_7",
+        56 to "GLFW_KEY_8",
+        57 to "GLFW_KEY_9",
+        59 to "GLFW_KEY_SEMICOLON",
+        61 to "GLFW_KEY_EQUAL",
+        65 to "GLFW_KEY_A",
+        66 to "GLFW_KEY_B",
+        67 to "GLFW_KEY_C",
+        68 to "GLFW_KEY_D",
+        69 to "GLFW_KEY_E",
+        70 to "GLFW_KEY_F",
+        71 to "GLFW_KEY_G",
+        72 to "GLFW_KEY_H",
+        73 to "GLFW_KEY_I",
+        74 to "GLFW_KEY_J",
+        75 to "GLFW_KEY_K",
+        76 to "GLFW_KEY_L",
+        77 to "GLFW_KEY_M",
+        78 to "GLFW_KEY_N",
+        79 to "GLFW_KEY_O",
+        80 to "GLFW_KEY_P",
+        81 to "GLFW_KEY_Q",
+        82 to "GLFW_KEY_R",
+        83 to "GLFW_KEY_S",
+        84 to "GLFW_KEY_T",
+        85 to "GLFW_KEY_U",
+        86 to "GLFW_KEY_V",
+        87 to "GLFW_KEY_W",
+        88 to "GLFW_KEY_X",
+        89 to "GLFW_KEY_Y",
+        90 to "GLFW_KEY_Z",
+        91 to "GLFW_KEY_LEFT_BRACKET",
+        92 to "GLFW_KEY_BACKSLASH",
+        93 to "GLFW_KEY_RIGHT_BRACKET",
+        96 to "GLFW_KEY_GRAVE_ACCENT",
+        161 to "GLFW_KEY_WORLD_1",
+        162 to "GLFW_KEY_WORLD_2",
+        // Function / control keys
+        256 to "GLFW_KEY_ESCAPE",
+        257 to "GLFW_KEY_ENTER",
+        258 to "GLFW_KEY_TAB",
+        259 to "GLFW_KEY_BACKSPACE",
+        260 to "GLFW_KEY_INSERT",
+        261 to "GLFW_KEY_DELETE",
+        262 to "GLFW_KEY_RIGHT",
+        263 to "GLFW_KEY_LEFT",
+        264 to "GLFW_KEY_DOWN",
+        265 to "GLFW_KEY_UP",
+        266 to "GLFW_KEY_PAGE_UP",
+        267 to "GLFW_KEY_PAGE_DOWN",
+        268 to "GLFW_KEY_HOME",
+        269 to "GLFW_KEY_END",
+        280 to "GLFW_KEY_CAPS_LOCK",
+        281 to "GLFW_KEY_SCROLL_LOCK",
+        282 to "GLFW_KEY_NUM_LOCK",
+        283 to "GLFW_KEY_PRINT_SCREEN",
+        284 to "GLFW_KEY_PAUSE",
+        // F-keys
+        290 to "GLFW_KEY_F1",
+        291 to "GLFW_KEY_F2",
+        292 to "GLFW_KEY_F3",
+        293 to "GLFW_KEY_F4",
+        294 to "GLFW_KEY_F5",
+        295 to "GLFW_KEY_F6",
+        296 to "GLFW_KEY_F7",
+        297 to "GLFW_KEY_F8",
+        298 to "GLFW_KEY_F9",
+        299 to "GLFW_KEY_F10",
+        300 to "GLFW_KEY_F11",
+        301 to "GLFW_KEY_F12",
+        302 to "GLFW_KEY_F13",
+        303 to "GLFW_KEY_F14",
+        304 to "GLFW_KEY_F15",
+        305 to "GLFW_KEY_F16",
+        306 to "GLFW_KEY_F17",
+        307 to "GLFW_KEY_F18",
+        308 to "GLFW_KEY_F19",
+        309 to "GLFW_KEY_F20",
+        310 to "GLFW_KEY_F21",
+        311 to "GLFW_KEY_F22",
+        312 to "GLFW_KEY_F23",
+        313 to "GLFW_KEY_F24",
+        314 to "GLFW_KEY_F25",
+        // Numpad
+        320 to "GLFW_KEY_KP_0",
+        321 to "GLFW_KEY_KP_1",
+        322 to "GLFW_KEY_KP_2",
+        323 to "GLFW_KEY_KP_3",
+        324 to "GLFW_KEY_KP_4",
+        325 to "GLFW_KEY_KP_5",
+        326 to "GLFW_KEY_KP_6",
+        327 to "GLFW_KEY_KP_7",
+        328 to "GLFW_KEY_KP_8",
+        329 to "GLFW_KEY_KP_9",
+        330 to "GLFW_KEY_KP_DECIMAL",
+        331 to "GLFW_KEY_KP_DIVIDE",
+        332 to "GLFW_KEY_KP_MULTIPLY",
+        333 to "GLFW_KEY_KP_SUBTRACT",
+        334 to "GLFW_KEY_KP_ADD",
+        335 to "GLFW_KEY_KP_ENTER",
+        336 to "GLFW_KEY_KP_EQUAL",
+        // Modifiers
+        340 to "GLFW_KEY_LEFT_SHIFT",
+        341 to "GLFW_KEY_LEFT_CONTROL",
+        342 to "GLFW_KEY_LEFT_ALT",
+        343 to "GLFW_KEY_LEFT_SUPER",
+        344 to "GLFW_KEY_RIGHT_SHIFT",
+        345 to "GLFW_KEY_RIGHT_CONTROL",
+        346 to "GLFW_KEY_RIGHT_ALT",
+        347 to "GLFW_KEY_RIGHT_SUPER",
+        348 to "GLFW_KEY_MENU"
+    )
+}
+
+/** A short widget/layer identifier, matching the LayerController style. */
+private fun newControlUuid(): String =
+    UUID.randomUUID().toString().replace("-", "").take(18)
