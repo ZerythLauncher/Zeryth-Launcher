@@ -720,6 +720,12 @@ if "consume hub requests per frame" not in _mobile_text:
         "        sunrise_client::android_controls::set_zeryth_controls(\n"
         "            Self::game_dir().join(\"zeryth-controls.json\").is_file(),\n"
         "        );\n"
+        # ZL2 aims at the crosshair. The hotbar's Started check runs before
+        # controls.update and is not mode-gated, so slot selection still works.
+        "        if sunrise_client::android_controls::zeryth_controls() {\n"
+        "            self.client.mobile.controls.settings.mode =\n"
+        "                sunrise_client::android_controls::Mode::Crosshair;\n"
+        "        }\n"
         "        sunrise_client::android::set_zeryth_playing(\n"
         "            self.client.title.0.is_none()\n"
         "                && self.client.screen == Screen::Playing\n"

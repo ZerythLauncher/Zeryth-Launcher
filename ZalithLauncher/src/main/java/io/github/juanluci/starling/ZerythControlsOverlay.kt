@@ -3,6 +3,7 @@ package io.github.juanluci.starling
 import android.zeryth.launcher.bridge.CURSOR_DISABLED
 import android.zeryth.launcher.bridge.CURSOR_ENABLED
 import android.zeryth.launcher.setting.GameUiSettings
+import android.zeryth.launcher.setting.enums.GestureActionType
 import android.zeryth.launcher.setting.enums.MouseControlMode
 import android.zeryth.launcher.setting.enums.toAction
 import android.zeryth.launcher.ui.components.MenuState
@@ -487,6 +488,9 @@ private fun ZalithControls(
                     // out, the rest keeps flowing to the engine. The last
                     // position is kept so a scheme switch can release them.
                     val tracked = mutableMapOf<PointerId, Offset>()
+                    // Pointers the mouse layer owns: a quick release still
+                    // replays one started touch (hotbar select), exactly once.
+                    val tapCandidates = mutableMapOf<PointerId, Triple<Offset, Long, Boolean>>()
                     var wasZerythEnabled = currentZerythEnabled
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Final)
@@ -503,6 +507,7 @@ private fun ZalithControls(
                             if (currentHubOpen) {
                                 // The hub owns input: finish any replayed
                                 // pointer and forward nothing under it.
+                                tapCandidates.clear()
                                 if (tracked.remove(change.id) != null) {
                                     forwardAt(
                                         change.id,
@@ -531,6 +536,45 @@ private fun ZalithControls(
                                         StarlingActivity.TOUCH_ACTION_DOWN,
                                         change.position
                                     )
+                                } else if (currentPlaying && currentZerythEnabled
+                                    && !currentHubOpen && !change.isConsumed
+                                ) {
+                                    // The mouse layer owns it; a quick release
+                                    // still replays one started touch (hotbar
+                                    // select), exactly once.
+                                    tapCandidates[change.id] = Triple(
+                                        change.position,
+                                        change.uptimeMillis,
+                                        false
+                                    )
+                                }
+                                return@forEach
+                            }
+                            val candidate = tapCandidates[change.id]
+                            if (candidate != null) {
+                                if (!change.pressed) {
+                                    tapCandidates.remove(change.id)
+                                    // Exactly one activation: when gestures are on
+                                    // and the captured tap is a right button,
+                                    // onCapturedTap delivers it; the observer must
+                                    // not also replay a left tap.
+                                    val capturedRight =
+                                        ControlSettings.gestureControl.flow.value &&
+                                            ControlSettings.gestureTapMouseAction.flow.value ==
+                                            GestureActionType.MOUSE_RIGHT
+                                    if (!capturedRight && !candidate.third
+                                        && change.uptimeMillis - candidate.second <= 250L
+                                    ) {
+                                        sendSyntheticTap(
+                                            candidate.first,
+                                            IntSize(size.width, size.height)
+                                        )
+                                    }
+                                } else if ((change.position - candidate.first)
+                                        .getDistance() > viewConfiguration.touchSlop
+                                ) {
+                                    tapCandidates[change.id] =
+                                        Triple(candidate.first, candidate.second, true)
                                 }
                                 return@forEach
                             }
@@ -859,17 +903,14 @@ private fun MouseControlLayout(
                 )
             }
         },
-        onCapturedTap = { position ->
-            when (tapAction) {
-                // Vanilla puts a mouse event at the cursor; a left tap is
-                // replayed as a touch so hotbar/attack/use keep location.
-                LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_LEFT.toInt() ->
-                    sendSyntheticTap(position, screenSize)
-
-                LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_RIGHT.toInt() -> {
-                    StarlingActivity.sendCustomInputState("key.mouse.right", true)
-                    StarlingActivity.sendCustomInputState("key.mouse.right", false)
-                }
+        onCapturedTap = { _ ->
+            // The observer replays the primary tap as a started touch (once,
+            // via tapCandidates); only a configured non-left action is added.
+            if (ControlSettings.gestureControl.flow.value &&
+                tapAction == LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_RIGHT.toInt()
+            ) {
+                StarlingActivity.sendCustomInputState("key.mouse.right", true)
+                StarlingActivity.sendCustomInputState("key.mouse.right", false)
             }
         },
         onCapturedLongPress = { holdToken(longPressAction) },
