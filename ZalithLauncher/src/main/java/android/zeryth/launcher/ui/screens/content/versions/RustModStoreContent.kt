@@ -130,23 +130,35 @@ fun RustModStoreContent(
     }
 
     LaunchedEffect(registryReload) {
+        val cacheDir = File(context.filesDir, "mod-browser").apply { mkdirs() }
+        val cache = File(cacheDir, "sunrise-index.json")
+        // Cache-first: show the last index immediately instead of holding the
+        // spinner for the whole network download. The fetch below still runs
+        // on every open/refresh, so updates and the refresh button behave as
+        // before and a stale cache is replaced in place.
+        if (registry == null && cache.isFile) {
+            withContext(Dispatchers.IO) {
+                runCatching { RustContentStore.parseRegistryIndex(cache.readBytes()) }
+            }.onSuccess {
+                registry = it
+                registryError = null
+            }
+        }
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
-                val cacheDir = File(context.filesDir, "mod-browser").apply { mkdirs() }
-                val cache = File(cacheDir, "sunrise-index.json")
-                val bytes = runCatching {
-                    RustContentStore.fetchBytes(RustContentStore.REGISTRY_INDEX_URL)
-                        .also { cache.writeBytes(it) }
-                }.getOrElse { e ->
-                    if (cache.isFile) cache.readBytes() else throw e
-                }
+                val bytes = RustContentStore.fetchBytes(RustContentStore.REGISTRY_INDEX_URL)
+                    .also { cache.writeBytes(it) }
                 RustContentStore.parseRegistryIndex(bytes)
             }
         }
         loaded.onSuccess {
             registry = it
             registryError = null
-        }.onFailure { registryError = it.message }
+        }.onFailure {
+            // Keep a cached list usable offline; only report when nothing
+            // could be shown.
+            if (registry == null) registryError = it.message
+        }
     }
 
     LaunchedEffect(searchQuery) {
