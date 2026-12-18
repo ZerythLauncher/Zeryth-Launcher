@@ -539,6 +539,7 @@ if "consume hub requests per frame" not in _mobile_text:
     _recv = _fm.group("recv")
     _block = (
         "        // Zeryth integration: consume hub requests per frame.\n"
+        "        sunrise_client::android::push_frame_time();\n"
         "        if sunrise_client::android::take_touch_reload_requested() {\n"
         "            let fresh =\n"
         "                sunrise_client::android_controls::Settings::load_from(\n"
@@ -897,6 +898,60 @@ if "nativeTouchEvent" not in _android_lib_text:
     )
     _android_lib.write_text(_android_lib_text.replace(_anchor, _anchor + _jni_event, 1), encoding="utf-8")
     print(f"patch: {_android_lib.relative_to(ROOT)}: nativeTouchEvent inserted")
+
+# FPS for the controls ball: the game loop timestamps frames and the Java
+# overlay polls the count in the last second.
+_android_text = _android_rs.read_text(encoding="utf-8")
+if "FRAME_TIMES" not in _android_text:
+    _anchor = "pub fn finish_and_exit() -> ! {"
+    if _anchor not in _android_text:
+        raise SystemExit(f"patch: anchor not found in {_android_rs} (pin drift?)")
+    _fps_fns = (
+        "/// Zeryth integration: recent frame timestamps for the controls ball's FPS.\n"
+        "pub static FRAME_TIMES: std::sync::Mutex<Vec<std::time::Instant>> =\n"
+        "    std::sync::Mutex::new(Vec::new());\n\n"
+        "pub fn push_frame_time() {\n"
+        "    let now = std::time::Instant::now();\n"
+        "    if let Ok(mut frames) = FRAME_TIMES.lock() {\n"
+        "        frames.push(now);\n"
+        "        frames.retain(|at| now.duration_since(*at).as_secs_f32() <= 2.0);\n"
+        "    }\n"
+        "}\n\n"
+        "pub fn zeryth_fps() -> i32 {\n"
+        "    let now = std::time::Instant::now();\n"
+        "    FRAME_TIMES\n"
+        "        .lock()\n"
+        "        .map(|frames| {\n"
+        "            frames\n"
+        "                .iter()\n"
+        "                .filter(|at| now.duration_since(**at).as_millis() < 1000)\n"
+        "                .count() as i32\n"
+        "        })\n"
+        "        .unwrap_or(0)\n"
+        "}\n\n"
+    )
+    _android_rs.write_text(_android_text.replace(_anchor, _fps_fns + _anchor, 1), encoding="utf-8")
+    print(f"patch: {_android_rs.relative_to(ROOT)}: frame time queue inserted")
+
+_android_lib_text = _android_lib.read_text(encoding="utf-8")
+if "nativeZerythFps" not in _android_lib_text:
+    _anchor = (
+        "    sunrise_client::android::push_touch_event(action, pointer, x, y);\n"
+        "}"
+    )
+    if _android_lib_text.count(_anchor) != 1:
+        raise SystemExit(f"patch: FPS JNI anchor not unique/found in {_android_lib} (pin drift?)")
+    _jni_fps = (
+        "\n\n#[unsafe(no_mangle)]\n"
+        "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeZerythFps(\n"
+        "    _env: jni::JNIEnv,\n"
+        "    _class: jni::objects::JClass,\n"
+        ") -> jni::sys::jint {\n"
+        "    sunrise_client::android::zeryth_fps()\n"
+        "}"
+    )
+    _android_lib.write_text(_android_lib_text.replace(_anchor, _anchor + _jni_fps, 1), encoding="utf-8")
+    print(f"patch: {_android_lib.relative_to(ROOT)}: nativeZerythFps inserted")
 
 # Language files: values only, keys untouched, credits keep attribution.
 lang_roots = [CRATES / "starling-platform/assets/lang"]

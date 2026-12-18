@@ -1,6 +1,10 @@
 package io.github.juanluci.starling
 
-import android.content.Context
+import android.zeryth.launcher.setting.GameUiSettings
+import android.zeryth.launcher.ui.screens.content.versions.RustHubContent
+import android.zeryth.launcher.ui.screens.game.elements.DraggableGameBall
+import android.zeryth.launcher.ui.toAndroidString
+import androidx.compose.runtime.rememberUpdatedState
 import android.graphics.PixelFormat
 import android.os.Build
 import android.util.Log
@@ -8,17 +12,11 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,13 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableStateSetOf
@@ -41,12 +33,10 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.movtery.layer_controller.data.HideLayerWhen
-import kotlin.math.roundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -85,6 +75,16 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     private var pendingRunnable: Runnable? = null
     /** The activity wants the overlay resumed; applied once the view is attached. */
     private var wantResumed = false
+    /** The routed game home, for the hub's settings files. */
+    private var gameHome: File? = null
+    /** Whether the in-panel hub is open (outside Compose so Back can close it). */
+    private var hubOpen by mutableStateOf(false)
+
+    val isHubOpen: Boolean get() = hubOpen
+
+    fun closeHub() {
+        hubOpen = false
+    }
 
     /** Marker the engine and the hub share (`zeryth-controls.json`). */
     companion object {
@@ -95,7 +95,8 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     }
 
     /** Shows or removes the overlay to match `show`, on the UI thread. */
-    fun sync(show: Boolean) {
+    fun sync(show: Boolean, routedGameHome: File? = null) {
+        gameHome = routedGameHome
         if (!show) {
             removeHost()
             return
@@ -112,12 +113,23 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
             setContent {
                 ZalithLauncherTheme {
                     ZalithControls(
-                        onOpenHub = {
+                        gameHome = gameHome,
+                        hubOpen = hubOpen,
+                        onToggleHub = { hubOpen = !hubOpen },
+                        onCloseHub = { hubOpen = false },
+                        onCustomize = {
                             try {
-                                activity.openZerythHub()
+                                StarlingActivity.requestHubEditor()
                             } catch (t: Throwable) {
-                                Log.w("ZerythControls", "hub launch failed: ${t.message}")
+                                Log.w("ZerythControls", "hub editor failed: ${t.message}")
                             }
+                            hubOpen = false
+                        },
+                        onSubmitError = { message ->
+                            val text = message.message.toAndroidString(activity)
+                            android.widget.Toast
+                                .makeText(activity, text, android.widget.Toast.LENGTH_LONG)
+                                .show()
                         }
                     )
                 }
@@ -304,7 +316,14 @@ private class OverlayOwners :
 
 /** The active ZL2 control layout, drawn over the game. */
 @Composable
-private fun ZalithControls(onOpenHub: () -> Unit) {
+private fun ZalithControls(
+    gameHome: File?,
+    hubOpen: Boolean,
+    onToggleHub: () -> Unit,
+    onCloseHub: () -> Unit,
+    onCustomize: () -> Unit,
+    onSubmitError: (android.zeryth.launcher.viewmodel.ErrorViewModel.ThrowableMessage) -> Unit
+) {
     // Pure gameplay: the same predicate as the engine's custom-token ticking
     // (title closed, Playing, not paused, not in a pad menu). It drives the
     // controls layer's IN_GAME/IN_MENU visibility only - the panel itself
@@ -318,6 +337,18 @@ private fun ZalithControls(onOpenHub: () -> Unit) {
                 Log.i("ZerythControls", "poll playing=$playing")
             }
             delay(250)
+        }
+    }
+    val currentHubOpen by rememberUpdatedState(hubOpen)
+    var fps by remember { mutableStateOf<Int?>(null) }
+    var fpsHistory by remember { mutableStateOf<List<Int>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            StarlingActivity.getZerythFps()?.let { value ->
+                fps = value
+                fpsHistory = (fpsHistory + value).takeLast(15)
+            }
+            delay(1000)
         }
     }
     val occupiedPointers = remember { mutableStateSetOf<PointerId>() }
@@ -346,6 +377,14 @@ private fun ZalithControls(onOpenHub: () -> Unit) {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Final)
                         event.changes.forEach { change ->
+                            if (currentHubOpen) {
+                                // The hub owns input: finish any replayed
+                                // pointer and forward nothing under it.
+                                if (tracked.remove(change.id)) {
+                                    forward(change, StarlingActivity.TOUCH_ACTION_UP)
+                                }
+                                return@forEach
+                            }
                             if (change.changedToDown()) {
                                 val occupied = occupiedPointers.contains(change.id)
                                     && !moveOnlyPointers.contains(change.id)
@@ -369,91 +408,36 @@ private fun ZalithControls(onOpenHub: () -> Unit) {
                 }
             }
     ) {
-        val density = LocalDensity.current
-        val screenWidth = with(density) { maxWidth.toPx() }
-        val screenHeight = with(density) { maxHeight.toPx() }
         ZalithControlsLayer(
             occupiedPointers = occupiedPointers,
             moveOnlyPointers = moveOnlyPointers,
-            isCursorGrabbing = playing
+            isCursorGrabbing = playing && !hubOpen,
+            dispatchEvents = !hubOpen
         )
-        HubButton(
-            onOpenHub = onOpenHub,
-            screenWidth = screenWidth,
-            screenHeight = screenHeight
-        )
-    }
-}
-
-/**
- * Draggable hub entry, visible in every state: the engine's own hub button is
- * suppressed while the controls marker is on. A tap opens the hub, a drag
- * moves the button and saves where it was left.
- */
-@Composable
-private fun HubButton(
-    onOpenHub: () -> Unit,
-    screenWidth: Float,
-    screenHeight: Float
-) {
-    val context = LocalContext.current
-    val prefs = remember(context) {
-        context.getSharedPreferences("zeryth_controls", Context.MODE_PRIVATE)
-    }
-    var offset by remember {
-        mutableStateOf(
-            Offset(
-                prefs.getFloat("hub_x", Float.NaN),
-                prefs.getFloat("hub_y", Float.NaN)
+        if (hubOpen && gameHome != null) {
+            RustHubContent(
+                gameHome = gameHome,
+                onClose = onCloseHub,
+                onCustomize = onCustomize,
+                submitError = onSubmitError
             )
-        )
-    }
-    var buttonSize by remember { mutableStateOf(IntSize.Zero) }
-
-    fun clamped(raw: Offset): Offset {
-        val maxX = (screenWidth - buttonSize.width).coerceAtLeast(0f)
-        val maxY = (screenHeight - buttonSize.height).coerceAtLeast(0f)
-        val x = if (raw.x.isNaN()) maxX else raw.x
-        val y = if (raw.y.isNaN()) 0f else raw.y
-        return Offset(x.coerceIn(0f, maxX), y.coerceIn(0f, maxY))
-    }
-
-    val position = clamped(offset)
-    Box(
-        modifier = Modifier
-            .offset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }
-            .onSizeChanged { buttonSize = it }
-            .pointerInput(screenWidth, screenHeight) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    var moved = 0f
-                    val completed = drag(down.id) { change ->
-                        val delta = change.positionChange()
-                        moved += delta.getDistance()
-                        if (moved > viewConfiguration.touchSlop) {
-                            val current = clamped(offset)
-                            offset = clamped(
-                                Offset(current.x + delta.x, current.y + delta.y)
-                            )
-                            change.consume()
-                        }
-                    }
-                    if (completed && moved <= viewConfiguration.touchSlop) {
-                        onOpenHub()
-                    } else if (moved > viewConfiguration.touchSlop) {
-                        val saved = clamped(offset)
-                        prefs.edit()
-                            .putFloat("hub_x", saved.x)
-                            .putFloat("hub_y", saved.y)
-                            .apply()
-                    }
-                }
-            }
-            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Text(text = "Hub", color = MaterialTheme.colorScheme.onPrimary)
+        }
+        if (GameUiSettings.showMenuBall.state) {
+            DraggableGameBall(
+                position = GameUiSettings.menuBallPos.state,
+                onPositionChanged = { GameUiSettings.menuBallPos.updateState(it) },
+                onSavePos = { GameUiSettings.menuBallPos.save() },
+                gameFps = { fps },
+                fpsDisplayMode = GameUiSettings.fpsDisplayMode.state,
+                fpsHistory = { fpsHistory },
+                fpsMax = { fpsHistory.maxOrNull() ?: 0 },
+                fpsMin = { fpsHistory.minOrNull() ?: 0 },
+                showMemory = GameUiSettings.showMemory.state,
+                opened = hubOpen,
+                alpha = GameUiSettings.menuBallOpacity.state / 100f,
+                onClick = onToggleHub
+            )
+        }
     }
 }
 
@@ -461,7 +445,8 @@ private fun HubButton(
 private fun ZalithControlsLayer(
     occupiedPointers: MutableSet<PointerId>,
     moveOnlyPointers: MutableSet<PointerId>,
-    isCursorGrabbing: Boolean
+    isCursorGrabbing: Boolean,
+    dispatchEvents: Boolean
 ) {
     Log.i("ZerythControls", "composing (playing=$isCursorGrabbing)")
     val layoutFileName = ControlSettings.controlLayout.getValue()
@@ -503,7 +488,9 @@ private fun ZalithControlsLayer(
     ControlBoxLayout(
         modifier = Modifier.fillMaxSize(),
         observedLayout = layout,
-        eventHandler = EventHandler { event, pressed -> dispatchControlEvent(event, pressed) },
+        eventHandler = EventHandler { event, pressed ->
+            if (dispatchEvents) dispatchControlEvent(event, pressed)
+        },
         checkOccupiedPointers = { occupiedPointers.contains(it) },
         markPointerAsMoveOnly = { moveOnlyPointers.add(it) },
         onOccupiedPointer = { occupiedPointers.add(it) },

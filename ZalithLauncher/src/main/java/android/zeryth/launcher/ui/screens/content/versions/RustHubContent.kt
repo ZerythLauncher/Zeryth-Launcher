@@ -1,5 +1,17 @@
 package android.zeryth.launcher.ui.screens.content.versions
 
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.Tab
+import android.zeryth.launcher.setting.GameUiSettings
+import android.zeryth.launcher.setting.enums.FpsDisplayMode
+import android.zeryth.launcher.ui.components.DualMenuSubscreen
+import android.zeryth.launcher.ui.components.MenuListLayout
+import android.zeryth.launcher.ui.components.MenuSliderLayout
+import android.zeryth.launcher.ui.components.MenuState
+import android.zeryth.launcher.ui.components.MenuSwitchButton
+import android.zeryth.launcher.ui.components.MenuTextButton
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -94,26 +106,6 @@ fun RustHubContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) }
-    var prevTab by remember { mutableIntStateOf(0) }
-    var pageVisible by remember { mutableStateOf(true) }
-    var pageDirection by remember { mutableStateOf(AnimatedDirection.Right) }
-
-    // ZL2 default page transition (SwapTimeline via rememberAnimatedContext):
-    // replay on every tab switch, sliding in from the right when moving to a
-    // later tab and from the left when moving back.
-    LaunchedEffect(tab) {
-        pageDirection = if (tab <= prevTab) {
-            AnimatedDirection.Left
-        } else {
-            AnimatedDirection.Right
-        }
-        prevTab = tab
-        pageVisible = false
-        withFrameNanos { }
-        pageVisible = true
-    }
-    val pageCtx = rememberAnimatedContext(isVisible = pageVisible)
-    val entranceCtx = rememberAnimatedContext(isVisible = true)
     var showCustomPicker by remember { mutableStateOf(false) }
 
     var touch by remember { mutableStateOf(RustContentStore.readTouchConfig(gameHome)) }
@@ -198,288 +190,226 @@ fun RustHubContent(
     val tick = touchTick
     val cfgTick = configTick
 
-    // Cards derive from surfaceBright, which is also the container's color
-    // here (both are BackgroundCards) — pass a lightened variant so the joined
-    // card groups read as lighter than (but distinct from) the container.
-    val hubCardContainerColor = hubCardColor()
-
-    // Shrunken density for the main panel only (sidebar excluded): every
-    // dp/sp measurement inside scales down uniformly.
-    val baseDensity = LocalDensity.current
-    val hubDensity = Density(
-        baseDensity.density * 0.8f,
-        baseDensity.fontScale * 1.08f
-    )
-
-    val currentTabLabel = HUB_TABS.firstOrNull { it.first == tab }
-        ?.let { stringResource(it.second) } ?: ""
-
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            modifier = Modifier
-                .widthIn(max = 880.dp)
-                .fillMaxHeight(0.86f),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            VersionChunkBackground(
-                modifier = Modifier
-                    .width(62.dp)
-                    .animated(entranceCtx, from = AnimatedDirection.Left),
-                paddingValues = PaddingValues(4.dp)
-            ) {
-                HubSidebar(
-                    tab = tab,
-                    onSelect = { tab = it }
-                )
+    // Vanilla hub shell (DualMenuSubscreen + tab row + pager); the Rust
+    // options are hosted in the same Menu* primitives the Java game uses.
+    DualMenuSubscreen(
+        state = MenuState.SHOW,
+        closeScreen = onClose,
+        leftMenuContent = {
+            val pagerState = rememberPagerState(pageCount = { HUB_TABS.size })
+            LaunchedEffect(tab) {
+                pagerState.animateScrollToPage(tab)
             }
-            VersionChunkBackground(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .animated(entranceCtx, from = AnimatedDirection.Right),
-                paddingValues = PaddingValues()
-            ) {
-            CompositionLocalProvider(LocalDensity provides hubDensity) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                CardTitleLayout(
-                    modifier = Modifier.fillMaxWidth()
+            Column {
+                SecondaryScrollableTabRow(
+                    selectedTabIndex = tab,
+                    edgePadding = 0.dp,
+                    minTabWidth = 58.dp,
+                    containerColor = cardTitleColor()
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = stringResource(R.string.rust_hub_title),
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Crossfade(
-                                targetState = currentTabLabel,
-                                animationSpec = getAnimateTween(),
-                                label = "hubTabLabel"
-                            ) { label ->
-                                Text(
-                                    text = label,
-                                    modifier = Modifier.padding(start = 8.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    HUB_TABS.forEachIndexed { index, iconTab ->
+                        Tab(
+                            selected = index == tab,
+                            onClick = { tab = index },
+                            icon = {
+                                Icon(
+                                    modifier = Modifier.size(18.dp),
+                                    painter = painterResource(iconTab),
+                                    contentDescription = null
                                 )
                             }
-                        }
-                        IconButton(
-                            modifier = Modifier.size(38.dp),
-                            onClick = onClose
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = stringResource(R.string.rust_hub_done),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        )
                     }
                 }
-
-                Column(
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = false,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .animated(pageCtx, from = pageDirection)
-                        .verticalScroll(rememberScrollState())
-                        .padding(all = 10.dp)
-                ) {
-                    when (tab) {
-                        0 -> {
-                            SettingsCardColumn {
-                                HubSliderCard(
-                                    value = (graphics["resolutionScale"]?.toIntOrNull() ?: 100)
-                                        .coerceIn(25, 200),
-                                    title = stringResource(R.string.rust_settings_resolution_scale),
-                                    position = CardPosition.Top,
-                                    containerColor = hubCardContainerColor,
-                                    valueRange = 25f..200f,
-                                    suffix = "%",
-                                    onValueChange = { putGraphics("resolutionScale", it.toString()) }
-                                )
-                                SettingsCard(
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    content = {
-                                        FlowRow(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(all = 12.dp)
-                                        ) {
-                                            listOf(50, 65, 75, 85, 100).forEach { pct ->
-                                                ScalingActionButton(
-                                                    modifier = Modifier.padding(end = 8.dp),
-                                                    onClick = {
-                                                        putGraphics("resolutionScale", pct.toString())
-                                                    }
-                                                ) {
-                                                    Text(text = "$pct%")
-                                                }
-                                            }
-                                        }
-                                    }
-                                )
-                                HubSliderCard(
-                                    value = (touchDouble("sensitivity", 1.0) * 100).toInt()
-                                        .coerceIn(0, 200),
-                                    title = stringResource(R.string.rust_settings_touch_sensitivity),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    valueRange = 0f..200f,
-                                    suffix = "%",
-                                    onValueChange = { v -> putTouch { put("sensitivity", v / 100.0) } }
-                                )
-                                HubSwitchCard(
-                                    checked = touchBool("virtual_mouse_enabled", false),
-                                    onCheckedChange = { v -> putTouch { put("virtual_mouse_enabled", v) } },
-                                    title = stringResource(R.string.rust_hub_virtual_mouse),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    enabled = engineControlsEnabled
-                                )
-                                HubSliderCard(
-                                    value = (touchDouble("virtual_mouse_sensitivity", 1.0) * 100)
-                                        .toInt().coerceIn(0, 200),
-                                    title = stringResource(R.string.rust_hub_vm_sensitivity),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    valueRange = 0f..200f,
-                                    suffix = "%",
-                                    onValueChange = { v ->
-                                        putTouch { put("virtual_mouse_sensitivity", v / 100.0) }
-                                    },
-                                    enabled = engineControlsEnabled
-                                )
-                                HubSwitchCard(
-                                    checked = touchBool("keyboard_button", false),
-                                    onCheckedChange = { v -> putTouch { put("keyboard_button", v) } },
-                                    title = stringResource(R.string.rust_hub_keyboard_button),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    enabled = engineControlsEnabled
-                                )
-                                HubSwitchCard(
-                                    checked = optBool("pauseOnLostFocus", false),
-                                    onCheckedChange = { putOption("pauseOnLostFocus", it.toString()) },
-                                    title = stringResource(R.string.rust_hub_pause_background),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor
-                                )
-                                HubSwitchCard(
-                                    checked = if (launcherConfig.has("disable_game_animations")) {
-                                        launcherConfig.optBoolean("disable_game_animations", false)
-                                    } else {
-                                        false
-                                    },
-                                    onCheckedChange = { v ->
-                                        putConfig { put("disable_game_animations", v) }
-                                    },
-                                    title = stringResource(R.string.rust_hub_game_animations),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor
-                                )
-                                // Always enabled: this is the switch that decides
-                                // whether the engine's own controls are in use.
-                                HubListCard(
-                                    items = listOf("mcpe", "zalith"),
-                                    currentId = controlScheme,
-                                    defaultId = "mcpe",
+                ) { page ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(all = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        when (page) {
+                            // Overview: scheme, layout tools, presets, quick keys.
+                            0 -> {
+                                MenuListLayout(
                                     title = stringResource(R.string.rust_settings_control_style),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    getItemText = { s ->
-                                        if (s == "zalith") "Zalith Controls (ZL2/ZL1)" else "MCPE (Default)"
-                                    },
-                                    getItemId = { it },
-                                    onValueChange = { v ->
-                                        val marker = File(gameHome, io.github.juanluci.starling.ZerythControlsOverlay.MARKER)
+                                    items = listOf("mcpe", "zalith"),
+                                    currentItem = controlScheme,
+                                    onItemChange = { v ->
+                                        val marker = File(
+                                            gameHome,
+                                            io.github.juanluci.starling.ZerythControlsOverlay.MARKER
+                                        )
                                         if (v == "zalith") {
                                             marker.writeText("{\"enabled\":true}")
                                         } else {
                                             marker.delete()
                                         }
                                         controlScheme = v
-                                        // The engine parses control_style strictly
-                                        // (an unknown value resets the whole file):
-                                        // keep it on a known value; the marker
-                                        // is what switches the engine's controls off.
                                         putTouch { put("control_style", "mcpe") }
+                                    },
+                                    getItemText = { s ->
+                                        if (s == "zalith") "Zalith Controls (ZL2/ZL1)"
+                                        else "MCPE (Default)"
                                     }
                                 )
-                                SettingsCard(
-                                    position = CardPosition.Bottom,
-                                    containerColor = hubCardContainerColor,
-                                    title = stringResource(R.string.rust_hub_customize),
-                                    onClick = onCustomize,
+                                MenuTextButton(
+                                    text = stringResource(R.string.rust_hub_customize),
+                                    enabled = engineControlsEnabled,
+                                    onClick = onCustomize
+                                )
+                                MenuTextButton(
+                                    text = stringResource(R.string.rust_hub_send_custom),
+                                    onClick = { showCustomPicker = true }
+                                )
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_hub_keyboard_button),
+                                    switch = touchBool("keyboard_button", false),
+                                    onSwitch = { v -> putTouch { put("keyboard_button", v) } },
+                                    enabled = engineControlsEnabled
+                                )
+                                MenuTextButton(
+                                    text = "F1",
+                                    onClick = { StarlingActivity.sendCustomInput("key.keyboard.f1") }
+                                )
+                                MenuTextButton(
+                                    text = "F3",
+                                    onClick = { StarlingActivity.sendCustomInput("key.keyboard.f3") }
+                                )
+                                MenuTextButton(
+                                    text = "F5",
+                                    onClick = { StarlingActivity.sendCustomInput("key.keyboard.f5") }
+                                )
+                                MenuTextButton(
+                                    text = stringResource(R.string.rust_hub_quick_keys) + " · Inv",
+                                    onClick = { StarlingActivity.sendCustomInput("action:key.inventory") }
+                                )
+                                MenuTextButton(
+                                    text = stringResource(R.string.rust_hub_quick_keys) + " · Chat",
+                                    onClick = { StarlingActivity.sendCustomInput("action:key.chat") }
+                                )
+                                HubPresetsSection(
+                                    gameHome = gameHome,
+                                    touch = touch,
+                                    onApplied = { newTouch ->
+                                        touch = newTouch
+                                        touchTick++
+                                    },
+                                    submitError = submitError,
                                     enabled = engineControlsEnabled
                                 )
                             }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            HubPresetsSection(
-                                gameHome = gameHome,
-                                touch = touch,
-                                onApplied = { newTouch ->
-                                    touch = newTouch
-                                    touchTick++
-                                },
-                                submitError = submitError,
-                                enabled = engineControlsEnabled
-                            )
-                        }
-
-                        1 -> {
-                            SettingsCardColumn {
-                                HubSliderCard(
-                                    value = (optInt("mouseSensitivity", 50)).coerceIn(0, 100),
+                            // Mouse + look sensitivities.
+                            1 -> {
+                                MenuSliderLayout(
                                     title = stringResource(R.string.rust_settings_sensitivity),
-                                    position = CardPosition.Top,
-                                    containerColor = hubCardContainerColor,
+                                    value = optInt("mouseSensitivity", 50).coerceIn(0, 100),
                                     valueRange = 0f..100f,
                                     suffix = "%",
-                                    onValueChange = {
-                                        putOption("mouseSensitivity", (it / 100f).toString())
+                                    onValueChange = { v ->
+                                        putOption("mouseSensitivity", (v / 100f).toString())
+                                    },
+                                    onValueChangeFinished = { v ->
+                                        putOption("mouseSensitivity", (v / 100f).toString())
                                     }
                                 )
-                                HubSwitchCard(
-                                    checked = touchBool("invert_y", false),
-                                    onCheckedChange = { v -> putTouch { put("invert_y", v) } },
-                                    title = stringResource(R.string.rust_controls_invert_y),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_controls_invert_y),
+                                    switch = touchBool("invert_y", false),
+                                    onSwitch = { v -> putTouch { put("invert_y", v) } }
                                 )
-                                HubSwitchCard(
-                                    checked = touchBool("split_controls", false),
-                                    onCheckedChange = { v -> putTouch { put("split_controls", v) } },
-                                    title = stringResource(R.string.rust_settings_split_controls),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_hub_virtual_mouse),
+                                    switch = touchBool("virtual_mouse_enabled", false),
+                                    onSwitch = { v -> putTouch { put("virtual_mouse_enabled", v) } },
                                     enabled = engineControlsEnabled
                                 )
-                                HubListCard(
-                                    items = listOf("crosshair", "tap", "dpad"),
-                                    currentId = touchString("mode", "crosshair"),
-                                    defaultId = "crosshair",
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.rust_settings_touch_sensitivity),
+                                    value = (touchDouble("sensitivity", 1.0) * 100)
+                                        .toInt().coerceIn(0, 200),
+                                    valueRange = 0f..200f,
+                                    suffix = "%",
+                                    onValueChange = { v -> putTouch { put("sensitivity", v / 100.0) } },
+                                    onValueChangeFinished = { v ->
+                                        putTouch { put("sensitivity", v / 100.0) }
+                                    }
+                                )
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.rust_hub_sensitivity_h),
+                                    value = (touchDouble("sensitivity_horizontal", 1.0) * 100)
+                                        .toInt().coerceIn(0, 200),
+                                    valueRange = 0f..200f,
+                                    suffix = "%",
+                                    onValueChange = { v ->
+                                        putTouch { put("sensitivity_horizontal", v / 100.0) }
+                                    },
+                                    onValueChangeFinished = { v ->
+                                        putTouch { put("sensitivity_horizontal", v / 100.0) }
+                                    }
+                                )
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.rust_hub_sensitivity_v),
+                                    value = (touchDouble("sensitivity_vertical", 1.0) * 100)
+                                        .toInt().coerceIn(0, 200),
+                                    valueRange = 0f..200f,
+                                    suffix = "%",
+                                    onValueChange = { v ->
+                                        putTouch { put("sensitivity_vertical", v / 100.0) }
+                                    },
+                                    onValueChangeFinished = { v ->
+                                        putTouch { put("sensitivity_vertical", v / 100.0) }
+                                    }
+                                )
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.rust_hub_vm_sensitivity),
+                                    value = (touchDouble("virtual_mouse_sensitivity", 1.0) * 100)
+                                        .toInt().coerceIn(0, 200),
+                                    valueRange = 0f..200f,
+                                    suffix = "%",
+                                    enabled = engineControlsEnabled,
+                                    onValueChange = { v ->
+                                        putTouch { put("virtual_mouse_sensitivity", v / 100.0) }
+                                    },
+                                    onValueChangeFinished = { v ->
+                                        putTouch { put("virtual_mouse_sensitivity", v / 100.0) }
+                                    }
+                                )
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.rust_hub_pointer_size),
+                                    value = (touchDouble("virtual_mouse_pointer_scale", 1.0) * 100)
+                                        .toInt().coerceIn(50, 200),
+                                    valueRange = 50f..200f,
+                                    suffix = "%",
+                                    enabled = engineControlsEnabled,
+                                    onValueChange = { v ->
+                                        putTouch { put("virtual_mouse_pointer_scale", v / 100.0) }
+                                    },
+                                    onValueChangeFinished = { v ->
+                                        putTouch { put("virtual_mouse_pointer_scale", v / 100.0) }
+                                    }
+                                )
+                            }
+                            // Touch controls: layout, HUD and button set.
+                            2 -> {
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_settings_split_controls),
+                                    switch = touchBool("split_controls", false),
+                                    onSwitch = { v -> putTouch { put("split_controls", v) } },
+                                    enabled = engineControlsEnabled
+                                )
+                                MenuListLayout(
                                     title = stringResource(R.string.rust_hub_movement_mode),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
+                                    items = listOf("crosshair", "tap", "dpad"),
+                                    currentItem = touchString("mode", "crosshair"),
+                                    onItemChange = { v -> putTouch { put("mode", v) } },
                                     getItemText = { m ->
                                         when (m) {
                                             "tap" -> "Joystick & tap to interact"
@@ -487,22 +417,24 @@ fun RustHubContent(
                                             else -> "Joystick & aim crosshair"
                                         }
                                     },
-                                    getItemId = { it },
-                                    onValueChange = { v -> putTouch { put("mode", v) } },
                                     enabled = engineControlsEnabled
                                 )
-                                HubListCard(
+                                MenuListLayout(
+                                    title = stringResource(R.string.rust_settings_joystick_zone),
                                     items = listOf(
                                         "follow-finger", "mid-bottom-left",
                                         "right-side-anywhere", "absolute-fixed"
                                     ),
-                                    currentId = touch.optJSONObject("joystick_style")
+                                    currentItem = touch.optJSONObject("joystick_style")
                                         ?.optString("move_area")
                                         ?.takeIf { it.isNotBlank() } ?: "follow-finger",
-                                    defaultId = "follow-finger",
-                                    title = stringResource(R.string.rust_settings_joystick_zone),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
+                                    onItemChange = { v ->
+                                        putTouch {
+                                            val js = optJSONObject("joystick_style") ?: JSONObject()
+                                            js.put("move_area", v)
+                                            put("joystick_style", js)
+                                        }
+                                    },
                                     getItemText = { z ->
                                         when (z) {
                                             "mid-bottom-left" -> "Mid-Bottom Left"
@@ -511,194 +443,90 @@ fun RustHubContent(
                                             else -> "Follow Finger"
                                         }
                                     },
-                                    getItemId = { it },
-                                    onValueChange = { v ->
-                                        putTouch {
-                                            val js = optJSONObject("joystick_style") ?: JSONObject()
-                                            js.put("move_area", v)
-                                            put("joystick_style", js)
-                                        }
-                                    },
                                     enabled = engineControlsEnabled
                                 )
-                                HubSwitchCard(
-                                    checked = touchBool("left_handed", false),
-                                    onCheckedChange = { v -> putTouch { put("left_handed", v) } },
-                                    title = stringResource(R.string.rust_settings_left_handed),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_settings_left_handed),
+                                    switch = touchBool("left_handed", false),
+                                    onSwitch = { v -> putTouch { put("left_handed", v) } },
                                     enabled = engineControlsEnabled
                                 )
-                                HubSwitchCard(
-                                    checked = touchBool("toggle_sprint", false),
-                                    onCheckedChange = { v -> putTouch { put("toggle_sprint", v) } },
-                                    title = stringResource(R.string.rust_controls_toggle_sprint),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_controls_toggle_sprint),
+                                    switch = touchBool("toggle_sprint", false),
+                                    onSwitch = { v -> putTouch { put("toggle_sprint", v) } },
                                     enabled = engineControlsEnabled
                                 )
-                                HubSwitchCard(
-                                    checked = touchBool("inventory_controls", false),
-                                    onCheckedChange = { v -> putTouch { put("inventory_controls", v) } },
-                                    title = stringResource(R.string.rust_settings_inventory_controls),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_settings_inventory_controls),
+                                    switch = touchBool("inventory_controls", false),
+                                    onSwitch = { v -> putTouch { put("inventory_controls", v) } },
                                     enabled = engineControlsEnabled
                                 )
-                                HubSwitchCard(
-                                    checked = optBool("autoJump", false),
-                                    onCheckedChange = { putOption("autoJump", it.toString()) },
-                                    title = stringResource(R.string.rust_controls_auto_jump),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_controls_auto_jump),
+                                    switch = optBool("autoJump", false),
+                                    onSwitch = { putOption("autoJump", it.toString()) }
                                 )
-                                HubSwitchCard(
-                                    checked = touchBool("show_control_hub", true),
-                                    onCheckedChange = { v -> putTouch { put("show_control_hub", v) } },
-                                    title = stringResource(R.string.rust_settings_control_hub),
-                                    position = CardPosition.Bottom,
-                                    containerColor = hubCardContainerColor,
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_settings_control_hub),
+                                    switch = touchBool("show_control_hub", true),
+                                    onSwitch = { v -> putTouch { put("show_control_hub", v) } },
                                     enabled = engineControlsEnabled
                                 )
-                            }
-                        }
-
-                        2 -> {
-                            SettingsCardColumn {
-                                HubSliderCard(
-                                    value = (touchDouble("sensitivity_horizontal", 1.0) * 100)
-                                        .toInt().coerceIn(0, 200),
-                                    title = stringResource(R.string.rust_hub_sensitivity_h),
-                                    position = CardPosition.Top,
-                                    containerColor = hubCardContainerColor,
-                                    valueRange = 0f..200f,
-                                    suffix = "%",
-                                    onValueChange = { v ->
-                                        putTouch { put("sensitivity_horizontal", v / 100.0) }
-                                    }
-                                )
-                                HubSliderCard(
-                                    value = (touchDouble("sensitivity_vertical", 1.0) * 100)
-                                        .toInt().coerceIn(0, 200),
-                                    title = stringResource(R.string.rust_hub_sensitivity_v),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    valueRange = 0f..200f,
-                                    suffix = "%",
-                                    onValueChange = { v ->
-                                        putTouch { put("sensitivity_vertical", v / 100.0) }
-                                    }
-                                )
-                                HubSliderCard(
-                                    value = (touchDouble("virtual_mouse_pointer_scale", 1.0) * 100)
-                                        .toInt().coerceIn(50, 200),
-                                    title = stringResource(R.string.rust_hub_pointer_size),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    valueRange = 50f..200f,
-                                    suffix = "%",
-                                    onValueChange = { v ->
-                                        putTouch { put("virtual_mouse_pointer_scale", v / 100.0) }
-                                    },
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_hub_attack_look),
+                                    switch = touchBool("attack_button_look", false),
+                                    onSwitch = { v -> putTouch { put("attack_button_look", v) } },
                                     enabled = engineControlsEnabled
                                 )
-                                HubSwitchCard(
-                                    checked = touchBool("gyroscope", false),
-                                    onCheckedChange = { v -> putTouch { put("gyroscope", v) } },
-                                    title = stringResource(R.string.rust_hub_gyroscope),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_hub_crosshair_gestures),
+                                    switch = touchBool("crosshair_gestures", false),
+                                    onSwitch = { v -> putTouch { put("crosshair_gestures", v) } }
                                 )
-                                HubSliderCard(
-                                    value = (touchDouble("gyro_sensitivity", 1.0) * 100)
-                                        .toInt().coerceIn(0, 200),
-                                    title = stringResource(R.string.rust_hub_gyro_sensitivity),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    valueRange = 0f..200f,
-                                    suffix = "%",
-                                    onValueChange = { v ->
-                                        putTouch { put("gyro_sensitivity", v / 100.0) }
-                                    }
-                                )
-                                HubSwitchCard(
-                                    checked = touchBool("attack_button_look", false),
-                                    onCheckedChange = { v -> putTouch { put("attack_button_look", v) } },
-                                    title = stringResource(R.string.rust_hub_attack_look),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    enabled = engineControlsEnabled
-                                )
-                                HubSwitchCard(
-                                    checked = touchBool("crosshair_gestures", false),
-                                    onCheckedChange = { v -> putTouch { put("crosshair_gestures", v) } },
-                                    title = stringResource(R.string.rust_hub_crosshair_gestures),
-                                    position = CardPosition.Bottom,
-                                    containerColor = hubCardContainerColor
-                                )
-                            }
-                        }
-
-                        3 -> {
-                            SettingsCardColumn {
-                                HubSliderCard(
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.rust_settings_hud_scale),
                                     value = (touchDouble("button_scale", 1.0) * 100)
                                         .toInt().coerceIn(50, 200),
-                                    title = stringResource(R.string.rust_settings_hud_scale),
-                                    position = CardPosition.Top,
-                                    containerColor = hubCardContainerColor,
                                     valueRange = 50f..200f,
                                     suffix = "%",
+                                    enabled = engineControlsEnabled,
                                     onValueChange = { v ->
                                         putTouch { put("button_scale", v / 100.0) }
                                     },
-                                    enabled = engineControlsEnabled
+                                    onValueChangeFinished = { v ->
+                                        putTouch { put("button_scale", v / 100.0) }
+                                    }
                                 )
-                                HubSliderCard(
-                                    value = touchDouble("circle_size", 32.0).toInt().coerceIn(16, 64),
+                                MenuSliderLayout(
                                     title = stringResource(R.string.rust_hub_circle_size),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
+                                    value = touchDouble("circle_size", 32.0).toInt().coerceIn(16, 64),
                                     valueRange = 16f..64f,
-                                    onValueChange = { v -> putTouch { put("circle_size", v.toDouble()) } },
-                                    enabled = engineControlsEnabled
+                                    enabled = engineControlsEnabled,
+                                    onValueChange = { v ->
+                                        putTouch { put("circle_size", v.toDouble()) }
+                                    },
+                                    onValueChangeFinished = { v ->
+                                        putTouch { put("circle_size", v.toDouble()) }
+                                    }
                                 )
-                                HubSwitchCard(
-                                    checked = touchBool("offhand_button", false),
-                                    onCheckedChange = { v -> putTouch { put("offhand_button", v) } },
-                                    title = stringResource(R.string.rust_hub_offhand),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    enabled = engineControlsEnabled
-                                )
-                                HubSwitchCard(
-                                    checked = touchBool("shield_button", false),
-                                    onCheckedChange = { v -> putTouch { put("shield_button", v) } },
-                                    title = stringResource(R.string.rust_hub_shield),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    enabled = engineControlsEnabled
-                                )
-                                HubSwitchCard(
-                                    checked = touchBool("sprint_button", false),
-                                    onCheckedChange = { v -> putTouch { put("sprint_button", v) } },
-                                    title = stringResource(R.string.rust_hub_sprint_button),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    enabled = engineControlsEnabled
-                                )
-                                HubSwitchCard(
-                                    checked = touchBool("contextual_interact", false),
-                                    onCheckedChange = { v -> putTouch { put("contextual_interact", v) } },
-                                    title = stringResource(R.string.rust_hub_contextual),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    enabled = engineControlsEnabled
-                                )
-                                SettingsCard(
-                                    position = CardPosition.Bottom,
-                                    containerColor = hubCardContainerColor,
-                                    title = stringResource(R.string.rust_hub_visibility_preset),
+                                listOf(
+                                    Triple("offhand_button", R.string.rust_hub_offhand, touchBool("offhand_button", false)),
+                                    Triple("shield_button", R.string.rust_hub_shield, touchBool("shield_button", false)),
+                                    Triple("sprint_button", R.string.rust_hub_sprint_button, touchBool("sprint_button", false)),
+                                    Triple("contextual_interact", R.string.rust_hub_contextual, touchBool("contextual_interact", false))
+                                ).forEach { (key, label, checked) ->
+                                    MenuSwitchButton(
+                                        text = stringResource(label),
+                                        switch = checked,
+                                        onSwitch = { v -> putTouch { put(key, v) } },
+                                        enabled = engineControlsEnabled
+                                    )
+                                }
+                                MenuTextButton(
+                                    text = stringResource(R.string.rust_hub_visibility_preset),
+                                    enabled = engineControlsEnabled,
                                     onClick = {
                                         scope.launch {
                                             val applied = withContext(Dispatchers.IO) {
@@ -707,143 +535,73 @@ fun RustHubContent(
                                             touch = applied
                                             touchTick++
                                         }
-                                    },
+                                    }
+                                )
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_hub_avoid_cutout),
+                                    switch = touchBool("avoid_cutout", true),
+                                    onSwitch = { v -> putTouch { put("avoid_cutout", v) } },
                                     enabled = engineControlsEnabled
                                 )
-                            }
-                        }
-
-                        else -> {
-                            SettingsCardColumn {
-                                HubSwitchCard(
-                                    checked = touchBool("vibrate", true),
-                                    onCheckedChange = { v -> putTouch { put("vibrate", v) } },
-                                    title = stringResource(R.string.rust_hub_vibrate),
-                                    position = CardPosition.Top,
-                                    containerColor = hubCardContainerColor,
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_hub_dynamic_joystick),
+                                    switch = touchBool("dynamic_joystick", false),
+                                    onSwitch = { v -> putTouch { put("dynamic_joystick", v) } },
                                     enabled = engineControlsEnabled
                                 )
-                                HubSwitchCard(
-                                    checked = touchBool("ui_vibrate", false),
-                                    onCheckedChange = { v -> putTouch { put("ui_vibrate", v) } },
-                                    title = stringResource(R.string.rust_hub_ui_vibrate),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor
-                                )
-                                HubSwitchCard(
-                                    checked = touchBool("avoid_cutout", true),
-                                    onCheckedChange = { v -> putTouch { put("avoid_cutout", v) } },
-                                    title = stringResource(R.string.rust_hub_avoid_cutout),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_hub_snap_grid),
+                                    switch = touchBool("snap_to_grid", false),
+                                    onSwitch = { v -> putTouch { put("snap_to_grid", v) } },
                                     enabled = engineControlsEnabled
                                 )
-                                HubSwitchCard(
-                                    checked = touchBool("dynamic_joystick", false),
-                                    onCheckedChange = { v -> putTouch { put("dynamic_joystick", v) } },
-                                    title = stringResource(R.string.rust_hub_dynamic_joystick),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    enabled = engineControlsEnabled
-                                )
-                                HubSwitchCard(
-                                    checked = touchBool("snap_to_grid", false),
-                                    onCheckedChange = { v -> putTouch { put("snap_to_grid", v) } },
-                                    title = stringResource(R.string.rust_hub_snap_grid),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    enabled = engineControlsEnabled
-                                )
-                                HubSliderCard(
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.rust_hub_margin_x),
                                     value = (touchDouble("horizontal_margin", 0.0) * 100)
                                         .toInt().coerceIn(0, 50),
-                                    title = stringResource(R.string.rust_hub_margin_x),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
                                     valueRange = 0f..50f,
                                     suffix = "%",
+                                    enabled = engineControlsEnabled,
                                     onValueChange = { v ->
                                         putTouch { put("horizontal_margin", v / 100.0) }
                                     },
-                                    enabled = engineControlsEnabled
+                                    onValueChangeFinished = { v ->
+                                        putTouch { put("horizontal_margin", v / 100.0) }
+                                    }
                                 )
-                                HubSliderCard(
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.rust_hub_margin_y),
                                     value = (touchDouble("vertical_margin", 0.0) * 100)
                                         .toInt().coerceIn(0, 50),
-                                    title = stringResource(R.string.rust_hub_margin_y),
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
                                     valueRange = 0f..50f,
                                     suffix = "%",
+                                    enabled = engineControlsEnabled,
                                     onValueChange = { v ->
                                         putTouch { put("vertical_margin", v / 100.0) }
                                     },
-                                    enabled = engineControlsEnabled
-                                )
-                                SettingsCard(
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    content = {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(all = 12.dp)
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.rust_hub_quick_keys),
-                                                style = MaterialTheme.typography.titleSmall
-                                            )
-                                            FlowRow(
-                                                modifier = Modifier.padding(top = 8.dp)
-                                            ) {
-                                                listOf(
-                                                    "F1" to "key.keyboard.f1",
-                                                    "F3" to "key.keyboard.f3",
-                                                    "F5" to "key.keyboard.f5",
-                                                    "Inv" to "action:key.inventory",
-                                                    "Chat" to "action:key.chat"
-                                                ).forEach { (label, token) ->
-                                                    ScalingActionButton(
-                                                        modifier = Modifier.padding(end = 8.dp),
-                                                        onClick = {
-                                                            StarlingActivity.sendCustomInput(token)
-                                                            onClose()
-                                                        }
-                                                    ) {
-                                                        Text(text = label)
-                                                    }
-                                                }
-                                            }
-                                        }
+                                    onValueChangeFinished = { v ->
+                                        putTouch { put("vertical_margin", v / 100.0) }
                                     }
                                 )
-                                SettingsCard(
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    title = stringResource(R.string.rust_hub_send_custom),
-                                    onClick = { showCustomPicker = true }
+                            }
+                            // Gyroscope.
+                            else -> {
+                                MenuSwitchButton(
+                                    text = stringResource(R.string.rust_hub_gyroscope),
+                                    switch = touchBool("gyroscope", false),
+                                    onSwitch = { v -> putTouch { put("gyroscope", v) } }
                                 )
-                                SettingsCard(
-                                    position = CardPosition.Middle,
-                                    containerColor = hubCardContainerColor,
-                                    title = stringResource(R.string.rust_hub_force_kill),
-                                    onClick = {
-                                        android.os.Process.killProcess(
-                                            android.os.Process.myPid()
-                                        )
-                                    }
-                                )
-                                SettingsCard(
-                                    position = CardPosition.Bottom,
-                                    containerColor = hubCardContainerColor,
-                                    title = stringResource(R.string.rust_hub_open_logs),
-                                    onClick = {
-                                        val logs = PathManager.getLauncherLogsDir(context)
-                                        android.zeryth.launcher.filemanager.FileManagerLauncher.launch(
-                                            context = context,
-                                            rootPath = logs.absolutePath,
-                                            currentPath = logs.absolutePath
-                                        )
+                                MenuSliderLayout(
+                                    title = stringResource(R.string.rust_hub_gyro_sensitivity),
+                                    value = (touchDouble("gyro_sensitivity", 1.0) * 100)
+                                        .toInt().coerceIn(0, 200),
+                                    valueRange = 0f..200f,
+                                    suffix = "%",
+                                    onValueChange = { v ->
+                                        putTouch { put("gyro_sensitivity", v / 100.0) }
+                                    },
+                                    onValueChangeFinished = { v ->
+                                        putTouch { put("gyro_sensitivity", v / 100.0) }
                                     }
                                 )
                             }
@@ -851,14 +609,120 @@ fun RustHubContent(
                     }
                 }
             }
-            }
-            }
+        },
+        rightMenuTitle = {
+            Text(
+                modifier = Modifier.padding(all = 8.dp),
+                text = stringResource(R.string.game_menu_title),
+                style = MaterialTheme.typography.titleMedium
+            )
+        },
+        rightMenuContent = {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(all = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MenuSliderLayout(
+                    title = stringResource(R.string.rust_settings_resolution_scale),
+                    value = (graphics["resolutionScale"]?.toIntOrNull() ?: 100)
+                        .coerceIn(25, 200),
+                    valueRange = 25f..200f,
+                    suffix = "%",
+                    onValueChange = { v -> putGraphics("resolutionScale", v.toString()) },
+                    onValueChangeFinished = { v ->
+                        putGraphics("resolutionScale", v.toString())
+                    }
+                )
+                MenuListLayout(
+                    title = stringResource(R.string.rust_settings_resolution_scale),
+                    items = listOf(50, 65, 75, 85, 100),
+                    currentItem = (graphics["resolutionScale"]?.toIntOrNull() ?: 100)
+                        .coerceIn(25, 200),
+                    onItemChange = { putGraphics("resolutionScale", it.toString()) },
+                    getItemText = { "$it%" }
+                )
+                MenuTextButton(
+                    text = stringResource(R.string.rust_hub_force_kill),
+                    onClick = { android.os.Process.killProcess(android.os.Process.myPid()) }
+                )
+                MenuTextButton(
+                    text = stringResource(R.string.rust_hub_open_logs),
+                    onClick = {
+                        val logs = PathManager.getLauncherLogsDir(context)
+                        android.zeryth.launcher.filemanager.FileManagerLauncher.launch(
+                            context = context,
+                            rootPath = logs.absolutePath,
+                            currentPath = logs.absolutePath
+                        )
+                    }
+                )
+                MenuSwitchButton(
+                    text = stringResource(R.string.rust_hub_pause_background),
+                    switch = optBool("pauseOnLostFocus", false),
+                    onSwitch = { putOption("pauseOnLostFocus", it.toString()) }
+                )
+                MenuSwitchButton(
+                    text = stringResource(R.string.rust_hub_game_animations),
+                    switch = if (launcherConfig.has("disable_game_animations")) {
+                        launcherConfig.optBoolean("disable_game_animations", false)
+                    } else {
+                        false
+                    },
+                    onSwitch = { v -> putConfig { put("disable_game_animations", v) } }
+                )
+                MenuSwitchButton(
+                    text = stringResource(R.string.rust_hub_vibrate),
+                    switch = touchBool("vibrate", true),
+                    onSwitch = { v -> putTouch { put("vibrate", v) } },
+                    enabled = engineControlsEnabled
+                )
+                MenuSwitchButton(
+                    text = stringResource(R.string.rust_hub_ui_vibrate),
+                    switch = touchBool("ui_vibrate", false),
+                    onSwitch = { v -> putTouch { put("ui_vibrate", v) } }
+                )
+                MenuSwitchButton(
+                    text = stringResource(R.string.game_menu_option_show_menu),
+                    switch = GameUiSettings.showMenuBall.state,
+                    onSwitch = { GameUiSettings.showMenuBall.save(it) }
+                )
+                MenuSliderLayout(
+                    title = stringResource(R.string.game_menu_option_menu_ball_opacity),
+                    value = GameUiSettings.menuBallOpacity.state,
+                    valueRange = GameUiSettings.menuBallOpacity.floatRange,
+                    suffix = "%",
+                    enabled = GameUiSettings.showMenuBall.state,
+                    onValueChange = { GameUiSettings.menuBallOpacity.updateState(it) },
+                    onValueChangeFinished = { GameUiSettings.menuBallOpacity.save(it) }
+                )
+                MenuSwitchButton(
+                    text = stringResource(R.string.game_menu_option_switch_fps),
+                    switch = GameUiSettings.showFPS.state,
+                    onSwitch = { GameUiSettings.showFPS.save(it) },
+                    enabled = GameUiSettings.showMenuBall.state
+                )
+                MenuListLayout(
+                    title = stringResource(R.string.game_menu_option_fps_display_mode),
+                    items = FpsDisplayMode.entries,
+                    currentItem = GameUiSettings.fpsDisplayMode.state,
+                    onItemChange = { GameUiSettings.fpsDisplayMode.save(it) },
+                    getItemText = { stringResource(it.nameRes) },
+                    enabled = GameUiSettings.showMenuBall.state && GameUiSettings.showFPS.state
+                )
+                MenuSwitchButton(
+                    text = stringResource(R.string.game_menu_option_switch_memory),
+                    switch = GameUiSettings.showMemory.state,
+                    onSwitch = { GameUiSettings.showMemory.save(it) },
+                    enabled = GameUiSettings.showMenuBall.state
+                )
             }
         }
-    }
+    )
 
     if (showCustomPicker) {
-        CompositionLocalProvider(LocalDensity provides hubDensity) {
         AlertDialog(
             onDismissRequest = { showCustomPicker = false },
             text = {
@@ -912,7 +776,6 @@ fun RustHubContent(
                 }
             }
         )
-        }
     }
 }
 
@@ -1301,75 +1164,11 @@ private fun HubPresetsSection(
 }
 
 private val HUB_TABS = listOf(
-    Triple(0, R.string.rust_hub_tab_recommended, R.drawable.ic_dashboard_outlined),
-    Triple(1, R.string.rust_hub_tab_controls, R.drawable.ic_menu_custom_controls),
-    Triple(2, R.string.rust_hub_tab_aiming, R.drawable.img_mouse_pointer_crosshair),
-    Triple(3, R.string.rust_hub_tab_buttons, R.drawable.ic_extension_outlined),
-    Triple(4, R.string.rust_hub_tab_advanced, R.drawable.ic_build_outlined)
+    R.drawable.ic_dashboard_filled,
+    R.drawable.ic_mouse_filled,
+    R.drawable.ic_touch_app_filled,
+    R.drawable.ic_mobile_rotate_filled
 )
-
-/**
- * Left tab rail in its own container: icons only (active tab tinted, no
- * selection background). Height wraps the icons in its container.
- */
-@Composable
-private fun HubSidebar(
-    tab: Int,
-    onSelect: (Int) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 5.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        HUB_TABS.forEach { (index, _, iconRes) ->
-            val selected = tab == index
-            val bgColor by animateColorAsState(
-                targetValue = if (selected) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    Color.Transparent
-                },
-                animationSpec = getAnimateTween(),
-                label = "hubTabBg"
-            )
-            val iconColor by animateColorAsState(
-                targetValue = if (selected) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                animationSpec = getAnimateTween(),
-                label = "hubTabIcon"
-            )
-            val iconScale by animateFloatAsState(
-                targetValue = if (selected) 1.12f else 1f,
-                animationSpec = getAnimateTween(),
-                label = "hubTabScale"
-            )
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 4.dp)
-                    .background(color = bgColor, shape = RoundedCornerShape(45))
-                    .clickable { onSelect(index) }
-                    .padding(8.dp)
-            ) {
-                Icon(
-                    painter = painterResource(iconRes),
-                    contentDescription = null,
-                    tint = iconColor,
-                    modifier = Modifier
-                        .size(21.dp)
-                        .graphicsLayer {
-                            scaleX = iconScale
-                            scaleY = iconScale
-                        }
-                )
-            }
-        }
-    }
-}
 
 private val HUB_CARD_PADDING = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
 

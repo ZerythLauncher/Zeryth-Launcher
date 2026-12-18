@@ -243,6 +243,20 @@ public class StarlingActivity extends NativeActivity {
         }
     }
 
+    /** Zeryth integration: engine FPS from the rolling frame window. */
+    public static native int nativeZerythFps();
+
+    public static Integer getZerythFps() {
+        try {
+            return nativeZerythFps();
+        } catch (UnsatisfiedLinkError e) {
+            android.util.Log.w("ZerythControls", "nativeZerythFps missing", e);
+            return null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private ZerythControlsOverlay zerythControls;
 
     /** Android took back the pointer the game had captured (android_lib.rs). */
@@ -418,8 +432,8 @@ public class StarlingActivity extends NativeActivity {
             if (zerythControls == null) {
                 zerythControls = new ZerythControlsOverlay(this);
             }
-            zerythControls.sync(ZerythControlsOverlay.Companion.enabled(
-                    home == null ? null : new File(home)));
+            File homeFile = home == null ? null : new File(home);
+            zerythControls.sync(ZerythControlsOverlay.Companion.enabled(homeFile), homeFile);
             zerythControls.resume();
         } catch (Throwable t) {
             // The controls are optional: a hosting failure must never take
@@ -441,6 +455,18 @@ public class StarlingActivity extends NativeActivity {
             zerythControls.pause();
         }
         super.onPause();
+    }
+
+    @Override
+    public void onBackPressed() {
+        // The in-panel hub is a Compose overlay, not an activity: Back closes
+        // it first. (The engine's input queue may take the key before this on
+        // some paths; the hub's scrim tap always works.)
+        if (zerythControls != null && zerythControls.isHubOpen()) {
+            zerythControls.closeHub();
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
