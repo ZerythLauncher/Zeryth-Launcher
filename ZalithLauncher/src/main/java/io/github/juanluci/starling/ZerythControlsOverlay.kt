@@ -398,8 +398,11 @@ private fun ZalithControls(
         }
     }
     // The engine's own H button is hidden while the ZL2 ball is shown.
-    LaunchedEffect(GameUiSettings.showMenuBall.state) {
-        StarlingActivity.setZerythBallVisible(GameUiSettings.showMenuBall.state)
+    // The @Composable state getter must be read in the composition body, not
+    // inside the effect's suspend lambda.
+    val showBall = GameUiSettings.showMenuBall.state
+    LaunchedEffect(showBall) {
+        StarlingActivity.setZerythBallVisible(showBall)
     }
     val currentHubOpen by rememberUpdatedState(hubOpen)
     val currentPlaying by rememberUpdatedState(playing)
