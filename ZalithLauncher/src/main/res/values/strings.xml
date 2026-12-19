@@ -3084,6 +3084,70 @@
     <string name="fm_calculating">Calculating…</string>
     <!-- Validation error shown when the chosen name already exists in the current directory -->
     <string name="fm_name_conflict">Name conflicts with an existing entry</string>
+    <!-- Sidebar pill label for the directory currently being browsed -->
+    <string name="fm_current_folder">Current Folder</string>
+    <!-- Sidebar pill label while a copy/cut clipboard is pending -->
+    <string name="fm_clipboard">Clipboard</string>
+    <!-- Clipboard summary in the sidebar pill and dialog; %1$d is the number of copied items -->
+    <string name="fm_clipboard_copied">%1$d item(s) copied</string>
+    <!-- Clipboard summary in the sidebar pill and dialog; %1$d is the number of cut items -->
+    <string name="fm_clipboard_cut">%1$d item(s) cut</string>
+    <!-- Title of the clipboard dialog for a pending move -->
+    <string name="fm_clipboard_cut_title">Cut — pending move</string>
+    <!-- Title of the clipboard dialog for a pending copy -->
+    <string name="fm_clipboard_copy_title">Copy — pending paste</string>
+    <!-- Clipboard dialog line showing where the items will be pasted; %1$s is the destination directory name -->
+    <string name="fm_clipboard_destination">Destination: %1$s</string>
+    <!-- Shown after the first five clipboard entries; %1$d is the remaining count -->
+    <string name="fm_and_more">… and %1$d more</string>
+    <!-- Sidebar section header for game-directory shortcuts -->
+    <string name="fm_sidebar_game">GAME</string>
+    <!-- Sidebar section header for content shortcuts -->
+    <string name="fm_sidebar_content">CONTENT</string>
+    <!-- Sidebar section header for media shortcuts -->
+    <string name="fm_sidebar_media">MEDIA</string>
+    <!-- Sidebar shortcut to the game folder -->
+    <string name="fm_game_folder">Game Folder</string>
+    <!-- Sidebar shortcut to the mods folder -->
+    <string name="fm_sidebar_mods">Mods</string>
+    <!-- Sidebar shortcut to the resource packs folder -->
+    <string name="fm_sidebar_resourcepacks">Resource Packs</string>
+    <!-- Sidebar shortcut to the screenshots folder -->
+    <string name="fm_sidebar_screenshots">Screenshots</string>
+    <!-- Content description of the button that shows the sidebar -->
+    <string name="fm_sidebar_show">Show sidebar</string>
+    <!-- Content description of the button that hides the sidebar -->
+    <string name="fm_sidebar_hide">Hide sidebar</string>
+    <!-- Toolbar button that opens the create dialog for a folder -->
+    <string name="fm_new_folder">New Folder</string>
+    <!-- Toolbar button that opens the import picker -->
+    <string name="fm_import">Import</string>
+    <!-- Button that pastes copied clipboard items into the current directory -->
+    <string name="fm_paste_here">Paste Here</string>
+    <!-- Button that moves cut clipboard items into the current directory -->
+    <string name="fm_move_here">Move Here</string>
+    <!-- Entry subtitle for a directory -->
+    <string name="fm_folder">Folder</string>
+    <!-- Placeholder when the directory has no entries -->
+    <string name="fm_no_files">This folder is empty</string>
+    <!-- Placeholder when the inline filter matches nothing -->
+    <string name="fm_no_matching_files">No matching files</string>
+    <!-- Hint under the empty placeholder -->
+    <string name="fm_import_files_hint">Import files or create folders.</string>
+    <!-- Hint under the empty placeholder while a filter is active -->
+    <string name="fm_try_different_search">Try a different search term.</string>
+    <!-- Content description of the per-entry overflow button -->
+    <string name="fm_more_options">More options</string>
+    <!-- Content description of the breadcrumb button that goes up one folder -->
+    <string name="fm_up_one_folder">Up one folder</string>
+    <!-- Hint of the inline file filter field -->
+    <string name="fm_search_files">Search files</string>
+    <!-- Content description of the button that enters multi-selection mode -->
+    <string name="fm_selection_mode">Selection mode</string>
+    <!-- Content description of the button that leaves multi-selection mode -->
+    <string name="fm_exit_selection">Exit selection</string>
+    <!-- Overflow action that switches between portrait and landscape -->
+    <string name="fm_toggle_orientation">Toggle orientation</string>
     <!-- Welcome card shown centered on the screen at the very start of the main-screen guide; %s is the launcher name -->
     <string name="guide_main_welcome_title">Welcome to %s!</string>
     <!-- Second line of the centered welcome card that opens the main-screen guide -->

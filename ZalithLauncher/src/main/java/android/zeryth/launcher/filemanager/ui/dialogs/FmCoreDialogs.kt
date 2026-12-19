@@ -75,15 +75,19 @@ private fun CreateType.stringResource(): String {
  * 新建文件或文件夹对话框。
  * @param onConfirmFile 以输入的名称创建文件
  * @param onConfirmFolder 以输入的名称创建文件夹
+ * @param initialFolder 打开时默认选中的类型是否为文件夹
  */
 @Composable
 fun FmCreateDialog(
     onDismiss: () -> Unit,
     onConfirmFile: (String) -> Unit,
-    onConfirmFolder: (String) -> Unit
+    onConfirmFolder: (String) -> Unit,
+    initialFolder: Boolean = false
 ) {
     var name by remember { mutableStateOf("") }
-    var type by remember { mutableStateOf(CreateType.File) }
+    var type by remember {
+        mutableStateOf(if (initialFolder) CreateType.Folder else CreateType.File)
+    }
 
     // 实时校验文件名合法性，错误就地标注在输入框下方
     val filenameError = key(name) { fmFilenameInvalid(name) }
