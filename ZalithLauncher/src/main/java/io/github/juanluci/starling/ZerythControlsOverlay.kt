@@ -230,12 +230,24 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
      */
     private fun scheduleAdd(view: ComposeView, newOwners: OverlayOwners) {
         val decor = activity.window.decorView
+        var imeWaited = false
         val attempt = object : Runnable {
             override fun run() {
+                // Cancelled by removeHost/pause: stop retrying.
                 if (!pendingAdd) return
                 if (decor.windowToken == null) {
                     Log.w("ZerythControls", "decor not attached yet; reposting panel add")
                     decor.postDelayed(this, 16)
+                    return
+                }
+                // The IME hides over ~200-300 ms; keep waiting instead of
+                // refusing the add permanently (the panel used to stay gone).
+                if (activity.isImeVisible()) {
+                    if (!imeWaited) {
+                        Log.i("ZerythControls", "panel add waiting for IME to hide")
+                        imeWaited = true
+                    }
+                    decor.postDelayed(this, 100)
                     return
                 }
                 pendingRunnable = null
@@ -247,6 +259,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     }
 
     private fun addPanel(view: ComposeView, newOwners: OverlayOwners) {
+        // The posted attempt loop guarantees the IME is gone before this runs.
         // Always touchable while present: every touch is either a ZL2 control
         // or is replayed to the engine as a synthetic touch. The panel is
         // removed on pause, so it never sits over the hub activity.
@@ -391,6 +404,19 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
     /** Force Close from the panel: finish the game activity (it returns to the launcher). */
     private fun handleForceClose() {
         activity.finish()
+    }
+
+    /**
+     * An engine text field owns the screen while it is open: the panel window
+     * is removed entirely (stock Starling has no panel), and re-added when the
+     * field closes. Ball position and hub state are kept in settings/fields.
+     */
+    fun setImeFieldOpen(open: Boolean) {
+        if (open) {
+            removeHost()
+        } else if (gameHome != null && !activity.isFinishing) {
+            sync(true, gameHome)
+        }
     }
 
     private fun removeHost() {

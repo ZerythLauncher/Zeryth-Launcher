@@ -763,7 +763,12 @@ public class StarlingActivity extends NativeActivity {
                 mirror.show(text, cursor, anchor, maxLength, flags, generation);
                 // Insets are not a reliable IME signal in this window setup:
                 // the panel must not take touches as soon as a field is open.
-                if (zerythControls != null) zerythControls.setImeVisible(true);
+                if (zerythControls != null) {
+                    zerythControls.setImeVisible(true);
+                    // Stock Starling has no panel: remove it while the field
+                    // owns the screen, it comes back when the field closes.
+                    zerythControls.setImeFieldOpen(true);
+                }
             }
         });
     }
@@ -794,7 +799,10 @@ public class StarlingActivity extends NativeActivity {
                 textFieldActive = false;
                 softKeyboardWanted = false;
                 android.util.Log.i("ZerythControls", "hideTextMirror: field closed");
-                if (zerythControls != null) zerythControls.setImeVisible(false);
+                if (zerythControls != null) {
+                    zerythControls.setImeVisible(false);
+                    zerythControls.setImeFieldOpen(false);
+                }
                 if (mirror != null) {
                     // No field anymore: never leave keyboard-only suppression.
                     mirror.setKeyboardOnly(false);
@@ -829,7 +837,11 @@ public class StarlingActivity extends NativeActivity {
             hideKeyboard();
             softKeyboardWanted = false;
             if (mirror != null) mirror.setKeyboardOnly(false);
-            if (zerythControls != null) zerythControls.setImeVisible(false);
+            if (zerythControls != null) {
+                zerythControls.setImeVisible(false);
+                // With a real field still open the panel stays removed.
+                zerythControls.setImeFieldOpen(textFieldActive);
+            }
             return;
         }
         android.util.Log.i("ZerythControls", "toggleSoftKeyboard: show keyboard-only=${!textFieldActive}");
@@ -841,7 +853,10 @@ public class StarlingActivity extends NativeActivity {
         mirror.setKeyboardOnly(!textFieldActive);
         mirror.focusAndShowKeyboard();
         softKeyboardWanted = true;
-        if (zerythControls != null) zerythControls.setImeVisible(true);
+        if (zerythControls != null) {
+            zerythControls.setImeVisible(true);
+            zerythControls.setImeFieldOpen(true);
+        }
     }
 
     /** The game drew its first frame: let the window show. */
