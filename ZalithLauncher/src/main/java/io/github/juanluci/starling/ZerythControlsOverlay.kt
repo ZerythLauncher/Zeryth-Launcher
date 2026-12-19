@@ -100,6 +100,8 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
 
     private var host: ComposeView? = null
     private var owners: OverlayOwners? = null
+    /** The panel window's params, for the IME touchability toggle. */
+    private var windowParams: WindowManager.LayoutParams? = null
     /** A panel add is posted but not done yet (the decor has no window token). */
     private var pendingAdd = false
     private var pendingRunnable: Runnable? = null
@@ -277,6 +279,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
         pendingAdd = false
         host = view
         owners = newOwners
+        windowParams = params
         Log.i(
             "ZerythControls",
             "panel added: attached=${view.isAttachedToWindow} touchable=true"
@@ -349,6 +352,35 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
         }
     }
 
+    /**
+     * While the Android keyboard is visible the fullscreen panel must be
+     * NOT_TOUCHABLE, or it shadows the keyboard's touch region and keys look
+     * dead. Called from the activity's IME insets callback.
+     */
+    fun setImeVisible(visible: Boolean) {
+        val view = host ?: return
+        val params = windowParams ?: return
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            view.post { setImeVisible(visible) }
+            return
+        }
+        val flags = params.flags
+        val next = if (visible) {
+            flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else {
+            flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        }
+        if (next == flags) return
+        params.flags = next
+        try {
+            activity.windowManager.updateViewLayout(view, params)
+        } catch (t: Throwable) {
+            Log.w("ZerythControls", "IME touchability update failed: ${t.message}")
+            return
+        }
+        Log.i("ZerythControls", "ime visible=$visible panel touchable=${!visible}")
+    }
+
     /** Force Close from the panel: finish the game activity (it returns to the launcher). */
     private fun handleForceClose() {
         activity.finish()
@@ -367,6 +399,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
             }
         }
         host = null
+        windowParams = null
         owners?.detach()
         owners = null
     }

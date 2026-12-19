@@ -417,6 +417,12 @@ public class StarlingActivity extends NativeActivity {
                                 imeHeight = insets.getInsets(WindowInsets.Type.ime()).bottom;
                                 softKeyboardWanted = imeHeight > 0;
                                 onImeHeight(imeHeight);
+                                // The controls panel is a fullscreen touchable
+                                // sub-window; while the keyboard is up it must
+                                // not take any touch (keys were dead).
+                                if (zerythControls != null) {
+                                    zerythControls.setImeVisible(imeHeight > 0);
+                                }
                                 // The keyboard brings the navigation bar back, and it stayed
                                 // after the keyboard went: home sat beside the chat's keys.
                                 if (insets.isVisible(WindowInsets.Type.navigationBars())
@@ -779,6 +785,8 @@ public class StarlingActivity extends NativeActivity {
                 textFieldActive = false;
                 softKeyboardWanted = false;
                 if (mirror != null) {
+                    // No field anymore: never leave keyboard-only suppression.
+                    mirror.setKeyboardOnly(false);
                     mirror.hide();
                     android.view.View game = getWindow().getDecorView();
                     game.setFocusableInTouchMode(true);
@@ -808,6 +816,7 @@ public class StarlingActivity extends NativeActivity {
         if (softKeyboardWanted || imeHeight > 0) {
             hideKeyboard();
             softKeyboardWanted = false;
+            if (mirror != null) mirror.setKeyboardOnly(false);
             return;
         }
         if (mirror == null) {
