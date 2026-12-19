@@ -118,6 +118,9 @@ final class TextMirror extends EditText {
         // variant could report a stale keyboard-only edit with the field's
         // generation. Clearing the flag first keeps keyboard-only edits out.
         keyboardOnly = false;
+        // TEMP diagnostic for the dead-keyboard investigation.
+        android.util.Log.i("ZerythControls", "TEMP mirror.show gen=" + generation
+                + " len=" + text.length() + " flags=" + flags);
         update(text, cursor, anchor, maxLength, flags, generation);
         focusAndShowKeyboard();
     }
@@ -145,7 +148,11 @@ final class TextMirror extends EditText {
         public void run() {
             // Stock semantics: retry showSoftInput while focused; repeated
             // requestFocus() during IME attach could reset the connection.
-            if (hasFocus() && !keyboard.showSoftInput(TextMirror.this, 0) && ++showTries < 10) {
+            boolean shown = hasFocus() && keyboard.showSoftInput(TextMirror.this, 0);
+            // TEMP diagnostic: focus vs IME result.
+            android.util.Log.i("ZerythControls", "TEMP showKeyboard focus=" + hasFocus()
+                    + " shown=" + shown + " tries=" + showTries);
+            if (hasFocus() && !shown && ++showTries < 10) {
                 postDelayed(this, 50);
             }
         }
@@ -262,10 +269,15 @@ final class TextMirror extends EditText {
 
     private void report() {
         if (keyboardOnly) {
+            // TEMP diagnostic: why the edit was dropped.
+            android.util.Log.i("ZerythControls", "TEMP report suppressed: keyboardOnly");
             // No game field is open: nothing typed here may reach the engine.
             return;
         }
         String text = getText().toString();
+        // TEMP diagnostic: what leaves for the engine.
+        android.util.Log.i("ZerythControls", "TEMP report sent gen=" + generation
+                + " len=" + text.length());
         int length = text.length();
         // Selection's start is the end that stays (the anchor), its end the cursor.
         int anchor = Math.max(0, Math.min(getSelectionStart(), length));
