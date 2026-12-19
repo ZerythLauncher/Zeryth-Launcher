@@ -255,7 +255,14 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                // A panel added while a field/IME is already up must not
+                // take touches from the keyboard either.
+                or (if (activity.isImeVisible()) {
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                } else {
+                    0
+                }),
             PixelFormat.TRANSLUCENT
         ).apply {
             token = activity.window.decorView.windowToken

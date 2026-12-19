@@ -143,7 +143,16 @@ final class TextMirror extends EditText {
     private final Runnable showKeyboard = new Runnable() {
         @Override
         public void run() {
-            if (hasFocus() && !keyboard.showSoftInput(TextMirror.this, 0) && ++showTries < 10) {
+            if (!hasFocus()) {
+                // The panel window can take the focus right after the mirror
+                // asks for it: ask again instead of silently giving up.
+                if (++showTries < 10) {
+                    requestFocus();
+                    postDelayed(this, 50);
+                }
+                return;
+            }
+            if (!keyboard.showSoftInput(TextMirror.this, 0) && ++showTries < 10) {
                 postDelayed(this, 50);
             }
         }
