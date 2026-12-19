@@ -865,14 +865,44 @@ private fun rememberRegistryBytes(url: String): ByteArray? {
     var bytes by remember(url) { mutableStateOf<ByteArray?>(null) }
     LaunchedEffect(url) {
         bytes = withContext(Dispatchers.IO) {
-            runCatching {
-                val dir = File(context.filesDir, "mod-browser/icons").apply { mkdirs() }
-                val key = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
-                    .joinToString("") { "%02x".format(it) }
-                val cache = File(dir, "$key.img")
-                if (cache.isFile) cache.readBytes()
-                else RustContentStore.fetchBytes(url, 4L * 1024 * 1024).also { cache.writeBytes(it) }
-            }.getOrNull()
+            val dir = File(context.filesDir, "mod-browser/icons").apply { mkdirs() }
+            val key = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+            val cache = File(dir, "$key.img")
+            fun decodes(data: ByteArray): Boolean {
+                if (data.isEmpty()) return false
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+                return bounds.outWidth > 0 && bounds.outHeight > 0
+            }
+            // A cached file is only trusted when it still decodes: a partial
+            // or poisoned cache entry used to hide the icon forever.
+            val cached = if (cache.isFile) cache.readBytes() else null
+            if (cached != null && decodes(cached)) {
+                cached
+            } else {
+                if (cached != null) cache.delete()
+                val fetched = runCatching {
+                    RustContentStore.fetchBytes(url, 4L * 1024 * 1024)
+                }.onFailure {
+                    android.util.Log.w("SunriseModsManager", "registry icon fetch failed: $url", it)
+                }.getOrNull()
+                if (fetched != null && decodes(fetched)) {
+                    // Atomic-ish replace: never leave a half-written cache.
+                    val part = File(dir, "$key.tmp")
+                    part.writeBytes(fetched)
+                    if (!part.renameTo(cache)) {
+                        part.copyTo(cache, overwrite = true)
+                        part.delete()
+                    }
+                    fetched
+                } else {
+                    if (fetched != null) {
+                        android.util.Log.w("SunriseModsManager", "registry icon is not an image: $url")
+                    }
+                    null
+                }
+            }
         }
     }
     return bytes

@@ -419,9 +419,7 @@ object RustContentStore {
             }
             if (versions.isEmpty()) continue
             val sorted = versions.sortedWith { a, b -> compareVersions(b.version, a.version) }
-            fun absolutize(path: String): String =
-                if (path.startsWith("http")) path
-                else "https://sunrise-org.github.io/sunrise-mods/v2/$path"
+            fun absolutize(path: String): String = resolveRegistryUrl(path)
             fun texts(key: String): List<String> {
                 val a = p.optJSONArray(key) ?: return emptyList()
                 return (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }
@@ -462,6 +460,24 @@ object RustContentStore {
             r.optString("project").takeIf { it.isNotBlank() }?.let { revokedIds += it }
         }
         return RegistryIndex(projects, revokedShas, revokedIds)
+    }
+
+    /**
+     * Registry paths are relative to the index's directory
+     * (`.../sunrise-mods/v2/`), e.g. `pages/<id>/<sha>.png`. Absolute URLs
+     * (http/https/data) pass through unchanged; blank stays blank.
+     */
+    internal fun resolveRegistryUrl(path: String): String {
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.startsWith("http://") ||
+            trimmed.startsWith("https://") ||
+            trimmed.startsWith("data:")
+        ) {
+            return trimmed
+        }
+        val base = REGISTRY_INDEX_URL.substringBeforeLast('/')
+        return "$base/${trimmed.removePrefix("/")}"
     }
 
     private fun compareVersions(a: String, b: String): Int {
