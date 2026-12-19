@@ -114,9 +114,9 @@ final class TextMirror extends EditText {
 
     /** Focused, holding the game's field, and the keyboard up. */
     void show(String text, int cursor, int anchor, int maxLength, int flags, int generation) {
-        // Any pending edit from a keyboard-only session must not reach the game
-        // with the field's generation: flush it while reporting is still suppressed.
-        flush();
+        // Stock ordering (update first, then focus): the previous flush-first
+        // variant could report a stale keyboard-only edit with the field's
+        // generation. Clearing the flag first keeps keyboard-only edits out.
         keyboardOnly = false;
         update(text, cursor, anchor, maxLength, flags, generation);
         focusAndShowKeyboard();
@@ -143,16 +143,9 @@ final class TextMirror extends EditText {
     private final Runnable showKeyboard = new Runnable() {
         @Override
         public void run() {
-            if (!hasFocus()) {
-                // The panel window can take the focus right after the mirror
-                // asks for it: ask again instead of silently giving up.
-                if (++showTries < 10) {
-                    requestFocus();
-                    postDelayed(this, 50);
-                }
-                return;
-            }
-            if (!keyboard.showSoftInput(TextMirror.this, 0) && ++showTries < 10) {
+            // Stock semantics: retry showSoftInput while focused; repeated
+            // requestFocus() during IME attach could reset the connection.
+            if (hasFocus() && !keyboard.showSoftInput(TextMirror.this, 0) && ++showTries < 10) {
                 postDelayed(this, 50);
             }
         }
