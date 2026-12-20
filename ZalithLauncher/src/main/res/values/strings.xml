@@ -3494,6 +3494,7 @@
     <string name="rust_settings_chunks">%1$d chunks</string>
     <string name="rust_settings_unlimited">Unlimited</string>
     <string name="rust_settings_renderer">Renderer</string>
+    <string name="rust_settings_mod_compiler">Mod Compiler</string>
     <string name="rust_settings_orientation">Orientation</string>
     <string name="rust_settings_profile">Profile</string>
     <string name="rust_settings_ui_scale">UI scale</string>

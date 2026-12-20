@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
 import android.zeryth.launcher.game.rustengine.RustContentStore
+import android.zeryth.launcher.game.rustengine.applyModBuildServer
 import android.zeryth.launcher.game.rustengine.RustEngineLauncher
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.path.PathManager
@@ -86,6 +87,7 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsSearchEntry(R.string.rust_settings_vignette, RustSettingsCategory.VIDEO),
     // Launcher
     SettingsSearchEntry(R.string.rust_settings_renderer, RustSettingsCategory.LAUNCHER),
+    SettingsSearchEntry(R.string.rust_settings_mod_compiler, RustSettingsCategory.LAUNCHER),
     SettingsSearchEntry(R.string.rust_settings_orientation, RustSettingsCategory.LAUNCHER),
     SettingsSearchEntry(R.string.rust_settings_profile, RustSettingsCategory.LAUNCHER),
     SettingsSearchEntry(R.string.rust_settings_open_directly, RustSettingsCategory.LAUNCHER),
@@ -572,6 +574,22 @@ fun RustSettingsScreen(
                                     },
                                     getItemId = { it },
                                     onValueChange = { v -> putConfig { put("renderer", v) } }
+                                )
+                                ListSettingsCard(
+                                    items = listOf("starling", "zeryth"),
+                                    currentId = cfgString("mod_build_server", "starling"),
+                                    defaultId = "starling",
+                                    title = stringResource(R.string.rust_settings_mod_compiler),
+                                    position = CardPosition.Middle,
+                                    getItemText = { id ->
+                                        if (id == "zeryth") "Zeryth Compiler"
+                                        else "Starling Compiler"
+                                    },
+                                    getItemId = { it },
+                                    onValueChange = { v ->
+                                        putConfig { put("mod_build_server", v) }
+                                        applyModBuildServer(context, v)
+                                    }
                                 )
                                 ListSettingsCard(
                                     items = listOf(

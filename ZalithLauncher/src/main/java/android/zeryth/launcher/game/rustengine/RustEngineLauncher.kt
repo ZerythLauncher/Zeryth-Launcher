@@ -275,6 +275,13 @@ object RustEngineLauncher {
             // extra): StarlingActivity.sharedFolder falls back to this file.
             runCatching { File(privateDir, "zeryth-engine-home.txt").writeText(engineHome.absolutePath) }
 
+            // Apply the persisted compiler choice at launch too (immediate
+            // writes can be missed if the setting changed elsewhere).
+            applyModBuildServer(
+                context,
+                RustContentStore.readLauncherConfig(gameHome)
+                    .optString("mod_build_server", "starling")
+            )
             val intent = Intent(context, io.github.juanluci.starling.GameActivity::class.java).apply {
                 putExtra(EXTRA_HOME, engineHome.absolutePath)
                 putExtra(EXTRA_VERSION_DIR, versionDir.absolutePath)
@@ -489,4 +496,30 @@ object RustEngineLauncher {
             System.arraycopy(ciphertext, 0, out, 1 + iv.size, ciphertext.size)
         }
     }.getOrNull()
+}
+
+/** The Zeryth Compile worker, the "Zeryth Compiler" choice. */
+internal const val ZERYTH_BUILD_SERVER = "https://starling-compile.johnrenonasuncion.workers.dev"
+
+/**
+ * Apply the compiler choice to the engine's runtime override file
+ * (`<filesDir>/native/build-server`, read by native_builds.rs custom_server()).
+ * Starling only deletes the file when it is ours, preserving a custom server
+ * set through the engine's own dialog.
+ */
+internal fun applyModBuildServer(context: android.content.Context, value: String) {
+    val file = java.io.File(context.filesDir, "native/build-server")
+    if (value == "zeryth") {
+        file.parentFile?.mkdirs()
+        val current = runCatching { file.readText().trim() }.getOrNull()
+        if (current != ZERYTH_BUILD_SERVER) {
+            file.writeText(ZERYTH_BUILD_SERVER)
+            android.util.Log.i("ZerythControls", "mod compiler=zeryth override written")
+        }
+    } else if (file.isFile &&
+        runCatching { file.readText().trim() }.getOrNull() == ZERYTH_BUILD_SERVER
+    ) {
+        file.delete()
+        android.util.Log.i("ZerythControls", "starling override cleared")
+    }
 }
