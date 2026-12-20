@@ -39,6 +39,7 @@ class ObservableNormalData(data: NormalData) : ObservableWidget() {
     var position by mutableStateOf(data.position)
     var buttonSize by mutableStateOf(data.buttonSize)
     var buttonStyle by mutableStateOf(data.buttonStyle)
+    var icon by mutableStateOf(data.icon)
     var textAlignment by mutableStateOf(data.textAlignment)
     var textBold by mutableStateOf(data.textBold)
     var textItalic by mutableStateOf(data.textItalic)
@@ -220,7 +221,8 @@ class ObservableNormalData(data: NormalData) : ObservableWidget() {
             _clickEvents = clickEvents.filterValidEvent(),
             isSwipple = isSwipple,
             isPenetrable = isPenetrable,
-            isToggleable = isToggleable
+            isToggleable = isToggleable,
+            icon = icon
         )
     }
 }

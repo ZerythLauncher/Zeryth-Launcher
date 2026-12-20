@@ -470,7 +470,7 @@ fun ControlManageScreen(
             }
         },
         onRestore = { data ->
-            ControlManager.restoreBuiltInLayout(context)
+            ControlManager.restoreBuiltInLayout(context, data.file.name)
         }
     )
 

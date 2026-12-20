@@ -720,7 +720,8 @@ object LegacyControlConverter {
         listOf(event) + clickEvents,
         isSwipple,
         isPenetrable,
-        isToggleable
+        isToggleable,
+        icon
     )
 
     private fun convertJoystick(

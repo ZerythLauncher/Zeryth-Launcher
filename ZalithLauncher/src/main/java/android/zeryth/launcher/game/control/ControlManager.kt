@@ -49,6 +49,22 @@ private const val TAG = "ControlManager"
 /** Reserved filename for the launcher's bundled default Zalith 2 layout. */
 const val BUILTIN_CONTROL_FILENAME = "zeryth_builtin_default_layout.json"
 
+/** Reserved filename for the bundled Pocket Edition (Bedrock-style) preset. */
+const val POCKET_EDITION_CONTROL_FILENAME = "pocket_edition_layout.json"
+
+/** Bundled layouts: protected from deletion and restorable to their factory asset. */
+private val BUILTIN_CONTROL_FILENAMES = setOf(
+    BUILTIN_CONTROL_FILENAME,
+    POCKET_EDITION_CONTROL_FILENAME
+)
+
+/** The asset a bundled layout is restored from, or null for a user layout. */
+private fun builtinAssetName(fileName: String): String? = when (fileName) {
+    BUILTIN_CONTROL_FILENAME -> "default_layout.json"
+    POCKET_EDITION_CONTROL_FILENAME -> POCKET_EDITION_CONTROL_FILENAME
+    else -> null
+}
+
 /**
  * 控制布局管理者
  */
@@ -96,6 +112,13 @@ object ControlManager {
             if (!dir.exists()) dir.mkdirs()
             val builtInFile = File(dir, BUILTIN_CONTROL_FILENAME)
             context.copyAssetFile(fileName = "default_layout.json", output = builtInFile, overwrite = false)
+            // The Pocket Edition preset is bundled the same way: seeded once,
+            // user edits kept, restorable from the control manager.
+            context.copyAssetFile(
+                fileName = POCKET_EDITION_CONTROL_FILENAME,
+                output = File(dir, POCKET_EDITION_CONTROL_FILENAME),
+                overwrite = false
+            )
             Logger.info(TAG, "Seeded built-in default Zalith 2 layout (kept existing edits).")
         } catch (e: Exception) {
             Logger.warning(TAG, "Failed to seed built-in Zalith 2 layout", e)
@@ -130,12 +153,14 @@ object ControlManager {
                     file = file,
                     controlLayout = ObservableControlLayout(layout),
                     isSupport = isSupport,
-                    isBuiltIn = file.name == BUILTIN_CONTROL_FILENAME
+                    isBuiltIn = file.name in BUILTIN_CONTROL_FILENAMES
                 )
             }?.let { list ->
                 _dataList.update {
                     list.sortedWith(
                         compareByDescending<ControlData> { it.isBuiltIn }
+                            // The bundled default stays the first fallback layout.
+                            .thenBy { if (it.file.name == BUILTIN_CONTROL_FILENAME) 0 else 1 }
                             .thenBy { if (it.isSupport) it.controlLayout.info.name.default else it.file.name }
                     )
                 }
@@ -164,21 +189,24 @@ object ControlManager {
     }
 
     /**
-     * Overwrites the built-in Zalith 2 layout file with the original bundled resource,
-     * restoring it to its factory default state.
+     * Overwrites a bundled layout file with its original asset, restoring it
+     * to the factory default state.
+     * @param fileName the bundled layout to restore (defaults to the Zalith 2 default)
      */
     fun restoreBuiltInLayout(
         context: Context,
+        fileName: String = BUILTIN_CONTROL_FILENAME,
         onSuccess: () -> Unit = {},
         onError: (Exception) -> Unit = {}
     ) {
+        val assetName = builtinAssetName(fileName) ?: return
         scope.launch(Dispatchers.IO) {
             runCatching {
                 val dir = PathManager.DIR_CONTROL_LAYOUTS
                 if (!dir.exists()) dir.mkdirs()
-                val builtInFile = File(dir, BUILTIN_CONTROL_FILENAME)
-                context.copyAssetFile(fileName = "default_layout.json", output = builtInFile, overwrite = true)
-                Logger.info(TAG, "Restored built-in Zalith 2 layout to factory default.")
+                val builtInFile = File(dir, fileName)
+                context.copyAssetFile(fileName = assetName, output = builtInFile, overwrite = true)
+                Logger.info(TAG, "Restored built-in layout $fileName to factory default.")
                 refresh()
             }.onSuccess {
                 withContext(Dispatchers.Main) { onSuccess() }
