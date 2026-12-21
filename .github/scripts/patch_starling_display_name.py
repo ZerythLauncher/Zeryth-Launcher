@@ -278,6 +278,25 @@ if "fn zeryth_controls()" not in _controls_layout_text:
             "pub fn zeryth_controls() -> bool {\n"
             "    ZERYTH_CONTROLS.load(std::sync::atomic::Ordering::SeqCst)\n"
             "}\n\n"
+            "/// Zeryth: whether the launcher's controls overlay is active. The\n"
+            "/// marker is stat'ed at most once a second; the touch and per-frame\n"
+            "/// sites share this cache, so a scheme change shows within ~1s.\n"
+            "pub fn zeryth_controls_present(dir: &std::path::Path) -> bool {\n"
+            "    static CACHE: std::sync::Mutex<Option<(std::time::Instant, bool)>> =\n"
+            "        std::sync::Mutex::new(None);\n"
+            "    let now = std::time::Instant::now();\n"
+            "    if let Ok(mut cache) = CACHE.lock() {\n"
+            "        if let Some((at, present)) = *cache\n"
+            "            && now.duration_since(at).as_secs_f32() < 1.0\n"
+            "        {\n"
+            "            return present;\n"
+            "        }\n"
+            "        let present = dir.join(\"zeryth-controls.json\").is_file();\n"
+            "        *cache = Some((now, present));\n"
+            "        return present;\n"
+            "    }\n"
+            "    dir.join(\"zeryth-controls.json\").is_file()\n"
+            "}\n\n"
             "/// Zeryth: the launcher's floating ball replaces the engine's H hub\n"
             "/// button; only that button is suppressed, not the other controls.\n"
             "pub static ZERYTH_BALL: std::sync::atomic::AtomicBool =\n"
@@ -340,6 +359,7 @@ if "set_zeryth_controls," not in _controls_draw_text:
             "pub use layout::{\n"
             "    Control, ControlStyle, JoystickMoveArea, JoystickStyle, Mode, Placement, PresetMeta, Settings,\n"
             "    set_zeryth_ball, set_zeryth_controls, zeryth_ball, zeryth_controls,\n"
+            "    zeryth_controls_present,\n"
             "};\n",
             1,
         ),
@@ -585,7 +605,7 @@ if "take_touch_reload_requested" not in _mobile_text:
             "            self.android_custom_token_edge(&token, down);\n"
             "        }\n"
             "        sunrise_client::android_controls::set_zeryth_controls(\n"
-            "            Self::game_dir().join(\"zeryth-controls.json\").is_file(),\n"
+            "            sunrise_client::android_controls::zeryth_controls_present(&Self::game_dir()),\n"
             "        );\n"
             "        sunrise_client::android::set_zeryth_playing(\n"
             "            self.client.title.0.is_none()\n"
@@ -718,7 +738,7 @@ if "consume hub requests per frame" not in _mobile_text:
         "            }\n"
         "        }\n"
         "        sunrise_client::android_controls::set_zeryth_controls(\n"
-        "            Self::game_dir().join(\"zeryth-controls.json\").is_file(),\n"
+        "            sunrise_client::android_controls::zeryth_controls_present(&Self::game_dir()),\n"
         "        );\n"
         # ZL2 aims at the crosshair. The hotbar's Started check runs before
         # controls.update and is not mode-gated, so slot selection still works.
@@ -1077,6 +1097,282 @@ if "nativeZerythBallVisible" not in _android_lib_text:
     )
     _android_lib.write_text(_android_lib_text.replace(_anchor, _anchor + _jni_ball, 1), encoding="utf-8")
     print(f"patch: {_android_lib.relative_to(ROOT)}: nativeZerythBallVisible inserted")
+
+# A phone's settings that predate the tier defaults (or came from another
+# launcher): fill in only the keys the settings files do not have, once per
+# installation. Every fill is per-key: a key already in the file is the
+# player's and is never overwritten. The marker lives in the app's private
+# files, like resolution-scale-lifted above it in game.rs.
+_game_rs = CRATES / "sunrise-client/src/cut_layout/game.rs"
+_game_rs_text = _game_rs.read_text(encoding="utf-8")
+if "zeryth-mobile-defaults" not in _game_rs_text:
+    _defaults_anchor = (
+        "            if let Err(e) = std::fs::write(&marker, b\"\") {\n"
+        "                log::warn!(\"Sunrise: {}: {e}\", marker.display());\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+    )
+    if _game_rs_text.count(_defaults_anchor) != 1:
+        raise SystemExit(f"patch: mobile defaults anchor not unique/found in {_game_rs} (pin drift?)")
+    # options.txt keys -> Settings field (key names from Settings::from_file).
+    _option_fills = [
+        ("maxFps", "max_fps"),
+        ("renderDistance", "render_distance"),
+        ("simulationDistance", "simulation_distance"),
+        ("renderClouds", "clouds"),
+        ("particles", "particles"),
+        ("entityShadows", "entity_shadows"),
+        ("biomeBlendRadius", "biome_blend"),
+        ("mipmapLevels", "mipmap_levels"),
+        ("entityDistanceScaling", "entity_distance"),
+        ("cutoutLeaves", "cutout_leaves"),
+        ("weatherRadius", "weather_radius"),
+        ("autoJump", "auto_jump"),
+        ("graphicsPreset", "graphics_preset"),
+    ]
+    # sunrise-graphics.txt keys -> Graphics field (keys from Graphics::parse).
+    _graphics_fills = [
+        ("preset", "preset"),
+        ("resolutionScale", "resolution_scale"),
+        ("animatedTextures", "animated_textures"),
+        ("farDetail", "far_detail"),
+        ("leafCulling", "leaf_culling"),
+    ]
+    _cache_fills = [
+        ("blockEntityCacheShulkerBoxes", "cache_shulker_boxes"),
+        ("blockEntityCacheSigns", "cache_signs"),
+        ("blockEntityCacheDecoratedPots", "cache_decorated_pots"),
+        ("blockEntityCacheBells", "cache_bells"),
+        ("blockEntityCacheChests", "cache_chests"),
+        ("blockEntityCacheBanners", "cache_banners"),
+        ("blockEntityCacheCopperGolemStatues", "cache_copper_golem_statues"),
+    ]
+    _fill_lines = ""
+    for _key, _field in _option_fills:
+        _fill_lines += (
+            f'            if !has_option("{_key}") {{\n'
+            f"                early_settings.{_field} = defaults.{_field};\n"
+            "                filled = true;\n"
+            "            }\n"
+        )
+    for _key, _field in _graphics_fills:
+        _fill_lines += (
+            f'            if !has_graphics("{_key}") {{\n'
+            f"                early_settings.sunrise.{_field} = defaults.sunrise.{_field};\n"
+            "                filled = true;\n"
+            "            }\n"
+        )
+    # An older file's combined blockEntityCache key already covers every cache.
+    _fill_lines += '            let legacy_cache = has_graphics("blockEntityCache");\n'
+    for _key, _field in _cache_fills:
+        _fill_lines += (
+            f'            if !legacy_cache && !has_graphics("{_key}") {{\n'
+            f"                early_settings.sunrise.{_field} = defaults.sunrise.{_field};\n"
+            "                filled = true;\n"
+            "            }\n"
+        )
+    _defaults_block = (
+        "    // Zeryth: fill a phone's missing settings once: the tier defaults for keys\n"
+        "    // neither options.txt nor sunrise-graphics.txt has, so a player's own picks\n"
+        "    // survive. The marker is written only when the tier is known, so an\n"
+        "    // unreadable device retries on the next start.\n"
+        "    #[cfg(target_os = \"android\")]\n"
+        "    if let Some(private) = std::env::var_os(\"SUNRISE_PRIVATE\") {\n"
+        "        let marker = std::path::Path::new(&private).join(\"zeryth-mobile-defaults\");\n"
+        "        if !marker.exists()\n"
+        "            && let Some(tier) = sunrise_client_lib::system_stats::Tier::here()\n"
+        "        {\n"
+        "            let mut defaults = early_settings.clone();\n"
+        "            sunrise_client_lib::graphics::apply_mobile_defaults(tier, &mut defaults);\n"
+        "            // Seeded extras: the culling and block-entity caches a phone wants on\n"
+        "            // (Graphics::parse gives the same values the settings file spells).\n"
+        "            let seeds = sunrise_client_lib::graphics::Graphics::parse(\n"
+        "                \"entityCulling:async\\nparticleCulling:async\\nblockEntityCache:true\\n\",\n"
+        "            );\n"
+        "            defaults.sunrise.entity_culling = seeds.entity_culling;\n"
+        "            defaults.sunrise.particle_culling = seeds.particle_culling;\n"
+        "            defaults.sunrise.cache_shulker_boxes = seeds.cache_shulker_boxes;\n"
+        "            defaults.sunrise.cache_signs = seeds.cache_signs;\n"
+        "            defaults.sunrise.cache_decorated_pots = seeds.cache_decorated_pots;\n"
+        "            defaults.sunrise.cache_bells = seeds.cache_bells;\n"
+        "            defaults.sunrise.cache_chests = seeds.cache_chests;\n"
+        "            defaults.sunrise.cache_banners = seeds.cache_banners;\n"
+        "            defaults.sunrise.cache_copper_golem_statues = seeds.cache_copper_golem_statues;\n"
+        "            let options_text = std::fs::read_to_string(&options_txt).unwrap_or_default();\n"
+        "            let has_option = |key: &str| {\n"
+        "                options_text\n"
+        "                    .lines()\n"
+        "                    .any(|line| line.split_once(':').is_some_and(|(k, _)| k.trim() == key))\n"
+        "            };\n"
+        "            let graphics_path = options_txt.with_file_name(\"sunrise-graphics.txt\");\n"
+        "            let graphics_text = std::fs::read_to_string(&graphics_path).unwrap_or_default();\n"
+        "            let has_graphics = |key: &str| {\n"
+        "                graphics_text\n"
+        "                    .lines()\n"
+        "                    .any(|line| line.split_once(':').is_some_and(|(k, _)| k.trim() == key))\n"
+        "            };\n"
+        "            let mut filled = false;\n"
+        + _fill_lines
+        + "            if filled {\n"
+        "                early_settings.save(&options_txt);\n"
+        "                log::info!(\n"
+        "                    \"Sunrise: mobile defaults filled in for a {} tier device\",\n"
+        "                    tier.name()\n"
+        "                );\n"
+        "            }\n"
+        "            if let Err(e) = std::fs::write(&marker, b\"\") {\n"
+        "                log::warn!(\"Sunrise: {}: {e}\", marker.display());\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+    )
+    _game_rs.write_text(
+        _game_rs_text.replace(_defaults_anchor, _defaults_anchor + _defaults_block, 1),
+        encoding="utf-8",
+    )
+    print(f"patch: {_game_rs.relative_to(ROOT)}: mobile defaults fill-missing inserted")
+
+# ADPF: the hint session's target follows the panel's fastest refresh rate on
+# an uncapped frame (the frame-rate vote already does), instead of assuming
+# 120 Hz; 120 stays the fallback when the activity cannot say.
+_android_text = _android_rs.read_text(encoding="utf-8")
+if "an uncapped frame follows the panel" not in _android_text:
+    _adpf_anchor = (
+        "    let target_ns = match (cap, adpf_switch().1) {\n"
+        "        (None, Some(us)) => us * 1000,\n"
+        "        _ => 1_000_000_000 / i64::from(cap.unwrap_or(120)),\n"
+        "    };\n"
+    )
+    if _android_text.count(_adpf_anchor) != 1:
+        raise SystemExit(f"patch: ADPF target anchor not unique/found in {_android_rs} (pin drift?)")
+    _android_rs.write_text(
+        _android_text.replace(
+            _adpf_anchor,
+            "    let target_ns = match (cap, adpf_switch().1) {\n"
+            "        (None, Some(us)) => us * 1000,\n"
+            "        _ => {\n"
+            "            // Zeryth: an uncapped frame follows the panel's fastest rate,\n"
+            "            // as the frame-rate vote below does, not an assumed 120 Hz.\n"
+            "            let hz = cap.unwrap_or_else(|| match max_refresh_rate().round() as i32 {\n"
+            "                0 => 120,\n"
+            "                hz => hz,\n"
+            "            });\n"
+            "            1_000_000_000 / i64::from(hz)\n"
+            "        }\n"
+            "    };\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {_android_rs.relative_to(ROOT)}: ADPF target follows the panel rate")
+
+# Direct starts (`open_directly`) skip the engine launcher, whose Play applies
+# the launcher's settings for the game's run before it restarts into the game:
+# apply them in the game's own process too, at the start point both paths share
+# (android.rs calls game_started for either), and make the launcher's Graphics
+# choice apply the engine's preset table. Every write is absolute (or a min/max
+# against the same config), so Play's earlier apply plus this one is the same
+# as one. zeryth-launcher-settings
+_mod_rs = CRATES / "sunrise-client/src/ha_launcher/mod.rs"
+_mod_text = _mod_rs.read_text(encoding="utf-8")
+if "zeryth-launcher-settings" not in _mod_text:
+    _started_anchor = (
+        "pub fn game_started(folder: &Path) {\n"
+        "    let config = catalog::Config::load(folder);\n"
+    )
+    if _mod_text.count(_started_anchor) != 1:
+        raise SystemExit(f"patch: game_started anchor not unique/found in {_mod_rs} (pin drift?)")
+    _started_block = (
+        "    // Zeryth: the launcher's settings for the game's run, applied in the\n"
+        "    // game's own process: a direct start (`open_directly`) skips the engine\n"
+        "    // launcher, whose Play applies them first. See zeryth-launcher-settings.\n"
+        "    {\n"
+        "        // Read before any Settings::load below: that load consumes the\n"
+        "        // marker and recovers the graphics API itself (Graphics::load).\n"
+        "        let renderer_marker = config\n"
+        "            .game_home(folder)\n"
+        "            .join(sunrise_client_render::graphics::RENDERER_MARKER);\n"
+        "        let renderer_written =\n"
+        "            std::fs::metadata(&renderer_marker).and_then(|m| m.modified()).ok();\n"
+        "        let renderer_crashed = renderer_marker.exists()\n"
+        "            && !sunrise_client_render::graphics::ended_without_crash(renderer_written);\n"
+        "        let options_path = config.game_home(folder).join(\"options.txt\");\n"
+        "        // A first start has no options.txt yet: apply nothing here so the\n"
+        "        // engine's first-start tier defaults (and our fill-missing marker\n"
+        "        // block, which runs later at game start) run unobstructed; launcher\n"
+        "        // settings take effect from the second launch, when it exists.\n"
+        "        // Settings::load only reads options.txt, it never creates it.\n"
+        "        let options_existed = options_path.exists();\n"
+        "        let mut settings =\n"
+        "            crate::ha_launcher::client::settings::Settings::load(&options_path);\n"
+        "        if options_existed {\n"
+        "            // The launcher's Graphics dropdown writes only the vanilla label\n"
+        "            // (options.txt `graphicsPreset`): apply the engine's preset table\n"
+        "            // for it, as the engine's own preset control does. apply_preset\n"
+        "            // marks the label custom, so a choice applies once and later\n"
+        "            // engine-side preset edits stay. The labels are vanilla graphics\n"
+        "            // modes, not distance tiers: fast is Performance, fancy is\n"
+        "            // Balanced (about the mobile-high defaults), fabulous is Quality,\n"
+        "            // the ceiling we hand out by default. Ultra (rd24/LOD128) stays\n"
+        "            // the engine's own UI choice.\n"
+        "            let preset = match settings.graphics_preset.as_str() {\n"
+        "                \"fast\" => Some(sunrise_client_render::graphics::Preset::Performance),\n"
+        "                \"fancy\" => Some(sunrise_client_render::graphics::Preset::Balanced),\n"
+        "                \"fabulous\" => Some(sunrise_client_render::graphics::Preset::Quality),\n"
+        "                _ => None,\n"
+        "            };\n"
+        "            if let Some(preset) = preset {\n"
+        "                sunrise_client_render::graphics::apply_preset(preset, &mut settings);\n"
+        "                settings.save(&options_path);\n"
+        "            }\n"
+        "            // After the preset: the performance modes override their own\n"
+        "            // fields (distances, particles, upload budget), the launcher's order.\n"
+        "            config.apply_experimental_to_game(folder);\n"
+        "            // The renderer is applied on a direct start only: Play applies it\n"
+        "            // when the player changes it, and re-applying at every Play would\n"
+        "            // undo a graphics API changed in the game's Video Settings. It is\n"
+        "            // applied once a choice exists (android-launcher.json has the\n"
+        "            // renderer key) or the last start crashed: the launcher's choice is\n"
+        "            // authoritative only once chosen, and an untouched dropdown must\n"
+        "            // not clobber an in-game Video Settings change. A renderer marker\n"
+        "            // from the last start means the driver died before its first frame;\n"
+        "            // the launcher's graphics_startup::recover handles that for the\n"
+        "            // launcher but never runs on a direct start, so mirror it here: the\n"
+        "            // launcher's choice moves to OpenGL ES and is saved, or Vulkan is\n"
+        "            // re-armed at every start.\n"
+        "            if !sunrise_client::logging::private_home().join(PLAY).is_file() {\n"
+        "                // Config::save writes android-launcher.json pretty-printed;\n"
+        "                // the field is serde's `renderer` (no rename in catalog.rs),\n"
+        "                // so the key form pins a chosen renderer, not a value that\n"
+        "                // happens to spell it.\n"
+        "                let renderer_chosen =\n"
+        "                    std::fs::read_to_string(folder.join(\"android-launcher.json\"))\n"
+        "                        .unwrap_or_default()\n"
+        "                        .contains(\"\\\"renderer\\\":\");\n"
+        "                if renderer_chosen || renderer_crashed {\n"
+        "                    let mut renderer_config = config.clone();\n"
+        "                    if renderer_crashed\n"
+        "                        && renderer_config.renderer != catalog::RendererMode::OpenGl\n"
+        "                    {\n"
+        "                        renderer_config.renderer = catalog::RendererMode::OpenGl;\n"
+        "                        if let Err(error) = renderer_config.save(folder) {\n"
+        "                            log::warn!(\n"
+        "                                \"Launcher: could not save graphics recovery choice: {error}\"\n"
+        "                            );\n"
+        "                        }\n"
+        "                    }\n"
+        "                    renderer_config.apply_renderer_to_game(folder);\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+    )
+    _mod_rs.write_text(
+        _mod_text.replace(_started_anchor, _started_anchor + _started_block, 1),
+        encoding="utf-8",
+    )
+    print(f"patch: {_mod_rs.relative_to(ROOT)}: launcher settings applied at game start")
 
 # Language files: values only, keys untouched, credits keep attribution.
 lang_roots = [CRATES / "starling-platform/assets/lang"]
