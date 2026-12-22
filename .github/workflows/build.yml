@@ -142,8 +142,8 @@ jobs:
           fi
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
-      # The engine build is memory-hungry (release profile: thin LTO over the whole
-      # game): swap on the large temporary disk, three jobs at a time.
+      # The fast profile's 16 codegen units of the game's crate took more than the runner's
+      # 16 GB upstream too: swap on the large temporary disk, three jobs at a time.
       - name: Make room for the Starling fast build
         if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
         run: |
@@ -248,10 +248,10 @@ jobs:
               # emulated-TLS runtime instead of embedding a conflicting copy of its own.
               FLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--build-id=sha1 -Z has-thread-local=yes -C link-arg=$emu_dir/libemutls.so -C link-arg=$emutls_a -C prefer-dynamic"
             fi
-            (cd starling-src && RUSTFLAGS="$FLAGS" cargo ndk -t "$abi" --platform 26 build -Zbuild-std=std,panic_unwind --release -p sunrise-android)
+            (cd starling-src && RUSTFLAGS="$FLAGS" cargo ndk -t "$abi" --platform 26 build -Zbuild-std=std,panic_unwind --profile fast -p sunrise-android)
             OUT="ZalithLauncher/src/main/jniLibs/$abi"
             mkdir -p "$OUT"
-            built="starling-src/target/$triple/release/libsunrise_android.so"
+            built="starling-src/target/$triple/fast/libsunrise_android.so"
             "$NDK_BIN/llvm-strip" --strip-unneeded -o "$OUT/libsunrise_android.so" "$built"
             if [ -n "$STAGED" ]; then
               # The game's other libraries, by DT_NEEDED closure (build_apk.py rust_dylibs).
