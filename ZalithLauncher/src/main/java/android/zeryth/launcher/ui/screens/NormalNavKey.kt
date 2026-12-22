@@ -69,6 +69,10 @@ sealed interface NormalNavKey : TitledNavKey {
     @Serializable data object Multiplayer: NormalNavKey {
         @Contextual override val title: AndroidStringText = androidText(R.string.terracotta_terracotta)
     }
+    /** 录像管理屏幕 */
+    @Serializable data object Recordings : NormalNavKey {
+        @Contextual override val title: AndroidStringText = androidText(R.string.page_title_recordings)
+    }
 
     /** 查看日志屏幕 */
     @Serializable data class LogView(

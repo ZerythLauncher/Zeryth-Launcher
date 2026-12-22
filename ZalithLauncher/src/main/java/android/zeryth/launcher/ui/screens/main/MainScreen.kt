@@ -99,6 +99,7 @@ import android.zeryth.launcher.ui.screens.content.LauncherScreen
 import android.zeryth.launcher.ui.screens.content.LicenseScreen
 import android.zeryth.launcher.ui.screens.content.LogViewScreen
 import android.zeryth.launcher.ui.screens.content.MultiplayerScreen
+import android.zeryth.launcher.ui.screens.content.RecordingsScreen
 import android.zeryth.launcher.ui.screens.content.SettingsScreen
 import android.zeryth.launcher.ui.screens.content.VersionExportScreen
 import android.zeryth.launcher.ui.screens.content.VersionSettingsScreen
@@ -202,6 +203,12 @@ fun MainScreen(
                         screenKey = NormalNavKey.Multiplayer
                     )
                 },
+                toRecordingsScreen = {
+                    screenBackStackModel.mainScreen.removeAndNavigateTo(
+                        removes = screenBackStackModel.clearBeforeNavKeys,
+                        screenKey = NormalNavKey.Recordings
+                    )
+                },
                 openFileManager = {
                     eventViewModel.sendEvent(
                         EventViewModel.Event.OpenFileManager(
@@ -259,12 +266,14 @@ private fun <E: TitledNavKey> TopBar(
     toSettingsScreen: () -> Unit,
     toDownloadScreen: () -> Unit,
     toMultiplayerScreen: () -> Unit,
+    toRecordingsScreen: () -> Unit,
     openFileManager: () -> Unit,
     changeExpandedState: () -> Unit,
 ) {
     val festivals = LocalFestivals.current
 
     val inMultiplayerScreen = mainScreenKey is NormalNavKey.Multiplayer
+    val inRecordingsScreen = mainScreenKey is NormalNavKey.Recordings
     val inDownloadScreen = mainScreenKey is NestedNavKey.Download
     val inSettingsScreen = mainScreenKey is NestedNavKey.Settings
 
@@ -416,6 +425,15 @@ private fun <E: TitledNavKey> TopBar(
                         contentDescription = null
                     )
                 }
+
+                TopBarRailItem(
+                    selected = inRecordingsScreen,
+                    painter = painterResource(R.drawable.ic_videocam_filled),
+                    text = stringResource(R.string.page_title_recordings),
+                    onClick = {
+                        if (!inRecordingsScreen) toRecordingsScreen()
+                    },
+                )
 
                 TopBarRailItem(
                     selected = inMultiplayerScreen,
@@ -651,6 +669,11 @@ private fun NavigationUI(
                     MultiplayerScreen(
                         backScreenViewModel = screenBackStackModel,
                         eventViewModel = eventViewModel
+                    )
+                }
+                entry<NormalNavKey.Recordings> {
+                    RecordingsScreen(
+                        backStackViewModel = screenBackStackModel
                     )
                 }
                 entry<NormalNavKey.LogView> { key ->

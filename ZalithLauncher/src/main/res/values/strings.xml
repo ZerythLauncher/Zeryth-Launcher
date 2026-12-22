@@ -3611,4 +3611,49 @@
     <string name="rust_store_filter_all">All</string>
     <string name="generic_previous_page">Previous</string>
     <string name="generic_next_page">Next</string>
+
+    <!-- Recordings browser -->
+    <string name="page_title_recordings">Recordings</string>
+    <string name="recordings_empty">No recordings yet.\nStart recording from the in-game menu.</string>
+    <string name="recordings_play">Play</string>
+    <string name="recordings_share">Share</string>
+    <string name="recordings_rename">Rename</string>
+    <string name="recordings_rename_hint">File name</string>
+    <string name="recordings_reveal">Show in File Manager</string>
+    <string name="recordings_delete_title">Delete recording?</string>
+    <string name="recordings_delete_message">\"%1$s\" will be permanently deleted.</string>
+    <string name="recordings_library_summary">%1$d recordings · %2$s</string>
+    <string name="recordings_sort_newest">Newest first</string>
+    <string name="recordings_sort_oldest">Oldest first</string>
+    <string name="recordings_sort_size">Largest first</string>
+    <string name="recordings_sort_duration">Longest first</string>
+    <string name="recordings_sort_name">Name</string>
+    <string name="recordings_load_more">Load more</string>
+    <string name="recordings_query_failed">Unable to read recordings</string>
+    <string name="recordings_rename_invalid">Enter a valid file name</string>
+    <string name="recordings_rename_exists">A recording with that name already exists</string>
+    <string name="recordings_rename_success">Renamed</string>
+    <string name="recordings_rename_failed">Rename failed</string>
+    <string name="recordings_delete_success">Deleted</string>
+    <string name="recordings_delete_failed">Delete failed</string>
+    <string name="recordings_share_failed">No app available to share this recording</string>
+    <string name="recordings_reveal_failed">No app available to open this recording</string>
+
+    <!-- Recording player overlay -->
+    <string name="recordings_player_close">Close player</string>
+    <string name="recordings_player_fullscreen">Enter full screen</string>
+    <string name="recordings_player_exit_fullscreen">Exit full screen</string>
+    <string name="recordings_player_play">Play</string>
+    <string name="recordings_player_pause">Pause</string>
+    <string name="recordings_player_replay">Replay</string>
+    <string name="recordings_player_error_title">Playback failed</string>
+    <string name="recordings_player_retry">Retry</string>
+    <string name="recordings_player_speed">Playback speed</string>
+    <string name="recordings_player_speed_format">%1$sx</string>
+    <string name="recordings_player_loop">Loop</string>
+    <string name="recordings_player_frame">Save frame</string>
+    <string name="recordings_player_frame_saved">Frame saved to Pictures/Zeryth Recordings</string>
+    <string name="recordings_player_frame_failed">Could not save frame</string>
+    <string name="recordings_player_share">Share</string>
+    <string name="recordings_player_delete">Delete</string>
 </resources>
