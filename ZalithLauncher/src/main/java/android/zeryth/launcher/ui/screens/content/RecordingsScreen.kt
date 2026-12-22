@@ -187,13 +187,13 @@ private class RecordingsBrowserState(
     private var loadedOffset = 0
     private var pageJob: Job? = null
 
-    fun setSort(value: RecordingSort) {
+    fun updateSort(value: RecordingSort) {
         if (sort == value) return
         sort = value
         reload()
     }
 
-    fun setSearch(value: String) {
+    fun updateSearch(value: String) {
         val trimmed = value.trim()
         if (search == trimmed) return
         search = trimmed
@@ -329,7 +329,7 @@ fun RecordingsScreen(backStackViewModel: ScreenBackStackViewModel) {
         // 搜索输入防抖，真正查询在 RecordingsBrowserState 中重置分页
         LaunchedEffect(searchInput) {
             delay(300)
-            browser.setSearch(searchInput)
+            browser.updateSearch(searchInput)
         }
 
         val listState = rememberLazyListState()
@@ -641,7 +641,7 @@ private fun RecordingsHeader(
                                 text = { Text(stringResource(option.textRes)) },
                                 onClick = {
                                     expanded = false
-                                    browser.setSort(option)
+                                    browser.updateSort(option)
                                 },
                                 trailingIcon = if (option == browser.sort) {
                                     {
