@@ -22,24 +22,32 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +88,12 @@ import android.zeryth.launcher.game.control.LayoutRequest
 import android.zeryth.launcher.game.control.legacy.BUILTIN_LEGACY_FILENAME
 import android.zeryth.launcher.game.control.legacy.LegacyControlConverter
 import android.zeryth.launcher.game.control.legacy.LegacyControlManager
+import android.zeryth.launcher.game.recorder.GameRecorder
+import android.zeryth.launcher.game.recorder.RecorderAudioMode
+import android.zeryth.launcher.game.recorder.RecorderSettings
+import android.zeryth.launcher.game.recorder.RecorderStartPhase
+import android.zeryth.launcher.game.recorder.RecordingState
+import android.zeryth.launcher.game.recorder.RustRecorderHost
 import android.zeryth.launcher.game.rustengine.RustEngineLauncher
 import android.zeryth.launcher.game.version.installed.VersionConfig
 import android.zeryth.launcher.game.version.installed.getZalithVersionPath
@@ -210,6 +224,9 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                         },
                         onRecorderOpenRecordings = {
                             this@ZerythControlsOverlay.activity.openRecordingsFromHub()
+                        },
+                        onRecorderCountdownCancel = {
+                            this@ZerythControlsOverlay.activity.cancelRustRecorderStart()
                         },
                         onSubmitError = { message ->
                             val text = message.message.toAndroidString(activity)
@@ -547,6 +564,7 @@ private fun ZalithControls(
     onRecorderResume: () -> Unit,
     onRecorderStop: () -> Unit,
     onRecorderOpenRecordings: () -> Unit,
+    onRecorderCountdownCancel: () -> Unit,
     onSubmitError: (android.zeryth.launcher.viewmodel.ErrorViewModel.ThrowableMessage) -> Unit
 ) {
     // Pure gameplay: the same predicate as the engine's custom-token ticking
@@ -601,6 +619,11 @@ private fun ZalithControls(
     val hideMouse = ControlSettings.hideMouse.state
     val currentHideMouse by rememberUpdatedState(hideMouse)
     val showFps = GameUiSettings.showFPS.state
+    // Recorder UI state: the ball's control strip follows the session state
+    // and the full-screen countdown follows the host start phase (same UX as
+    // the Java GameScreen flow).
+    val recorderState by GameRecorder.state.collectAsState()
+    val recorderPhase by RustRecorderHost.phase.collectAsState()
     var fps by remember { mutableStateOf<Int?>(null) }
     var fpsHistory by remember { mutableStateOf<List<Int>>(emptyList()) }
     // Vanilla only captures FPS while the display is on (GameScreen's
@@ -868,8 +891,56 @@ private fun ZalithControls(
                 opened = hubOpen,
                 alpha = GameUiSettings.menuBallOpacity.state / 100f,
                 consumeBehind = true,
-                onClick = onToggleHub
+                onClick = onToggleHub,
+                recordingState = recorderState,
+                // Read fresh on recomposition driven by recorderState, like
+                // GameScreen's DraggableGameBall call.
+                micAvailable = RecorderSettings.audioMode != RecorderAudioMode.NONE,
+                onPauseRecording = onRecorderPause,
+                onResumeRecording = onRecorderResume,
+                onStopRecording = onRecorderStop,
+                onToggleMic = {
+                    val current = GameRecorder.state.value
+                    if (current is RecordingState.Recording ||
+                        current is RecordingState.Paused
+                    ) {
+                        val micEnabled = when (current) {
+                            is RecordingState.Recording -> current.micEnabled
+                            is RecordingState.Paused -> current.micEnabled
+                            else -> false
+                        }
+                        GameRecorder.setMicEnabled(!micEnabled)
+                    }
+                }
             )
+        }
+        // Recorder countdown mask: drawn above the ball/hub, consumes input
+        // while visible; tap cancels (no resources exist yet, same as Java).
+        val countdown = recorderPhase as? RecorderStartPhase.Countdown
+        if (countdown != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() }
+                    ) {
+                        onRecorderCountdownCancel()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = countdown.remaining.toString(),
+                        style = MaterialTheme.typography.displayLarge
+                    )
+                    Text(
+                        text = stringResource(R.string.recorder_countdown_cancel),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
         }
     }
 }

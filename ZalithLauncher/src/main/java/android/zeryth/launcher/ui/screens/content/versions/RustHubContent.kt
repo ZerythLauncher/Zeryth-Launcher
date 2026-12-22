@@ -118,7 +118,6 @@ import android.zeryth.launcher.ui.toAndroidString
 import android.zeryth.launcher.utils.animation.getAnimateTween
 import android.zeryth.launcher.viewmodel.ErrorViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -285,7 +284,8 @@ fun RustHubContent(
                             onRecorderPause = onRecorderPause,
                             onRecorderResume = onRecorderResume,
                             onRecorderStop = onRecorderStop,
-                            onRecorderOpenRecordings = onRecorderOpenRecordings
+                            onRecorderOpenRecordings = onRecorderOpenRecordings,
+                            onClose = onClose
                         )
                     } else Column(
                         modifier = Modifier
@@ -1373,8 +1373,9 @@ private fun RecordingState.recorderMicEnabled(): Boolean = when (this) {
  * Recorder tab page for the Rust hub, copied from the Java recorder sheet
  * (RecorderMenu.kt). Only host wiring differs: state comes from
  * [GameRecorder.state], actions call the Rust [RustHubContent] callbacks,
- * countdown stays Rust-side and the page is gated on [recorderAvailable] /
- * Android 14+ (Rust recording requirement).
+ * permissions/consent/countdown are owned by RustRecorderHost (which also
+ * draws the full-screen countdown mask) and the page is gated on
+ * [recorderAvailable] / Android 14+ (Rust recording requirement).
  *
  * Only the Zeryth overlay (which lives inside [StarlingActivity]) passes
  * `recorderAvailable = true`; the standalone Rust hub activity keeps the
@@ -1388,6 +1389,7 @@ private fun HubRecorderSection(
     onRecorderResume: () -> Unit,
     onRecorderStop: () -> Unit,
     onRecorderOpenRecordings: () -> Unit,
+    onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (!recorderAvailable) {
@@ -1429,26 +1431,6 @@ private fun HubRecorderSection(
     val statusActive = state.isRecorderActive()
     val micEnabled = state.recorderMicEnabled()
     val micAvailable = audioMode != RecorderAudioMode.NONE
-
-    // 3-2-1 ready-up before asking the host to start.  B1b (GameScreen)
-    // counts one second per step; match it.  The hub may close mid-countdown
-    // (composition disposed), which cancels the effect and starts nothing.
-    var countdown by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(countdown) {
-        val value = countdown ?: return@LaunchedEffect
-        delay(1000L)
-        if (value > 1) {
-            countdown = value - 1
-        } else {
-            countdown = null
-            // Limitation: permissions and MediaProjection consent happen in
-            // RustRecorderHost after this countdown, so in game-audio modes
-            // recording only starts after the consent dialog is accepted.
-            // The countdown is a ready-up before consent, not a countdown to
-            // the first captured frame.
-            onRecorderStart()
-        }
-    }
 
     LazyColumn(
         modifier = modifier.lazyScrollWithBar(listState),
@@ -1499,86 +1481,68 @@ private fun HubRecorderSection(
                     )
                 }
 
-                val activeCountdown = countdown
-                if (activeCountdown != null) {
-                    Row(
+                when (state) {
+                    RecordingState.Idle, is RecordingState.Error -> MenuTextButton(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = activeCountdown.toString(),
-                            style = MaterialTheme.typography.displayMedium
-                        )
-                        ScalingActionButton(
-                            onClick = { countdown = null }
-                        ) {
-                            Text(text = stringResource(R.string.generic_cancel))
-                        }
-                    }
-                } else {
-                    when (state) {
-                        RecordingState.Idle, is RecordingState.Error -> MenuTextButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            text = stringResource(R.string.recorder_start),
-                            onClick = {
-                                if (countdownSetting) {
-                                    countdown = 3
-                                } else {
-                                    onRecorderStart()
-                                }
-                            },
-                            enabled = sdkSupported,
-                            color = color,
-                            contentColor = contentColor,
-                        )
-                        RecordingState.Preparing, RecordingState.Finalising -> MenuTextButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            text = stringResource(
-                                if (state == RecordingState.Preparing) R.string.recorder_state_preparing
-                                else R.string.recorder_state_finalising
-                            ),
-                            onClick = {},
-                            enabled = false,
-                            color = color,
-                            contentColor = contentColor,
-                        )
-                        is RecordingState.Recording -> MenuTextButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            text = stringResource(R.string.recorder_pause),
-                            onClick = onRecorderPause,
-                            color = color,
-                            contentColor = contentColor,
-                        )
-                        is RecordingState.Paused -> MenuTextButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            text = stringResource(R.string.recorder_resume),
-                            onClick = onRecorderResume,
-                            color = color,
-                            contentColor = contentColor,
-                        )
-                    }
+                        text = stringResource(R.string.recorder_start),
+                        onClick = {
+                            // Close the hub first (same timing as the Java
+                            // menu hide at Start tap); the host then runs
+                            // permissions/consent/countdown with its own
+                            // full-screen mask.
+                            onClose()
+                            onRecorderStart()
+                        },
+                        enabled = sdkSupported,
+                        color = color,
+                        contentColor = contentColor,
+                    )
+                    RecordingState.Preparing, RecordingState.Finalising -> MenuTextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(
+                            if (state == RecordingState.Preparing) R.string.recorder_state_preparing
+                            else R.string.recorder_state_finalising
+                        ),
+                        onClick = {},
+                        enabled = false,
+                        color = color,
+                        contentColor = contentColor,
+                    )
+                    is RecordingState.Recording -> MenuTextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.recorder_pause),
+                        onClick = onRecorderPause,
+                        color = color,
+                        contentColor = contentColor,
+                    )
+                    is RecordingState.Paused -> MenuTextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.recorder_resume),
+                        onClick = onRecorderResume,
+                        color = color,
+                        contentColor = contentColor,
+                    )
+                }
 
-                    if (active) {
-                        MenuTextButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            text = stringResource(R.string.recorder_stop_and_save),
-                            onClick = onRecorderStop,
-                            color = color,
-                            contentColor = contentColor,
-                        )
-                    }
+                if (active) {
+                    MenuTextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.recorder_stop_and_save),
+                        onClick = onRecorderStop,
+                        color = color,
+                        contentColor = contentColor,
+                    )
+                }
 
-                    if (micAvailable && active) {
-                        MenuSwitchButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            text = stringResource(R.string.recorder_mic_toggle),
-                            switch = micEnabled,
-                            onSwitch = { GameRecorder.setMicEnabled(!micEnabled) },
-                            color = color,
-                            contentColor = contentColor,
-                        )
-                    }
+                if (micAvailable && active) {
+                    MenuSwitchButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.recorder_mic_toggle),
+                        switch = micEnabled,
+                        onSwitch = { GameRecorder.setMicEnabled(!micEnabled) },
+                        color = color,
+                        contentColor = contentColor,
+                    )
                 }
 
                 val recording = state as? RecordingState.Recording

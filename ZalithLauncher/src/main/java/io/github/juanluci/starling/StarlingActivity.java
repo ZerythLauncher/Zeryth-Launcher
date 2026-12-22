@@ -475,6 +475,10 @@ public class StarlingActivity extends NativeActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Re-assert the engine pause suppression while a recorder start is in
+        // flight (permission dialog / consent activity / countdown).  Only ever
+        // asserts true: the engine clears the flag on Focused(true).
+        RustRecorderHost.onHostResume();
         displayPreferences.listen(true);
         displayPreferences.layout();
         // ZL2 controls overlay: shown only while the hub's "Zalith Controls"
@@ -1190,6 +1194,16 @@ public class StarlingActivity extends NativeActivity {
     /** Start recording the Rust engine window (asks permissions/consent as needed). */
     public void startRustRecorder() {
         RustRecorderHost.start(this, recorderPending);
+    }
+
+    /** Confirm the running recorder countdown immediately (skip remaining steps). */
+    public void confirmRustRecorderStart() {
+        RustRecorderHost.confirmCountdownStart(recorderPending);
+    }
+
+    /** Cancel a running recorder countdown (full-screen mask tap). */
+    public void cancelRustRecorderStart() {
+        RustRecorderHost.cancelStart(recorderPending);
     }
 
     public void pauseRustRecorder() {
