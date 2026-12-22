@@ -64,23 +64,8 @@ jobs:
         with:
           add-job-summary: "on-failure"
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
-          # rust-src: Starling builds its std with the game (emulated TLS, -Zbuild-std).
-          components: rust-src
-
-      - name: Cache Rust build
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            PetLib/rust/target
-          key: petlib-rust-${{ runner.os }}-${{ hashFiles('PetLib/rust/Cargo.lock') }}
-          restore-keys: petlib-rust-${{ runner.os }}-
-
+      # PetLib is pure JVM upstream now (its Rust crate was removed), but the
+      # Starling engine source build below still drives cargo-ndk.
       - name: Install cargo-ndk
         run: |
           version="4.1.2"

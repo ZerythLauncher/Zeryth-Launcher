@@ -23,6 +23,7 @@ import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.ui.androidText
+import android.zeryth.launcher.ui.screens.content.FirstLoginMenu
 import android.zeryth.launcher.ui.screens.splash.SplashOperation
 import kotlinx.serialization.Contextual
 import kotlinx.serialization.Serializable
@@ -47,6 +48,15 @@ sealed interface NestedNavKey {
     @Serializable class Settings : BackStackNavKey<TitledNavKey>(androidText(R.string.generic_setting)) {
         init {
             backStack.addIfEmpty(NormalNavKey.Settings.Renderer)
+        }
+    }
+    /** 账号管理屏幕 */
+    @Serializable
+    class AccountManager(
+        val loginMenu: FirstLoginMenu = FirstLoginMenu.NONE
+    ) : BackStackNavKey<TitledNavKey>(androidText(R.string.page_title_account_manage)) {
+        init {
+            backStack.addIfEmpty(NormalNavKey.AccountManager.AccountList)
         }
     }
     /** 版本详细设置屏幕 */

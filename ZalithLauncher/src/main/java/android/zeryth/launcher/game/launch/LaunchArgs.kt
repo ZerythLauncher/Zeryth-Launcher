@@ -27,6 +27,8 @@ import android.zeryth.launcher.game.account.getPassportServerId
 import android.zeryth.launcher.game.account.isAuthServerAccount
 import android.zeryth.launcher.game.account.isLocalAccount
 import android.zeryth.launcher.game.account.offline.OfflineYggdrasilServer
+import android.zeryth.launcher.game.account.wardrobe.cape.AccountCapeStore
+import android.zeryth.launcher.game.account.wardrobe.skin.AccountSkinStore
 import android.zeryth.launcher.game.multirt.Runtime
 import android.zeryth.launcher.game.path.getAssetsHome
 import android.zeryth.launcher.game.path.getLibrariesHome
@@ -186,8 +188,20 @@ class LaunchArgs(
         val argsList: MutableList<String> = ArrayList()
 
         if (account.isLocalAccount()) {
-            if (account.hasSkinFile) {
-                //该离线账号拥有本地皮肤，启用离线yggdrasil服务器
+            val hasUsableSkin = runCatching {
+                AccountSkinStore.currentSkin(account, allowOwnOnlineFallback = true) != null
+            }.getOrElse { e ->
+                Logger.warning(TAG, "Failed to resolve the account skin, skip the offline skin server!", e)
+                false
+            }
+            val hasUsableCape = runCatching {
+                AccountCapeStore.currentCape(account) != null
+            }.getOrElse { e ->
+                Logger.warning(TAG, "Failed to resolve the account cape, skip the offline skin server!", e)
+                false
+            }
+            if (hasUsableSkin || hasUsableCape) {
+                //该离线账号拥有可用皮肤或披风，启用离线 Yggdrasil 服务器
                 offlineServer.start()
                 offlineServer.addCharacter(account)
                 offlineServer.getPort()?.let { port ->
