@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,9 +49,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.recorder.RecordingState
 import android.zeryth.launcher.setting.enums.FpsDisplayMode
 import android.zeryth.launcher.ui.components.FloatingBall
 import android.zeryth.launcher.ui.screens.content.elements.MemoryPreview
@@ -69,7 +73,13 @@ fun DraggableGameBall(
     opened: Boolean,
     alpha: Float = 1f,
     consumeBehind: Boolean = false,
-    onClick: () -> Unit = {}
+    onClick: () -> Unit = {},
+    recordingState: RecordingState = RecordingState.Idle,
+    micAvailable: Boolean = false,
+    onPauseRecording: () -> Unit = {},
+    onResumeRecording: () -> Unit = {},
+    onStopRecording: () -> Unit = {},
+    onToggleMic: () -> Unit = {},
 ) {
     FloatingBall(
         modifier = Modifier.focusProperties {
@@ -90,6 +100,12 @@ fun DraggableGameBall(
             fpsMin = fpsMin,
             showMemory = showMemory,
             opened = opened,
+            recordingState = recordingState,
+            micAvailable = micAvailable,
+            onPauseRecording = onPauseRecording,
+            onResumeRecording = onResumeRecording,
+            onStopRecording = onStopRecording,
+            onToggleMic = onToggleMic,
         )
     }
 }
@@ -103,6 +119,12 @@ private fun GameBallContent(
     fpsMin: () -> Int,
     showMemory: Boolean,
     opened: Boolean,
+    recordingState: RecordingState,
+    micAvailable: Boolean,
+    onPauseRecording: () -> Unit,
+    onResumeRecording: () -> Unit,
+    onStopRecording: () -> Unit,
+    onToggleMic: () -> Unit,
 ) {
     val fps = gameFps()
     val history = fpsHistory()
@@ -207,6 +229,117 @@ private fun GameBallContent(
             ) {
                 Spacer(Modifier.height(4.dp))
             }
+        }
+
+        //录制控制条：录制/暂停时在悬浮球右侧展开，与帧率/内存显示一致
+        val isRecordingActive = recordingState is RecordingState.Recording ||
+                recordingState is RecordingState.Paused
+        AnimatedVisibility(
+            visible = isRecordingActive,
+            enter = expandIn(expandFrom = Alignment.CenterStart) + fadeIn(),
+            exit = shrinkOut(shrinkTowards = Alignment.CenterStart) + fadeOut(),
+        ) {
+            RecordingControlContent(
+                recordingState = recordingState,
+                micAvailable = micAvailable,
+                onPauseRecording = onPauseRecording,
+                onResumeRecording = onResumeRecording,
+                onStopRecording = onStopRecording,
+                onToggleMic = onToggleMic,
+            )
+        }
+    }
+}
+
+/**
+ * 录制控制条：已用时间、麦克风、暂停/继续、停止。
+ * 按钮自身的点击手势会消费触摸事件，不会触发悬浮球的拖动与点击。
+ */
+@Composable
+private fun RecordingControlContent(
+    recordingState: RecordingState,
+    micAvailable: Boolean,
+    onPauseRecording: () -> Unit,
+    onResumeRecording: () -> Unit,
+    onStopRecording: () -> Unit,
+    onToggleMic: () -> Unit,
+) {
+    val isPaused = recordingState is RecordingState.Paused
+    val elapsedMs = when (recordingState) {
+        is RecordingState.Recording -> recordingState.elapsedMs
+        is RecordingState.Paused -> recordingState.elapsedMs
+        else -> 0L
+    }
+    val micEnabled = when (recordingState) {
+        is RecordingState.Recording -> recordingState.micEnabled
+        is RecordingState.Paused -> recordingState.micEnabled
+        else -> false
+    }
+
+    Row(
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            modifier = Modifier.size(12.dp),
+            painter = painterResource(R.drawable.ic_fiber_manual_record),
+            contentDescription = null,
+            tint = if (isPaused) {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+            } else {
+                Color.Red
+            }
+        )
+        Spacer(Modifier.width(3.dp))
+        Text(
+            text = formatRecorderElapsed(elapsedMs),
+            style = MaterialTheme.typography.labelSmall,
+        )
+        if (micAvailable) {
+            IconButton(
+                modifier = Modifier.size(28.dp),
+                onClick = onToggleMic
+            ) {
+                Icon(
+                    modifier = Modifier.size(18.dp),
+                    painter = painterResource(
+                        if (micEnabled) R.drawable.ic_mic else R.drawable.ic_mic_off
+                    ),
+                    contentDescription = stringResource(
+                        if (micEnabled) R.string.recorder_mic_on else R.string.recorder_mic_off
+                    ),
+                    tint = if (micEnabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                    }
+                )
+            }
+        }
+        IconButton(
+            modifier = Modifier.size(28.dp),
+            onClick = if (isPaused) onResumeRecording else onPauseRecording
+        ) {
+            Icon(
+                modifier = Modifier.size(18.dp),
+                painter = painterResource(
+                    if (isPaused) R.drawable.ic_play_arrow_filled else R.drawable.ic_pause_filled
+                ),
+                contentDescription = stringResource(
+                    if (isPaused) R.string.recorder_resume else R.string.recorder_pause
+                )
+            )
+        }
+        IconButton(
+            modifier = Modifier.size(28.dp),
+            onClick = onStopRecording
+        ) {
+            Icon(
+                modifier = Modifier.size(18.dp),
+                painter = painterResource(R.drawable.ic_stop_filled),
+                contentDescription = stringResource(R.string.recorder_stop_and_save),
+                tint = MaterialTheme.colorScheme.error
+            )
         }
     }
 }

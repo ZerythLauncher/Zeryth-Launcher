@@ -114,6 +114,9 @@ import android.zeryth.launcher.game.launch.handler.HandlerType
 import android.zeryth.launcher.game.launch.handler.JVMHandler
 import android.zeryth.launcher.game.multirt.RuntimesManager
 import android.zeryth.launcher.game.plugin.PluginLoader
+import android.zeryth.launcher.game.recorder.GameRecorder
+import android.zeryth.launcher.game.recorder.GameSurfaceRegistry
+import android.zeryth.launcher.game.recorder.RecordingState
 import android.zeryth.launcher.game.renderer.Renderers
 import android.zeryth.launcher.game.sdl.SdlBridge
 import android.zeryth.launcher.game.version.installed.Version
@@ -743,6 +746,11 @@ class VMActivity : BaseAppCompatActivity(), SurfaceTextureListener {
 
     override fun onPause() {
         super.onPause()
+        // Leaving the game (home, another activity, permission dialog after a
+        // session started) pauses an active recording; resuming is manual.
+        if (GameRecorder.state.value is RecordingState.Recording) {
+            GameRecorder.pause()
+        }
         cancelPendingSurfaceLaunch()
         nativeWindowFocused = 0
         nativeWindowHovered = 0
@@ -906,6 +914,10 @@ class VMActivity : BaseAppCompatActivity(), SurfaceTextureListener {
     }
 
     override fun onDestroy() {
+        // Let the recorder finalise (and release its projection/foreground
+        // service) while the game surface and services still exist.
+        GameSurfaceRegistry.unregister()
+        GameRecorder.shutdownForHostDestroy()
         cancelPendingSurfaceLaunch()
         availableSurfaceTexture = null
         surfaceGeneration++
@@ -1065,6 +1077,10 @@ class VMActivity : BaseAppCompatActivity(), SurfaceTextureListener {
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         surfaceGeneration++
         availableSurfaceTexture = surface
+        // The TextureView instance survives surface re-creation (including the
+        // SDL surface replacement path), so re-register it every time the
+        // texture becomes available again.
+        gameTextureView?.let { GameSurfaceRegistry.register(it) }
 
         val nativeSurface = Surface(surface)
         SdlBridge.prepareSurface(this, nativeSurface, gameTextureView?.parent as? ViewGroup, surface)
@@ -1108,6 +1124,7 @@ class VMActivity : BaseAppCompatActivity(), SurfaceTextureListener {
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
         captureMagnifierFrame()
+        gameTextureView?.let { GameRecorder.onTextureFrameAvailable(it) }
     }
 
     @Composable

@@ -18,9 +18,20 @@
 
 package android.zeryth.launcher.ui.screens.game
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,9 +54,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -54,7 +67,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -76,6 +92,11 @@ import android.zeryth.launcher.bridge.ZLBridgeStates
 import android.zeryth.launcher.bridge.ZLNativeInvoker
 import android.zeryth.launcher.game.control.legacy.PojavControlLayout
 import android.zeryth.launcher.game.input.LWJGLCharSender
+import android.zeryth.launcher.game.recorder.GameRecorder
+import android.zeryth.launcher.game.recorder.MediaProjectionForegroundService
+import android.zeryth.launcher.game.recorder.RecorderAudioMode
+import android.zeryth.launcher.game.recorder.RecorderSettings
+import android.zeryth.launcher.game.recorder.RecordingState
 import android.zeryth.launcher.path.PathManager
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -99,6 +120,10 @@ import android.zeryth.launcher.terracotta.Terracotta
 import android.zeryth.launcher.ui.components.BackgroundCard
 import android.zeryth.launcher.ui.components.LittleTextLabel
 import android.zeryth.launcher.ui.components.MenuState
+import android.zeryth.launcher.ui.AndroidStringText
+import android.zeryth.launcher.ui.activities.EXTRA_OPEN_RECORDINGS
+import android.zeryth.launcher.ui.activities.MainActivity
+import android.zeryth.launcher.ui.androidText
 import android.zeryth.launcher.ui.components.rememberBoxSize
 import android.zeryth.launcher.ui.control.MinecraftHotbar
 import android.zeryth.launcher.ui.control.event.launcherEvent
@@ -144,11 +169,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.lwjgl.glfw.CallbackBridge
 import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val TAG = "GameScreen"
+
+/** MediaProjection 授权结果，倒计时结束后再据此获取投屏令牌 */
+private data class MediaProjectionResult(
+    val resultCode: Int,
+    val data: Intent,
+)
 
 /** 帧率历史记录的最大时间节点数 */
 private const val FPS_HISTORY_SIZE = 15
@@ -634,6 +666,229 @@ fun GameScreen(
         getUserName = getAccountName
     )
 
+    // ── 屏幕录制流程 ──────────────────────────────────────────────────────
+    val recorderState by GameRecorder.state.collectAsStateWithLifecycle()
+    val recorderScope = rememberCoroutineScope()
+    val mediaProjectionManager = remember(context) {
+        context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+    }
+    var pendingRecorderStart by remember { mutableStateOf(false) }
+    var notificationPermissionAsked by remember { mutableStateOf(false) }
+    var notificationWarningShown by remember { mutableStateOf(false) }
+    var pendingProjection by remember { mutableStateOf<MediaProjectionResult?>(null) }
+    var recorderCountdown by remember { mutableStateOf<Int?>(null) }
+    var lastRecorderError by remember { mutableStateOf<String?>(null) }
+
+    fun showRecorderToast(text: AndroidStringText) {
+        eventViewModel.sendToast(text, Toast.LENGTH_SHORT)
+    }
+
+    /** 启动前台服务（必要时）、获取投屏令牌并交给录制核心 */
+    fun startRecorderSession(result: MediaProjectionResult?) {
+        val mode = RecorderSettings.audioMode
+        val needsProjection =
+            mode == RecorderAudioMode.GAME || mode == RecorderAudioMode.GAME_MIC
+        recorderScope.launch {
+            if (mode != RecorderAudioMode.NONE) {
+                val modeMask = when (mode) {
+                    RecorderAudioMode.GAME ->
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    RecorderAudioMode.GAME_MIC ->
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    RecorderAudioMode.MIC ->
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    RecorderAudioMode.NONE -> 0
+                }
+                val ready = MediaProjectionForegroundService.start(context, modeMask)
+                val started = try {
+                    // 必须等 startForeground 完成后才能获取投屏令牌（Android 14+）
+                    withTimeoutOrNull(5_000L) { ready.await() }
+                } catch (t: CancellationException) {
+                    // 组合被销毁：不要留下已经启动的前台服务
+                    MediaProjectionForegroundService.stop(context)
+                    throw t
+                } catch (t: Throwable) {
+                    null
+                }
+                if (started == null) {
+                    showRecorderToast(androidText(R.string.recorder_service_start_failed))
+                    MediaProjectionForegroundService.stop(context)
+                    pendingRecorderStart = false
+                    return@launch
+                }
+            }
+
+            var projection: MediaProjection? = null
+            if (needsProjection) {
+                if (result == null) {
+                    showRecorderToast(androidText(R.string.recorder_projection_failed))
+                    MediaProjectionForegroundService.stop(context)
+                    pendingRecorderStart = false
+                    return@launch
+                }
+                projection = runCatching {
+                    mediaProjectionManager.getMediaProjection(result.resultCode, result.data)
+                }.getOrNull()
+                if (projection == null) {
+                    showRecorderToast(androidText(R.string.recorder_projection_failed))
+                    MediaProjectionForegroundService.stop(context)
+                    pendingRecorderStart = false
+                    return@launch
+                }
+            }
+
+            pendingRecorderStart = false
+            GameRecorder.start(context, projection)
+        }
+    }
+
+    /** 权限与授权就绪后：按设置决定先倒计时还是立即开始 */
+    fun beginRecorderStart(result: MediaProjectionResult?) {
+        if (RecorderSettings.countdown) {
+            pendingProjection = result
+            recorderCountdown = 3
+        } else {
+            startRecorderSession(result)
+        }
+    }
+
+    // 倒计时 3-2-1：倒计时期间尚未获取投屏令牌，取消不会留下任何资源
+    LaunchedEffect(recorderCountdown) {
+        val value = recorderCountdown ?: return@LaunchedEffect
+        if (value > 1) {
+            delay(1000L.milliseconds)
+            recorderCountdown = value - 1
+        } else {
+            delay(1000L.milliseconds)
+            val result = pendingProjection
+            pendingProjection = null
+            recorderCountdown = null
+            startRecorderSession(result)
+        }
+    }
+
+    // 宿主进入后台时取消倒计时，避免在后台启动前台服务与录制
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        if (recorderCountdown != null) {
+            recorderCountdown = null
+            pendingProjection = null
+            pendingRecorderStart = false
+        }
+    }
+
+    val projectionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            beginRecorderStart(MediaProjectionResult(result.resultCode, result.data!!))
+        } else {
+            pendingRecorderStart = false
+            showRecorderToast(androidText(R.string.recorder_consent_cancelled))
+        }
+    }
+
+    /** 麦克风权限已就绪后继续：需要投屏的模式先弹系统授权，其余直接开始 */
+    fun continueRecorderStart() {
+        when (RecorderSettings.audioMode) {
+            RecorderAudioMode.NONE, RecorderAudioMode.MIC -> beginRecorderStart(null)
+            RecorderAudioMode.GAME, RecorderAudioMode.GAME_MIC -> {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    pendingRecorderStart = false
+                    showRecorderToast(androidText(R.string.recorder_game_audio_unsupported))
+                } else {
+                    projectionLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
+                }
+            }
+        }
+    }
+
+    val recorderPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants.containsKey(Manifest.permission.RECORD_AUDIO) &&
+            grants[Manifest.permission.RECORD_AUDIO] != true
+        ) {
+            pendingRecorderStart = false
+            showRecorderToast(androidText(R.string.recorder_permission_audio_denied))
+            return@rememberLauncherForActivityResult
+        }
+        if (grants[Manifest.permission.POST_NOTIFICATIONS] == false && !notificationWarningShown) {
+            // 通知被拒绝不阻断录制：前台服务通知不可见时仍可用悬浮球停止
+            notificationWarningShown = true
+            showRecorderToast(androidText(R.string.recorder_permission_notification_denied))
+        }
+        continueRecorderStart()
+    }
+
+    val startRecording: () -> Unit = {
+        if (!pendingRecorderStart) {
+            val current = GameRecorder.state.value
+            if (current is RecordingState.Idle || current is RecordingState.Error) {
+                val mode = RecorderSettings.audioMode
+                if ((mode == RecorderAudioMode.GAME || mode == RecorderAudioMode.GAME_MIC) &&
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+                ) {
+                    showRecorderToast(androidText(R.string.recorder_game_audio_unsupported))
+                } else {
+                    pendingRecorderStart = true
+                    viewModel.gameMenuState = MenuState.HIDE
+
+                    val permissions = buildList {
+                        if ((mode == RecorderAudioMode.MIC || mode == RecorderAudioMode.GAME_MIC) &&
+                            ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.RECORD_AUDIO
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            add(Manifest.permission.RECORD_AUDIO)
+                        }
+                        if (mode != RecorderAudioMode.NONE &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !notificationPermissionAsked &&
+                            ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.POST_NOTIFICATIONS
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+
+                    if (permissions.isEmpty()) {
+                        continueRecorderStart()
+                    } else {
+                        if (permissions.contains(Manifest.permission.POST_NOTIFICATIONS)) {
+                            notificationPermissionAsked = true
+                        }
+                        recorderPermissionLauncher.launch(permissions.toTypedArray())
+                    }
+                }
+            }
+        }
+    }
+
+    val stopRecording: () -> Unit = { GameRecorder.stopAndSave() }
+    val toggleRecorderMic: () -> Unit = {
+        val micEnabled = when (val current = GameRecorder.state.value) {
+            is RecordingState.Recording -> current.micEnabled
+            is RecordingState.Paused -> current.micEnabled
+            else -> false
+        }
+        GameRecorder.setMicEnabled(!micEnabled)
+    }
+
+    // Error 状态是终态：提示一次，离开 Error 后允许再次提示
+    LaunchedEffect(recorderState) {
+        val current = recorderState
+        if (current is RecordingState.Error) {
+            if (lastRecorderError != current.message) {
+                lastRecorderError = current.message
+                eventViewModel.sendToast(androidText(current.message), Toast.LENGTH_LONG)
+            }
+        } else {
+            lastRecorderError = null
+        }
+    }
+
     LaunchedEffect(viewModel.isEditingLayout, viewModel.gameMenuState) {
         //向VMActivity同步状态，编辑控制布局或打开游戏菜单时，不会继续处理按键事件
         val allowKeyHandle = !viewModel.isEditingLayout && viewModel.gameMenuState != MenuState.SHOW
@@ -860,7 +1115,22 @@ fun GameScreen(
             },
             onShowToast = { text, duration ->
                 eventViewModel.sendToast(text, duration)
-            }
+            },
+            recorderState = recorderState,
+            onStartRecording = startRecording,
+            onStopRecording = stopRecording,
+            onPauseRecording = { GameRecorder.pause() },
+            onResumeRecording = { GameRecorder.resume() },
+            onToggleRecorderMic = toggleRecorderMic,
+            onOpenRecordings = {
+                // 启动器在主进程，游戏在 :game：只让 VMActivity 进入后台（录制自动暂停），
+                // 不结束游戏会话。
+                context.startActivity(
+                    Intent(context, MainActivity::class.java)
+                        .putExtra(EXTRA_OPEN_RECORDINGS, true)
+                )
+            },
+            onDismissRecorderError = { GameRecorder.dismissError() },
         )
 
         if (ControlSettings.gamepadControl.state) {
@@ -925,8 +1195,44 @@ fun GameScreen(
                     alpha = GameUiSettings.menuBallOpacity.state / 100f,
                     onClick = {
                         viewModel.switchMenu()
-                    }
+                    },
+                    recordingState = recorderState,
+                    micAvailable = RecorderSettings.audioMode != RecorderAudioMode.NONE,
+                    onPauseRecording = { GameRecorder.pause() },
+                    onResumeRecording = { GameRecorder.resume() },
+                    onStopRecording = stopRecording,
+                    onToggleMic = toggleRecorderMic,
                 )
+            }
+        }
+
+        // 录制倒计时遮罩：点击取消，此时尚未获取投屏令牌，无需释放任何资源
+        val countdownValue = recorderCountdown
+        if (countdownValue != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() }
+                    ) {
+                        recorderCountdown = null
+                        pendingProjection = null
+                        pendingRecorderStart = false
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = countdownValue.toString(),
+                        style = MaterialTheme.typography.displayLarge
+                    )
+                    Text(
+                        text = stringResource(R.string.recorder_countdown_cancel),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
         }
     }

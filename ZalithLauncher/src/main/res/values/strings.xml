@@ -3656,4 +3656,69 @@
     <string name="recordings_player_frame_failed">Could not save frame</string>
     <string name="recordings_player_share">Share</string>
     <string name="recordings_player_delete">Delete</string>
+
+    <!-- Game recorder core (notification / foreground service) -->
+    <string name="recorder_notification_channel_name">Recording</string>
+    <string name="recorder_notification_channel_description">Shown while gameplay is being recorded</string>
+    <string name="recorder_notification_title">Recording gameplay</string>
+    <string name="recorder_notification_text">Tap Stop to finish and save</string>
+    <string name="recorder_notification_stop">Stop</string>
+    <string name="recorder_notification_open">Open recordings</string>
+
+    <!-- Game recorder UI (in-game menu / floating ball) -->
+    <string name="recorder_menu_title">Screen Recorder</string>
+    <string name="recorder_state_idle">Ready to record</string>
+    <string name="recorder_state_preparing">Preparing…</string>
+    <string name="recorder_state_finalising">Saving…</string>
+    <string name="recorder_state_error">Recording error</string>
+    <string name="recorder_start">Start recording</string>
+    <string name="recorder_pause">Pause</string>
+    <string name="recorder_resume">Resume</string>
+    <string name="recorder_stop_and_save">Stop &amp; Save</string>
+    <string name="recorder_mic_toggle">Microphone</string>
+    <string name="recorder_mic_on">Microphone On</string>
+    <string name="recorder_mic_off">Microphone Off</string>
+    <string name="recorder_dropped_frames">Dropped frames: %1$d</string>
+    <string name="recorder_dismiss_error">Dismiss</string>
+    <string name="recorder_open_recordings">Open recordings</string>
+    <string name="recorder_countdown_cancel">Tap to cancel</string>
+
+    <string name="recorder_settings_resolution">Resolution</string>
+    <string name="recorder_resolution_native">Native</string>
+    <string name="recorder_resolution_720p">720p</string>
+    <string name="recorder_resolution_1080p">1080p</string>
+    <string name="recorder_resolution_1440p">1440p</string>
+    <string name="recorder_settings_fps">Frame rate</string>
+    <string name="recorder_fps_24">24 FPS</string>
+    <string name="recorder_fps_30">30 FPS</string>
+    <string name="recorder_fps_60">60 FPS</string>
+    <string name="recorder_settings_quality">Quality</string>
+    <string name="recorder_quality_low">Low</string>
+    <string name="recorder_quality_medium">Medium</string>
+    <string name="recorder_quality_high">High</string>
+    <string name="recorder_quality_custom">Custom</string>
+    <string name="recorder_settings_audio">Audio</string>
+    <string name="recorder_audio_none">None</string>
+    <string name="recorder_audio_game">Game</string>
+    <string name="recorder_audio_game_mic">Game + mic</string>
+    <string name="recorder_audio_mic">Microphone</string>
+    <string name="recorder_game_audio_unsupported">Game audio requires Android 10 or newer</string>
+    <string name="recorder_settings_mic_gain">Microphone gain</string>
+    <string name="recorder_settings_mic_default">Microphone on by default</string>
+    <string name="recorder_settings_max_duration">Max duration</string>
+    <string name="recorder_max_duration_off">Off</string>
+    <string name="recorder_max_duration_minutes">%1$d min</string>
+    <string name="recorder_settings_countdown">3-2-1 countdown</string>
+    <string name="recorder_settings_filename_prefix">Filename prefix</string>
+    <string name="recorder_settings_output_folder">Output folder</string>
+    <string name="recorder_settings_output_folder_hint">Relative to storage root, e.g. Movies/Zeryth Recordings</string>
+    <string name="recorder_folder_invalid_empty">Enter an output folder</string>
+    <string name="recorder_folder_invalid_absolute">Use a relative folder without a leading slash</string>
+    <string name="recorder_folder_invalid_traversal">The folder cannot contain .. segments</string>
+
+    <string name="recorder_service_start_failed">The recording service did not start</string>
+    <string name="recorder_projection_failed">Could not start screen capture</string>
+    <string name="recorder_consent_cancelled">Screen capture permission was not granted</string>
+    <string name="recorder_permission_audio_denied">Microphone permission denied</string>
+    <string name="recorder_permission_notification_denied">Notifications are off; recording controls may be hidden</string>
 </resources>

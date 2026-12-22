@@ -126,6 +126,9 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "MainActivity"
 
+/** 从游戏内录屏菜单跳转到录像管理屏幕 */
+const val EXTRA_OPEN_RECORDINGS = "EXTRA_OPEN_RECORDINGS"
+
 @AndroidEntryPoint
 class MainActivity : BaseAppCompatActivity() {
     override fun isIgnoreNotch(): Boolean = LauncherSettings.launcherFullScreen.getValue()
@@ -215,6 +218,8 @@ class MainActivity : BaseAppCompatActivity() {
         super.onCreate(savedInstanceState)
         //处理外部导入
         val isImporting = handleImportIfNeeded(intent)
+        //处理从游戏内跳转到录像管理
+        handleOpenRecordingsIfNeeded(intent)
 
         //加载渲染器
         Renderers.init()
@@ -564,6 +569,7 @@ class MainActivity : BaseAppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleImportIfNeeded(intent)
+        handleOpenRecordingsIfNeeded(intent)
         // 重载渲染器
         Renderers.init(true)
         // 重载插件
@@ -788,6 +794,19 @@ class MainActivity : BaseAppCompatActivity() {
             )
         }
         return uri != null
+    }
+
+    /**
+     * 处理从游戏内录屏菜单发起的“打开录像”请求
+     */
+    private fun handleOpenRecordingsIfNeeded(intent: Intent?) {
+        if (intent == null) return
+        if (!intent.getBooleanExtra(EXTRA_OPEN_RECORDINGS, false)) return
+        intent.removeExtra(EXTRA_OPEN_RECORDINGS)
+        screenBackStackModel.mainScreen.removeAndNavigateTo(
+            removes = screenBackStackModel.clearBeforeNavKeys,
+            screenKey = NormalNavKey.Recordings
+        )
     }
 
     /**

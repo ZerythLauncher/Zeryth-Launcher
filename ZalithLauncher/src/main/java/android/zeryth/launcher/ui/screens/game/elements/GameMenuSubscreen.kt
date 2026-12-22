@@ -56,6 +56,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.recorder.RecorderAudioMode
+import android.zeryth.launcher.game.recorder.RecorderSettings
+import android.zeryth.launcher.game.recorder.RecordingState
 import android.zeryth.launcher.game.sdl.SdlBridge
 import android.zeryth.launcher.setting.ControlSettings
 import android.zeryth.launcher.setting.GameUiSettings
@@ -101,7 +104,9 @@ private val controlTabs = listOf(
     //手势控制设置
     IconTab(R.drawable.ic_touch_app_filled),
     //陀螺仪设置
-    IconTab(R.drawable.ic_mobile_rotate_filled)
+    IconTab(R.drawable.ic_mobile_rotate_filled),
+    //屏幕录制
+    IconTab(R.drawable.ic_videocam_outlined)
 )
 
 @Composable
@@ -125,7 +130,15 @@ fun GameMenuSubscreen(
     onSendKeycode: () -> Unit,
     onReplacementControl: () -> Unit,
     onEditLayout: () -> Unit,
-    onShowToast: (AndroidStringText, Int) -> Unit
+    onShowToast: (AndroidStringText, Int) -> Unit,
+    recorderState: RecordingState = RecordingState.Idle,
+    onStartRecording: () -> Unit = {},
+    onStopRecording: () -> Unit = {},
+    onPauseRecording: () -> Unit = {},
+    onResumeRecording: () -> Unit = {},
+    onToggleRecorderMic: () -> Unit = {},
+    onOpenRecordings: () -> Unit = {},
+    onDismissRecorderError: () -> Unit = {},
 ) {
     DualMenuSubscreen(
         state = state,
@@ -191,6 +204,19 @@ fun GameMenuSubscreen(
                         )
                         3 -> ControlGesture(modifier = Modifier.fillMaxSize())
                         4 -> ControlGyroscope(modifier = Modifier.fillMaxSize())
+                        5 -> RecorderMenuContent(
+                            modifier = Modifier.fillMaxSize(),
+                            state = recorderState,
+                            micAvailable = RecorderSettings.audioMode != RecorderAudioMode.NONE,
+                            onStart = onStartRecording,
+                            onStop = onStopRecording,
+                            onPause = onPauseRecording,
+                            onResume = onResumeRecording,
+                            onToggleMic = onToggleRecorderMic,
+                            onOpenRecordings = onOpenRecordings,
+                            onDismissError = onDismissRecorderError,
+                            onShowToast = onShowToast,
+                        )
                     }
                 }
             }
@@ -211,7 +237,8 @@ fun GameMenuSubscreen(
                 enableTerracotta = enableTerracotta,
                 onOpenTerracottaMenu = onOpenTerracottaMenu,
                 onRefreshWindowSize = onRefreshWindowSize,
-                onShowToast = onShowToast
+                onShowToast = onShowToast,
+                onOpenRecorder = { onControlMenuTabChange(controlTabs.lastIndex) }
             )
         }
     )
@@ -226,6 +253,7 @@ private fun GameActionContent(
     onOpenTerracottaMenu: () -> Unit,
     onRefreshWindowSize: () -> Unit,
     onShowToast: (AndroidStringText, Int) -> Unit,
+    onOpenRecorder: () -> Unit,
     modifier: Modifier = Modifier,
     color: Color = cardColor(false),
     contentColor: Color = onCardColor(),
@@ -254,6 +282,25 @@ private fun GameActionContent(
                 modifier = Modifier.fillMaxWidth(),
                 text = stringResource(R.string.game_menu_option_switch_log),
                 onClick = onSwitchLog,
+                color = color,
+                contentColor = contentColor,
+            )
+        }
+        //屏幕录制
+        item {
+            MenuTextButton(
+                modifier = Modifier.fillMaxWidth(),
+                text = stringResource(R.string.recorder_menu_title),
+                onClick = onOpenRecorder,
+                appendLayout = {
+                    Icon(
+                        modifier = Modifier
+                            .padding(end = 16.dp)
+                            .size(18.dp),
+                        painter = painterResource(R.drawable.ic_videocam_outlined),
+                        contentDescription = null
+                    )
+                },
                 color = color,
                 contentColor = contentColor,
             )
