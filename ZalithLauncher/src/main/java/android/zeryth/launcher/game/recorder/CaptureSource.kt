@@ -243,6 +243,9 @@ internal class TextureCapture(
     @Volatile
     private var lastCaptureNanos = 0L
 
+    /** Main-thread only: counts frames offered to the mailbox for diagnostics. */
+    private var offeredFrames = 0L
+
     /** Serialises in-flight capture with the final bitmap-pool release. */
     private val captureLock = Any()
 
@@ -269,6 +272,8 @@ internal class TextureCapture(
         if (!accepting) return
         if (!tv.isAvailable || tv.width <= 0 || tv.height <= 0) return
 
+        // Pacing uses the elapsed-realtime clock; only the offered frame
+        // timestamp must be in the shared System.nanoTime domain.
         val now = SystemClock.elapsedRealtimeNanos()
         if (now - lastCaptureNanos < frameIntervalNanos) return
         lastCaptureNanos = now
@@ -286,7 +291,21 @@ internal class TextureCapture(
                 pool.release(bitmap)
                 return
             }
-            mailbox.offer(bitmap, now)
+            // Completion time of the copy is the best estimate of when this
+            // content was captured (getBitmap blocks until the frame is read).
+            val completedAtNs = System.nanoTime()
+            mailbox.offer(bitmap, completedAtNs)
+            offeredFrames++
+            if (offeredFrames == 1L || offeredFrames % 60L == 0L) {
+                val surfaceTsNs = runCatching { tv.surfaceTexture?.timestamp }
+                    .getOrNull() ?: -1L
+                Log.i(
+                    TAG,
+                    "Texture frame #$offeredFrames: captureCompletionNs=$completedAtNs " +
+                        "surfaceTimestampNs=$surfaceTsNs " +
+                        "diffUs=${if (surfaceTsNs > 0L) (completedAtNs - surfaceTsNs) / 1_000L else -1L}"
+                )
+            }
         }
     }
 

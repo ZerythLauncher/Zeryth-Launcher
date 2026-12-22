@@ -431,17 +431,21 @@ object GameRecorder {
         current.captureStarted = true
         current.capture = capture
         activeCapture = capture
+        // Single timestamp origin for both streams (System.nanoTime, i.e.
+        // CLOCK_MONOTONIC, the same domain as AudioTimestamp TIMEBASE_MONOTONIC
+        // and MediaCodec surface timestamps).  Audio capture is enabled first so
+        // the records start early; audio captured before the origin is trimmed
+        // by the PTS math instead of being dropped by wall-clock ordering.
+        current.audio?.enableCapture()
+        val originUs = System.nanoTime() / 1_000L
+        video.setTimestampAnchor(originUs)
+        current.audio?.setTimestampAnchor(originUs)
+
         capture.start(
-            sink = { bitmap, _ -> video.drawFrame(bitmap) },
+            sink = { bitmap, tsNs -> video.drawFrame(bitmap, tsNs / 1_000L) },
             onError = { message -> controller?.post { handleRuntimeError(message) } },
         )
-
-        // Anchor both streams at the moment capture really starts, not at
-        // muxer.start(): bitmap pre-allocation and controller work between the
-        // two would otherwise make video lead audio by that amount.
-        video.setTimestampAnchor(System.nanoTime() / 1_000L)
         capture.setAcceptingFrames(true)
-        current.audio?.enableCapture()
 
         current.accumulatedMs = 0L
         current.resumeAtMs = SystemClock.elapsedRealtime()
@@ -454,7 +458,7 @@ object GameRecorder {
             )
         )
         scheduleTick(current)
-        Log.i(TAG, "Recording started (${video.width}x${video.height})")
+        Log.i(TAG, "Recording started (${video.width}x${video.height}) originUs=$originUs")
     }
 
     private fun handlePause(reason: RecordingPauseReason) {

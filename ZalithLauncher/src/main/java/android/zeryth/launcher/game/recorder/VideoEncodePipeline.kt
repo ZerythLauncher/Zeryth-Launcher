@@ -30,6 +30,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "VideoEncodePipeline"
+private const val CAPTURE_STAMP_CAPACITY = 8
 
 /**
  * Tracks paused wall-clock intervals on the `System.nanoTime` timeline and
@@ -126,6 +127,17 @@ internal class VideoEncodePipeline(
     private var drainThread: Thread? = null
     private val drawRect = Rect()
 
+    /**
+     * Pairs a codec-surface post time with the capture time of the frame that
+     * was drawn into it.  Written by the capture consumer thread, read by the
+     * encoder drain thread; guarded by [captureStampLock].
+     */
+    private class CaptureStamp(val postUs: Long, val captureUs: Long)
+
+    private val captureStampLock = Any()
+    private val captureStamps = ArrayDeque<CaptureStamp>()
+    private var mappedFrameCount = 0L
+
     fun start() {
         if (drainThread != null) return
         drainThread = Thread({ runEncoderThread() }, "GameRecorder-VideoEncoder").apply { start() }
@@ -136,8 +148,13 @@ internal class VideoEncodePipeline(
         timestampAnchorUs = anchorUs
     }
 
-    /** Draw one captured frame into the codec input surface. */
-    fun drawFrame(bitmap: Bitmap) {
+    /**
+     * Draw one captured frame into the codec input surface.
+     *
+     * @param captureUs capture-completion time of [bitmap] on the shared
+     *   `System.nanoTime` timeline (microseconds).
+     */
+    fun drawFrame(bitmap: Bitmap, captureUs: Long) {
         val input = surface ?: return
         val canvas = try {
             lockSurface(input)
@@ -145,13 +162,20 @@ internal class VideoEncodePipeline(
             Log.w(TAG, "Could not lock the encoder surface: ${t.message}")
             null
         } ?: return
+        var posted = false
         try {
             drawRect.set(0, 0, canvas.width, canvas.height)
             canvas.drawBitmap(bitmap, null, drawRect, null)
         } catch (t: Throwable) {
             Log.w(TAG, "Could not draw frame: ${t.message}")
         } finally {
-            runCatching { input.unlockCanvasAndPost(canvas) }
+            runCatching { input.unlockCanvasAndPost(canvas) }.onSuccess { posted = true }
+        }
+        if (!posted) return
+        val postUs = System.nanoTime() / 1_000L
+        synchronized(captureStampLock) {
+            if (captureStamps.size >= CAPTURE_STAMP_CAPACITY) captureStamps.removeFirst()
+            captureStamps.addLast(CaptureStamp(postUs, captureUs))
         }
     }
 
@@ -296,7 +320,49 @@ internal class VideoEncodePipeline(
     private fun adjustPts(rawUs: Long): Long {
         val anchor = timestampAnchorUs
         if (anchor <= 0L) return -1L
-        return pauseTimeline.adjust(rawUs) - anchor
+        val chosen = synchronized(captureStampLock) { mapCaptureStampLocked(rawUs) }
+        val mapped = chosen?.captureUs ?: rawUs
+        mappedFrameCount++
+        if (mappedFrameCount == 1L || mappedFrameCount % 300L == 0L) {
+            if (chosen != null) {
+                Log.i(
+                    TAG,
+                    "Mapped video frame #$mappedFrameCount: rawUs=$rawUs postUs=${chosen.postUs} " +
+                        "captureUs=${chosen.captureUs} deltaRawUs=${chosen.captureUs - rawUs} " +
+                        "deltaPostUs=${chosen.captureUs - chosen.postUs}"
+                )
+            } else {
+                Log.i(
+                    TAG,
+                    "Mapped video frame #$mappedFrameCount: rawUs=$rawUs " +
+                        "(no capture stamp; using raw timestamp)"
+                )
+            }
+        }
+        return pauseTimeline.adjust(mapped) - anchor
+    }
+
+    /**
+     * Map a codec surface timestamp to the capture time of the frame that
+     * produced it.  Picks the newest entry whose post time is not after
+     * [rawUs] (or the oldest entry when [rawUs] predates all of them), evicts
+     * entries up to the chosen one, and returns null when no stamp is pending.
+     */
+    private fun mapCaptureStampLocked(rawUs: Long): CaptureStamp? {
+        if (captureStamps.isEmpty()) return null
+        var chosenIndex = -1
+        for (i in 0 until captureStamps.size) {
+            if (captureStamps[i].postUs <= rawUs) {
+                chosenIndex = i
+            } else {
+                break
+            }
+        }
+        // rawUs is older than the first pending post: use the oldest stamp.
+        if (chosenIndex < 0) chosenIndex = 0
+        val chosen = captureStamps[chosenIndex]
+        repeat(chosenIndex + 1) { captureStamps.removeFirst() }
+        return chosen
     }
 
     private fun drawBlackPrimer(input: Surface) {
@@ -306,12 +372,22 @@ internal class VideoEncodePipeline(
             Log.w(TAG, "Black primer could not lock the surface: ${t.message}")
             return
         } ?: return
+        var posted = false
         try {
             canvas.drawColor(Color.BLACK)
         } catch (t: Throwable) {
             Log.w(TAG, "Black primer failed: ${t.message}")
         } finally {
-            runCatching { input.unlockCanvasAndPost(canvas) }
+            runCatching { input.unlockCanvasAndPost(canvas) }.onSuccess { posted = true }
+        }
+        if (!posted) return
+        // Stamp the primer with its own post time so its output packet maps to
+        // itself (before the origin, hence dropped) instead of consuming the
+        // first captured frame's capture stamp.
+        val postUs = System.nanoTime() / 1_000L
+        synchronized(captureStampLock) {
+            if (captureStamps.size >= CAPTURE_STAMP_CAPACITY) captureStamps.removeFirst()
+            captureStamps.addLast(CaptureStamp(postUs, postUs))
         }
     }
 

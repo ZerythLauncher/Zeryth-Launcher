@@ -23,6 +23,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -52,6 +53,8 @@ private const val DISCARD_ON_RESUME_FRAMES = AUDIO_SAMPLE_RATE / 20   // ~50 ms
 private const val AAC_BITRATE = 128_000
 private const val LIMITER_THRESHOLD = 0.8f
 private const val TAG = "AudioCaptureEngine"
+private const val PRIMER_CHUNK_US = 20_000L
+private const val PRIMER_MAX_MS = 1_000L
 
 /**
  * Owns the audio capture thread, the [AudioRecord] sources and the AAC
@@ -64,8 +67,11 @@ private const val TAG = "AudioCaptureEngine"
  *
  * Game audio (Android 10+) is captured through AudioPlaybackCapture; the
  * microphone uses VOICE_COMMUNICATION.  Both are mixed in 16-bit stereo with
- * per-source gain and a soft limiter, and the AAC timestamp is derived from the
- * running sample clock so pauses leave no gap in the output timeline.
+ * per-source gain and a soft limiter.  The AAC timestamp is derived from each
+ * source's `AudioRecord.getTimestamp` content clock on the shared
+ * `System.nanoTime` timeline (falling back to the start time when no hardware
+ * timestamp is available), minus the shared origin and the accumulated paused
+ * duration, so pauses leave no gap in the output timeline.
  */
 internal class AudioCaptureEngine(
     private val context: Context,
@@ -113,10 +119,67 @@ internal class AudioCaptureEngine(
     private var gameReadErrors = 0
     private var micReadErrors = 0
 
+    /**
+     * Shared PTS origin on the `System.nanoTime` timeline (microseconds), set
+     * by the controller right after [enableCapture] returned.
+     */
+    @Volatile
+    private var timestampAnchorUs = -1L
+
+    /** `System.nanoTime` when [pause] ran; 0 while not paused. */
+    @Volatile
+    private var pausedStartNs = 0L
+
+    /** Total paused duration in microseconds, accumulated on resume. */
+    @Volatile
+    private var pausedUsTotal = 0L
+
     private var recordsRunning = false
     private var discardOnNextStart = false
+    private var resumeDiscardPending = false
     private var discardRemainingFrames = 0
-    private var sampleClockFrames = 0L
+
+    /** PTS just past the last queued PCM chunk (for the EOS marker). */
+    private var lastQueuedPtsUs = 0L
+    private var audioChunkIndex = 0L
+
+    // Primer discard phase (audio thread only).
+    private var primerDiscardActive = false
+    private var primerDiscardDeadlineNs = 0L
+    private var primerPacketsDropped = 0L
+
+    private val gameClock = SourceClock()
+    private val micClock = SourceClock()
+    private val silenceClock = SourceClock()
+
+    private enum class PrimerQueueResult { QUEUED, UNAVAILABLE, REJECTED }
+
+    /**
+     * Per-[AudioRecord] frame/time clock.
+     *
+     * `framesRead` counts frames read since the current recording started.
+     * `AudioRecord` resets its own frame position when `startRecording()`
+     * follows `stop()`, so the clock is reset on every successful start.
+     * `tsFramePosition`/`tsNanoTimeNs` are the last successful
+     * `AudioRecord.getTimestamp(TIMEBASE_MONOTONIC)` sample; `startUs` is the
+     * wall-clock fallback anchor taken right after `startRecording()`.
+     */
+    private class SourceClock {
+        var framesRead = 0L
+        var tsFramePosition = 0L
+        var tsNanoTimeNs = 0L
+        var tsValid = false
+        var startUs = 0L
+        val timestamp = AudioTimestamp()
+
+        fun onStarted() {
+            framesRead = 0L
+            tsFramePosition = 0L
+            tsNanoTimeNs = 0L
+            tsValid = false
+            startUs = System.nanoTime() / 1_000L
+        }
+    }
 
     private var micWarnedUnavailable = false
     private var lastMicRequested = false
@@ -136,12 +199,30 @@ internal class AudioCaptureEngine(
         captureEnabled = true
     }
 
+    /**
+     * Shared timestamp origin on the `System.nanoTime` timeline
+     * (microseconds), the same origin used by the video pipeline.
+     */
+    fun setTimestampAnchor(anchorUs: Long) {
+        timestampAnchorUs = anchorUs
+    }
+
     fun pause() {
-        paused = true
+        if (!paused) {
+            pausedStartNs = System.nanoTime()
+            paused = true
+        }
     }
 
     fun resume() {
-        paused = false
+        if (paused) {
+            val start = pausedStartNs
+            if (start > 0L) {
+                pausedUsTotal += (System.nanoTime() - start) / 1_000L
+                pausedStartNs = 0L
+            }
+            paused = false
+        }
     }
 
     fun setMicEnabled(enabled: Boolean) {
@@ -230,13 +311,37 @@ internal class AudioCaptureEngine(
             encoder = codec
 
             // Feed silence until the encoder emits its output format.  The
-            // encoded primer is discarded; the controller's 2 s priming
-            // timeout still guards a codec that never reports a format.
+            // primer uses negative, decreasing PTS (-20 ms, -40 ms, ...) so
+            // its encoded packets can be dropped by PTS (< 0) while the first
+            // real packet stays on the shared content timeline; the AAC
+            // encoder delay is absorbed by that pre-roll.  The controller's
+            // 2 s priming timeout still guards a codec that never reports a
+            // format.
             val silence = ByteArray(CHUNK_BYTES)
-            val deadline = SystemClock.elapsedRealtime() + 1_000L
+            val deadline = SystemClock.elapsedRealtime() + PRIMER_MAX_MS
+            primerDiscardActive = true
+            primerDiscardDeadlineNs = System.nanoTime() + PRIMER_MAX_MS * 1_000_000L
+            var primerIndex = 1L
+            var negativePrimerRejected = false
             while (!formatRegistered && !stopRequested && SystemClock.elapsedRealtime() < deadline) {
-                queuePcm(silence, CHUNK_BYTES, 0L, eos = false)
-                drainEncoder(endOfStream = false, discard = true)
+                if (negativePrimerRejected) {
+                    queuePrimer(silence, CHUNK_BYTES, 0L)
+                } else {
+                    val ptsUs = -primerIndex * PRIMER_CHUNK_US
+                    when (queuePrimer(silence, CHUNK_BYTES, ptsUs)) {
+                        PrimerQueueResult.QUEUED -> primerIndex++
+                        PrimerQueueResult.UNAVAILABLE -> Unit
+                        PrimerQueueResult.REJECTED -> {
+                            negativePrimerRejected = true
+                            Log.w(
+                                TAG,
+                                "Negative-PTS AAC priming rejected at ptsUs=$ptsUs; " +
+                                    "falling back to PTS-0 priming"
+                            )
+                        }
+                    }
+                }
+                drainEncoder(endOfStream = false)
                 if (!formatRegistered) Thread.sleep(10L)
             }
             true
@@ -319,8 +424,9 @@ internal class AudioCaptureEngine(
         val gameBuf = ByteArray(CHUNK_BYTES)
         val micBuf = ByteArray(MIC_CHUNK_BYTES)
 
-        // Drop primer packets that were still queued when capture started.
-        drainEncoder(endOfStream = false, discard = true)
+        // Primer packets are dropped by negative PTS in drainEncoder; this
+        // also flushes any primer output still queued when capture started.
+        drainEncoder(endOfStream = false)
 
         while (!stopRequested) {
             if (paused) {
@@ -328,6 +434,10 @@ internal class AudioCaptureEngine(
                     stopRecords()
                     discardOnNextStart = true
                 }
+                // Re-anchor the synthetic silence clock on resume so the
+                // paused duration subtracted from its PTS stays consistent.
+                silenceClock.startUs = 0L
+                silenceClock.framesRead = 0L
                 // Keep the encoder output queue moving while no PCM is fed.
                 drainEncoder(endOfStream = false)
                 Thread.sleep(10L)
@@ -339,25 +449,46 @@ internal class AudioCaptureEngine(
             if (!recordsRunning) {
                 startRecords()
                 if (discardOnNextStart) {
-                    discardRemainingFrames = DISCARD_ON_RESUME_FRAMES
+                    resumeDiscardPending = true
                     discardOnNextStart = false
                 }
             }
 
             applyMicState()
 
+            // The controller publishes the origin right after enableCapture();
+            // wait for it so no chunk is stamped without the shared origin.
+            val anchorUs = timestampAnchorUs
+            if (anchorUs <= 0L) {
+                Thread.sleep(1L)
+                drainEncoder(endOfStream = false)
+                continue
+            }
+
+            val game = gameRecord
+            val mic = micRecord
             var frames: Int
             var baseIsMic = false
-            if (gameRecord != null) {
+            var masterClock: SourceClock = gameClock
+            var chunkFirstFrame = 0L
+
+            if (game != null) {
+                chunkFirstFrame = gameClock.framesRead
                 val read = readGame(gameBuf)
                 frames = read / STEREO_BYTES_PER_FRAME
                 if (frames <= 0) {
+                    // Underrun: do not advance the clock; the hardware
+                    // timestamp already reflects the real capture time when
+                    // this chunk eventually arrives.
                     Thread.sleep(5L)
                     drainEncoder(endOfStream = false)
                     continue
                 }
+                advanceClock(game, gameClock, frames)
                 System.arraycopy(gameBuf, 0, stereoBuffer, 0, frames * STEREO_BYTES_PER_FRAME)
-            } else if (micRecord != null && micRequested) {
+                masterClock = gameClock
+            } else if (mic != null && micRequested) {
+                chunkFirstFrame = micClock.framesRead
                 val read = readMic(micBuf, CHUNK_FRAMES)
                 frames = read / BYTES_PER_SAMPLE
                 if (frames <= 0) {
@@ -365,60 +496,171 @@ internal class AudioCaptureEngine(
                     drainEncoder(endOfStream = false)
                     continue
                 }
+                advanceClock(mic, micClock, frames)
                 expandMicToStereo(micBuf, frames, micGain())
                 baseIsMic = true
+                masterClock = micClock
             } else {
                 // No live source: keep the AAC track alive in real time.
                 Thread.sleep(20L)
                 frames = CHUNK_FRAMES
                 java.util.Arrays.fill(stereoBuffer, 0, frames * STEREO_BYTES_PER_FRAME, 0.toByte())
+                if (silenceClock.startUs <= 0L) silenceClock.onStarted()
+                chunkFirstFrame = silenceClock.framesRead
+                silenceClock.framesRead += frames
+                masterClock = silenceClock
             }
 
-            if (!baseIsMic && micRecord != null && micRequested) {
+            if (!baseIsMic && mic != null && micRequested) {
                 val micRead = readMic(micBuf, frames)
-                if (micRead > 0) {
-                    mixMicInto(stereoBuffer, micBuf, micRead / BYTES_PER_SAMPLE, micGain())
+                val micFrames = micRead / BYTES_PER_SAMPLE
+                if (micFrames > 0) {
+                    advanceClock(mic, micClock, micFrames)
+                    mixMicInto(stereoBuffer, micBuf, micFrames, micGain())
                 }
             }
 
-            // After a pause the hardware buffers contain stale samples.  Drop
-            // ~50 ms while still advancing the sample clock so the post-resume
-            // audio timeline lines up with the video timeline (which removes
-            // the paused wall time from its timestamps).
-            var startFrame = 0
+            // Fallback (no hardware timestamps): after a pause the hardware
+            // buffers may hold stale samples, so drop ~50 ms while advancing
+            // the frame index to keep the timeline aligned.  With a valid
+            // AudioRecord timestamp the PTS math already places the samples at
+            // their real capture time, so no fixed discard is applied.
+            if (resumeDiscardPending) {
+                resumeDiscardPending = false
+                if (!masterClock.tsValid) {
+                    discardRemainingFrames = DISCARD_ON_RESUME_FRAMES
+                }
+            }
+            var discardSkip = 0
             if (discardRemainingFrames > 0) {
                 val drop = min(discardRemainingFrames, frames)
-                sampleClockFrames += drop
                 discardRemainingFrames -= drop
-                startFrame = drop
+                discardSkip = drop
             }
 
-            val remaining = frames - startFrame
-            if (remaining > 0) {
-                val ptsUs = sampleClockFrames * 1_000_000L / AUDIO_SAMPLE_RATE
+            // Content clock for this chunk's first kept frame:
+            //   tsValid:  tsNanoTime/1000 + (frameIndex - tsFramePosition) * 1e6 / 48000
+            //   fallback: startUs + frameIndex * 1e6 / 48000
+            val pausedSnapshotUs = pausedUsTotal
+            val firstIndex = chunkFirstFrame + discardSkip
+            val contentUs = contentUsFor(masterClock, firstIndex)
+            var ptsUs = contentUs - anchorUs - pausedSnapshotUs
+            var skipFrames = discardSkip.toLong()
+            if (ptsUs < 0L) {
+                // Pre-origin trim: ceil(-ptsUs * 48 / 1000) frames reach 0.
+                val trimFrames = ((-ptsUs) * 48L + 999L) / 1000L
+                skipFrames += trimFrames
+                ptsUs = 0L
+            }
+
+            audioChunkIndex++
+            logChunkIfNeeded(
+                audioChunkIndex, masterClock, chunkFirstFrame, contentUs,
+                ptsUs, skipFrames, frames, pausedSnapshotUs
+            )
+
+            if (skipFrames < frames) {
+                val skipInt = skipFrames.toInt()
+                val remaining = frames - skipInt
                 queuePcm(
                     stereoBuffer,
                     remaining * STEREO_BYTES_PER_FRAME,
                     ptsUs,
                     eos = false,
-                    offsetBytes = startFrame * STEREO_BYTES_PER_FRAME
+                    offsetBytes = skipInt * STEREO_BYTES_PER_FRAME
                 )
-                sampleClockFrames += remaining
+                val endPtsUs = ptsUs + remaining * 1_000_000L / AUDIO_SAMPLE_RATE
+                if (endPtsUs > lastQueuedPtsUs) lastQueuedPtsUs = endPtsUs
             }
             drainEncoder(endOfStream = false)
+        }
+    }
+
+    /**
+     * Content time (microseconds on the `System.nanoTime` timeline) of the
+     * frame at [firstFrameIndex] (frames read since the current recording
+     * started) for [clock].
+     */
+    private fun contentUsFor(clock: SourceClock, firstFrameIndex: Long): Long {
+        if (clock.tsValid) {
+            val deltaFrames = firstFrameIndex - clock.tsFramePosition
+            return clock.tsNanoTimeNs / 1_000L +
+                deltaFrames * 1_000_000L / AUDIO_SAMPLE_RATE
+        }
+        return clock.startUs + firstFrameIndex * 1_000_000L / AUDIO_SAMPLE_RATE
+    }
+
+    /**
+     * Advance [clock] by [frames] actually read and sample the hardware
+     * timestamp.  On a failed poll the last valid anchor is kept: extrapolating
+     * by frame index stays smooth, while a failed first poll leaves `tsValid`
+     * false and uses the start-time fallback.
+     */
+    private fun advanceClock(record: AudioRecord, clock: SourceClock, frames: Int) {
+        clock.framesRead += frames
+        val ts = clock.timestamp
+        val result = runCatching {
+            record.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC)
+        }.getOrDefault(AudioRecord.ERROR_INVALID_OPERATION)
+        if (result == AudioRecord.SUCCESS) {
+            clock.tsFramePosition = ts.framePosition
+            clock.tsNanoTimeNs = ts.nanoTime
+            clock.tsValid = true
+        }
+    }
+
+    private fun logChunkIfNeeded(
+        index: Long,
+        clock: SourceClock,
+        chunkFirstFrame: Long,
+        contentUs: Long,
+        ptsUs: Long,
+        skipFrames: Long,
+        frames: Int,
+        pausedSnapshotUs: Long,
+    ) {
+        if (index == 1L) {
+            val source = when (clock) {
+                gameClock -> "game"
+                micClock -> "mic"
+                else -> "silence"
+            }
+            Log.i(
+                TAG,
+                "First audio chunk: mode=${settings.audioMode} source=$source " +
+                    "tsValid=${clock.tsValid} tsFramePosition=${clock.tsFramePosition} " +
+                    "tsNanoTime=${clock.tsNanoTimeNs} framesRead=${clock.framesRead} " +
+                    "chunkFirstFrame=$chunkFirstFrame contentUs=$contentUs " +
+                    "anchorUs=$timestampAnchorUs pausedUs=$pausedSnapshotUs " +
+                    "ptsUs=$ptsUs skipFrames=$skipFrames frames=$frames"
+            )
+        } else if (index % 50L == 0L) {
+            Log.i(
+                TAG,
+                "Audio chunk #$index: mode=${settings.audioMode} " +
+                    "tsValid=${clock.tsValid} framesRead=${clock.framesRead} " +
+                    "contentUs=$contentUs ptsUs=$ptsUs skipFrames=$skipFrames " +
+                    "frames=$frames pausedUsTotal=$pausedSnapshotUs"
+            )
         }
     }
 
     private fun startRecords() {
         gameRecord?.let { record ->
             runCatching {
-                if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) record.startRecording()
+                if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    record.startRecording()
+                    gameClock.onStarted()
+                }
             }.onFailure { onWarning("Game audio could not start: ${it.message}") }
         }
         if (micRequested) {
             micRecord?.let { record ->
                 runCatching {
-                    if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) record.startRecording()
+                    if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                        record.startRecording()
+                        micClock.onStarted()
+                    }
                 }.onFailure { onWarning("Microphone could not start: ${it.message}") }
             }
         }
@@ -468,6 +710,7 @@ internal class AudioCaptureEngine(
             record.recordingState != AudioRecord.RECORDSTATE_RECORDING
         ) {
             runCatching { record.startRecording() }
+                .onSuccess { micClock.onStarted() }
                 .onFailure { onWarning("Microphone could not start: ${it.message}") }
         } else if (!micRequested && record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
             runCatching { record.stop() }
@@ -521,11 +764,13 @@ internal class AudioCaptureEngine(
         val created = runCatching { createGameRecord() }.getOrNull()
         gameRecord = created
         if (created != null) {
-            runCatching { created.startRecording() }.onFailure {
-                gameRecord = null
-                runCatching { created.release() }
-                onWarning("Game audio could not restart")
-            }
+            runCatching { created.startRecording() }
+                .onSuccess { gameClock.onStarted() }
+                .onFailure {
+                    gameRecord = null
+                    runCatching { created.release() }
+                    onWarning("Game audio could not restart")
+                }
         } else {
             onWarning("Game audio source unavailable")
         }
@@ -551,7 +796,9 @@ internal class AudioCaptureEngine(
                 runCatching { stale.release() }
             }
             micRecord = runCatching { createMicRecord() }.getOrNull()
-            micRecord?.let { runCatching { it.startRecording() } }
+            micRecord?.let {
+                runCatching { it.startRecording() }.onSuccess { micClock.onStarted() }
+            }
         } else {
             micReadErrors = 0
             detachMicRecord()?.let { stale ->
@@ -656,6 +903,36 @@ internal class AudioCaptureEngine(
         )
     }
 
+    /**
+     * Queue one silence primer buffer at [ptsUs].  Returns [PrimerQueueResult.REJECTED]
+     * when `queueInputBuffer` throws (a codec rejecting negative PTS); the
+     * same buffer is then retried once at PTS 0 so no input buffer is lost and
+     * the caller switches to PTS-0 priming.
+     */
+    private fun queuePrimer(buffer: ByteArray, size: Int, ptsUs: Long): PrimerQueueResult {
+        val codec = encoder ?: return PrimerQueueResult.UNAVAILABLE
+        var index = runCatching { codec.dequeueInputBuffer(5_000L) }.getOrDefault(-1)
+        if (index < 0) {
+            drainEncoder(endOfStream = false)
+            index = runCatching { codec.dequeueInputBuffer(10_000L) }.getOrDefault(-1)
+        }
+        if (index < 0) return PrimerQueueResult.UNAVAILABLE
+        val input = codec.getInputBuffer(index) ?: return PrimerQueueResult.UNAVAILABLE
+        input.clear()
+        if (size > 0) input.put(buffer, 0, size)
+        return try {
+            codec.queueInputBuffer(index, 0, size, ptsUs, 0)
+            PrimerQueueResult.QUEUED
+        } catch (t: Throwable) {
+            Log.w(TAG, "AAC primer queueInputBuffer failed at ptsUs=$ptsUs: ${t.message}")
+            if (ptsUs < 0L) {
+                runCatching { codec.queueInputBuffer(index, 0, size, 0L, 0) }
+                    .onFailure { Log.w(TAG, "PTS-0 primer fallback failed: ${it.message}") }
+            }
+            PrimerQueueResult.REJECTED
+        }
+    }
+
     /** Queue the AAC end-of-stream marker (best effort). */
     private fun signalEncoderEos() {
         val codec = encoder ?: return
@@ -665,15 +942,23 @@ internal class AudioCaptureEngine(
             index = runCatching { codec.dequeueInputBuffer(10_000L) }.getOrDefault(-1)
         }
         if (index >= 0) {
-            val ptsUs = sampleClockFrames * 1_000_000L / AUDIO_SAMPLE_RATE
+            // Same content timeline as the queued PCM; never negative.
+            val ptsUs = lastQueuedPtsUs.coerceAtLeast(0L)
             codec.queueInputBuffer(index, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
         }
     }
 
-    private fun drainEncoder(endOfStream: Boolean, discard: Boolean = false) {
+    private fun drainEncoder(endOfStream: Boolean) {
         val codec = encoder ?: return
         val info = MediaCodec.BufferInfo()
         while (true) {
+            if (primerDiscardActive && System.nanoTime() >= primerDiscardDeadlineNs) {
+                primerDiscardActive = false
+                Log.i(
+                    TAG,
+                    "AAC primer discard ended at deadline (dropped $primerPacketsDropped packet(s))"
+                )
+            }
             val index = runCatching {
                 codec.dequeueOutputBuffer(info, if (endOfStream) 10_000L else 0L)
             }.getOrElse {
@@ -683,7 +968,17 @@ internal class AudioCaptureEngine(
             when {
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     if (!formatRegistered) {
-                        muxerWriter.registerTrack(MuxerWriter.Track.AUDIO, codec.outputFormat)
+                        val outputFormat = codec.outputFormat
+                        if (outputFormat.containsKey("encoder-delay")) {
+                            Log.i(
+                                TAG,
+                                "AAC output format encoder-delay=" +
+                                    "${outputFormat.getInteger("encoder-delay")} " +
+                                    "(not applied; negative priming + dropping packets <0 " +
+                                    "is the compensation)"
+                            )
+                        }
+                        muxerWriter.registerTrack(MuxerWriter.Track.AUDIO, outputFormat)
                         formatRegistered = true
                         onFormatReady()
                     }
@@ -691,9 +986,22 @@ internal class AudioCaptureEngine(
                 index >= 0 -> {
                     val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                     val isEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                    if (!isConfig && info.size > 0 && !discard) {
-                        codec.getOutputBuffer(index)?.let { output ->
-                            muxerWriter.write(MuxerWriter.Track.AUDIO, output, info)
+                    if (!isConfig && info.size > 0) {
+                        if (info.presentationTimeUs < 0L) {
+                            // Primer packet; never write a negative PTS.
+                            primerPacketsDropped++
+                        } else {
+                            if (primerDiscardActive) {
+                                primerDiscardActive = false
+                                Log.i(
+                                    TAG,
+                                    "AAC primer discard ended at ptsUs=${info.presentationTimeUs} " +
+                                        "(dropped $primerPacketsDropped packet(s))"
+                                )
+                            }
+                            codec.getOutputBuffer(index)?.let { output ->
+                                muxerWriter.write(MuxerWriter.Track.AUDIO, output, info)
+                            }
                         }
                     }
                     codec.releaseOutputBuffer(index, false)

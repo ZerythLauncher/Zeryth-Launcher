@@ -214,6 +214,9 @@ internal class WindowCaptureSource(
         lastRequestNanos = now
         val requestedAtNanos = now
         val listener = PixelCopy.OnPixelCopyFinishedListener { result ->
+            // Completion time of the copy, in the shared System.nanoTime
+            // domain.  requestedAtNanos is only used for pacing below.
+            val completedAtNs = System.nanoTime()
             inFlight = false
             if (!running) {
                 pool.release(bitmap)
@@ -224,7 +227,7 @@ internal class WindowCaptureSource(
                         consecutiveFailures = 0
                     }
                     if (accepting) {
-                        mailbox.offer(bitmap, requestedAtNanos)
+                        mailbox.offer(bitmap, completedAtNs)
                     } else {
                         pool.release(bitmap)
                     }

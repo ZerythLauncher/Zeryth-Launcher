@@ -21,6 +21,7 @@ package android.zeryth.launcher.game.recorder
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.SystemClock
 import android.util.Log
 import java.nio.ByteBuffer
 
@@ -35,7 +36,8 @@ import java.nio.ByteBuffer
  *
  * Writes are refused before [start] and after [stop]; per-track presentation
  * timestamps are clamped to be strictly monotonic because MediaMuxer rejects
- * duplicate or backwards timestamps.
+ * duplicate or backwards timestamps.  Overlaps are counted and logged; a
+ * packet more than 40 ms behind its predecessor is dropped instead of clamped.
  */
 internal class MuxerWriter(
     private val muxer: MediaMuxer,
@@ -47,6 +49,8 @@ internal class MuxerWriter(
 
     companion object {
         private const val TAG = "MuxerWriter"
+        /** Overlaps larger than this are dropped instead of clamped by +1 us. */
+        private const val MAX_OVERLAP_LAG_US = 40_000L
     }
 
     private val lock = Any()
@@ -58,10 +62,13 @@ internal class MuxerWriter(
     private var failed = false
     private var errorReported = false
 
-    /** Monotonic clock (ns) taken right after [MediaMuxer.start] returned. */
-    @Volatile
-    var startedAtNs: Long = 0L
-        private set
+    // Timestamp overlap diagnostics (guarded by [lock]).
+    private var overlapCount = 0L
+    private var overlapDroppedCount = 0L
+    private var maxOverlapLagUs = 0L
+    private var overlapLogSecond = -1L
+    private var overlapsThisSecond = 0
+    private var overlapFirstLogged = false
 
     val isStarted: Boolean
         get() = synchronized(lock) { started }
@@ -95,7 +102,6 @@ internal class MuxerWriter(
                             try {
                                 muxer.start()
                                 started = true
-                                startedAtNs = System.nanoTime()
                                 startedNow = true
                             } catch (t: Throwable) {
                                 markFailedLocked("Could not start muxer: ${t.message}")
@@ -120,18 +126,30 @@ internal class MuxerWriter(
             if (started && !stopped && !failed && info.size > 0) {
                 val index = trackIndices[track]
                 if (index != null) {
+                    var dropOverlap = false
                     val last = lastPresentationTimeUs[track]
                     if (last != null && info.presentationTimeUs <= last) {
-                        info.presentationTimeUs = last + 1
+                        val behindUs = last - info.presentationTimeUs
+                        overlapCount++
+                        if (behindUs > maxOverlapLagUs) maxOverlapLagUs = behindUs
+                        logOverlapLocked(track, info.presentationTimeUs, last, behindUs)
+                        if (behindUs > MAX_OVERLAP_LAG_US) {
+                            overlapDroppedCount++
+                            dropOverlap = true
+                        } else {
+                            info.presentationTimeUs = last + 1
+                        }
                     }
-                    lastPresentationTimeUs[track] = info.presentationTimeUs
+                    if (!dropOverlap) {
+                        lastPresentationTimeUs[track] = info.presentationTimeUs
 
-                    result = try {
-                        muxer.writeSampleData(index, buffer, info)
-                        true
-                    } catch (t: Throwable) {
-                        markFailedLocked("Muxer write failed for $track: ${t.message}")
-                        false
+                        result = try {
+                            muxer.writeSampleData(index, buffer, info)
+                            true
+                        } catch (t: Throwable) {
+                            markFailedLocked("Muxer write failed for $track: ${t.message}")
+                            false
+                        }
                     }
                 }
             }
@@ -147,6 +165,13 @@ internal class MuxerWriter(
         var result = false
         synchronized(lock) {
             stopped = true
+            if (overlapCount > 0L) {
+                Log.w(
+                    TAG,
+                    "Timestamp overlap summary: total=$overlapCount " +
+                        "dropped=$overlapDroppedCount maxLagUs=$maxOverlapLagUs"
+                )
+            }
             if (started) {
                 val ok = try {
                     muxer.stop()
@@ -159,6 +184,31 @@ internal class MuxerWriter(
             }
         }
         return result
+    }
+
+    /** Log overlaps sparsely: first occurrence, then one summary per second. */
+    private fun logOverlapLocked(track: Track, ptsUs: Long, lastUs: Long, behindUs: Long) {
+        if (!overlapFirstLogged) {
+            overlapFirstLogged = true
+            Log.w(
+                TAG,
+                "Non-monotonic $track PTS: ptsUs=$ptsUs lastUs=$lastUs behindUs=$behindUs " +
+                    "(clamping <=$MAX_OVERLAP_LAG_US, dropping beyond)"
+            )
+        }
+        val second = SystemClock.elapsedRealtime() / 1_000L
+        if (second != overlapLogSecond) {
+            if (overlapsThisSecond > 0) {
+                Log.w(
+                    TAG,
+                    "Timestamp overlaps: $overlapsThisSecond in the last second " +
+                        "(total=$overlapCount dropped=$overlapDroppedCount)"
+                )
+            }
+            overlapsThisSecond = 0
+            overlapLogSecond = second
+        }
+        overlapsThisSecond++
     }
 
     /** Release the muxer.  Must run after [stop]. */
