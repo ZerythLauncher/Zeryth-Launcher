@@ -1,6 +1,8 @@
 package io.github.juanluci.starling;
 
 import android.zeryth.launcher.R;
+import android.zeryth.launcher.game.recorder.RecorderPendingStart;
+import android.zeryth.launcher.game.recorder.RustRecorderHost;
 
 import android.Manifest;
 import android.app.AlertDialog;
@@ -83,6 +85,9 @@ public class StarlingActivity extends NativeActivity {
     private static final int MOD_PERMISSIONS = 3;
     /** The launcher's file picker (Horizon Android's): its answer goes to nativeDocumentResult. */
     private static final int PICK_DOCUMENT = 4101;
+
+    /** Pending Rust-recorder start across permissions/consent; RustRecorderHost owns it. */
+    private final RecorderPendingStart recorderPending = new RecorderPendingStart();
 
     /** The build with native mods this game runs (loadGame), or null for the APK's own. */
     private File modBuild;
@@ -175,11 +180,20 @@ public class StarlingActivity extends NativeActivity {
      *  (focus-loss pause suppression) or closed again. */
     public static native void nativeSetZerythHubOpen(boolean open);
 
+    /** Last value sent to the engine's hub-open flag, for flows that must restore it. */
+    private static volatile boolean zerythHubOpen;
+
     public static void setZerythHubOpen(boolean open) {
+        zerythHubOpen = open;
         try {
             nativeSetZerythHubOpen(open);
         } catch (Throwable ignored) {
         }
+    }
+
+    /** Whether the engine currently believes a Zeryth hub/overlay is open. */
+    public static boolean isZerythHubOpen() {
+        return zerythHubOpen;
     }
 
     public static void sendCustomInput(String token) {
@@ -490,6 +504,7 @@ public class StarlingActivity extends NativeActivity {
 
     @Override
     protected void onPause() {
+        RustRecorderHost.onHostPause();
         displayPreferences.listen(false);
         if (zerythControls != null) {
             zerythControls.pause();
@@ -704,7 +719,20 @@ public class StarlingActivity extends NativeActivity {
         } else if (requestCode == PICK_DOCUMENT) {
             nativeDocumentResult(requestCode, resultCode,
                     data == null || data.getData() == null ? null : data.getData().toString());
+        } else if (RustRecorderHost.onActivityResult(
+                this, recorderPending, requestCode, resultCode, data)) {
+            // Rust recorder consent handled by the host helper.
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+            int[] grantResults) {
+        if (RustRecorderHost.onPermissionsResult(
+                this, recorderPending, requestCode, grantResults)) {
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
     @Override
@@ -715,6 +743,12 @@ public class StarlingActivity extends NativeActivity {
         if (zerythControls != null) {
             zerythControls.destroy();
             zerythControls = null;
+        }
+        // Before the process-kill below: let the recorder finalise its file.
+        try {
+            RustRecorderHost.onHostDestroy(recorderPending);
+        } catch (Throwable ignored) {
+            // The recorder must never keep the game's process alive.
         }
         // The world was saved when the game left the screen (game/saving.rs, save_for_background).
         android.os.Process.killProcess(android.os.Process.myPid());
@@ -1149,6 +1183,35 @@ public class StarlingActivity extends NativeActivity {
                 }
             }
         });
+    }
+
+    // ── Rust recorder (B2a): driven by the in-game hub, observed by its UI ──
+
+    /** Start recording the Rust engine window (asks permissions/consent as needed). */
+    public void startRustRecorder() {
+        RustRecorderHost.start(this, recorderPending);
+    }
+
+    public void pauseRustRecorder() {
+        RustRecorderHost.pause();
+    }
+
+    public void resumeRustRecorder() {
+        RustRecorderHost.resume();
+    }
+
+    public void stopRustRecorder() {
+        RustRecorderHost.stop();
+    }
+
+    /** True while a recorder session exists (preparing, recording, paused, finalising). */
+    public boolean isRustRecorderActive() {
+        return RustRecorderHost.isActive();
+    }
+
+    /** Open the launcher's recordings screen from the in-game hub. */
+    public void openRecordingsFromHub() {
+        RustRecorderHost.openRecordings(this);
     }
 
     /**

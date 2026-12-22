@@ -196,6 +196,21 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                             this@ZerythControlsOverlay.handleSchemeChanged(scheme)
                         },
                         onForceClose = { this@ZerythControlsOverlay.handleForceClose() },
+                        onRecorderStart = {
+                            this@ZerythControlsOverlay.activity.startRustRecorder()
+                        },
+                        onRecorderPause = {
+                            this@ZerythControlsOverlay.activity.pauseRustRecorder()
+                        },
+                        onRecorderResume = {
+                            this@ZerythControlsOverlay.activity.resumeRustRecorder()
+                        },
+                        onRecorderStop = {
+                            this@ZerythControlsOverlay.activity.stopRustRecorder()
+                        },
+                        onRecorderOpenRecordings = {
+                            this@ZerythControlsOverlay.activity.openRecordingsFromHub()
+                        },
                         onSubmitError = { message ->
                             val text = message.message.toAndroidString(activity)
                             android.widget.Toast
@@ -527,6 +542,11 @@ private fun ZalithControls(
     onCustomize: () -> Unit,
     onSchemeChanged: (String) -> Unit,
     onForceClose: () -> Unit,
+    onRecorderStart: () -> Unit,
+    onRecorderPause: () -> Unit,
+    onRecorderResume: () -> Unit,
+    onRecorderStop: () -> Unit,
+    onRecorderOpenRecordings: () -> Unit,
     onSubmitError: (android.zeryth.launcher.viewmodel.ErrorViewModel.ThrowableMessage) -> Unit
 ) {
     // Pure gameplay: the same predicate as the engine's custom-token ticking
@@ -825,7 +845,13 @@ private fun ZalithControls(
                 submitError = onSubmitError,
                 menuState = if (hubOpen) MenuState.SHOW else MenuState.HIDE,
                 onSchemeChanged = onSchemeChanged,
-                onForceClose = onForceClose
+                onForceClose = onForceClose,
+                recorderAvailable = true,
+                onRecorderStart = onRecorderStart,
+                onRecorderPause = onRecorderPause,
+                onRecorderResume = onRecorderResume,
+                onRecorderStop = onRecorderStop,
+                onRecorderOpenRecordings = onRecorderOpenRecordings
             )
         }
         if (GameUiSettings.showMenuBall.state) {

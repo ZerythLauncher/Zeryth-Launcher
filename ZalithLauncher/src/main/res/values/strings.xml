@@ -3721,4 +3721,6 @@
     <string name="recorder_consent_cancelled">Screen capture permission was not granted</string>
     <string name="recorder_permission_audio_denied">Microphone permission denied</string>
     <string name="recorder_permission_notification_denied">Notifications are off; recording controls may be hidden</string>
+    <string name="recorder_hub_unavailable">Recording is available in-game from the controls overlay</string>
+    <string name="recorder_hub_requires_android14">Rust recording requires Android 14+</string>
 </resources>

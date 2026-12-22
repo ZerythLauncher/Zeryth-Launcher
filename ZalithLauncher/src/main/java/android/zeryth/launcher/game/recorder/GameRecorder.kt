@@ -98,7 +98,15 @@ object GameRecorder {
 
     /** Set on the controller thread, read on the main thread. */
     @Volatile
-    private var activeCapture: TextureCapture? = null
+    private var activeCapture: CaptureSource? = null
+
+    /**
+     * Host-provided capture source for the next start (the Rust window
+     * capture); consumed by [handleStart].  Null keeps the default
+     * [TextureCapture] fed by the registered game view.
+     */
+    @Volatile
+    private var pendingCaptureSource: CaptureSourceSpec? = null
 
     /** Controller thread only. */
     private var session: Session? = null
@@ -120,6 +128,16 @@ object GameRecorder {
      */
     fun start(context: Context, projection: MediaProjection?) {
         post { handleStart(context.applicationContext, projection) }
+    }
+
+    /**
+     * Use a host-provided capture source for the next start instead of the
+     * TextureView one.  The Rust engine host registers a window capture here;
+     * the registration is one-shot and consumed by that start.  Passing null
+     * restores the default.
+     */
+    internal fun setCaptureSource(spec: CaptureSourceSpec?) {
+        pendingCaptureSource = spec
     }
 
     fun pause() {
@@ -160,7 +178,7 @@ object GameRecorder {
      * time; frames are ignored unless a session is actively capturing.
      */
     fun onTextureFrameAvailable(tv: TextureView) {
-        activeCapture?.onFrameAvailable(tv)
+        (activeCapture as? TextureCapture)?.onFrameAvailable(tv)
     }
 
     /**
@@ -194,6 +212,10 @@ object GameRecorder {
 
     private fun handleStart(context: Context, projection: MediaProjection?) {
         val handler = controller ?: return
+        // One-shot host registration: never let a stale spec leak into a later
+        // (Java) recording start.
+        val captureSpec = pendingCaptureSource
+        pendingCaptureSource = null
         when (_state.value) {
             RecordingState.Idle, is RecordingState.Error -> Unit
             else -> {
@@ -203,17 +225,32 @@ object GameRecorder {
         }
 
         val view = GameSurfaceRegistry.getView()
-        if (view == null) {
-            rejectStart(context, projection, "The game surface is not registered yet")
-            return
-        }
-        if (view !is TextureView) {
-            rejectStart(context, projection, "Recording requires a TextureView game surface")
-            return
-        }
-        if (view.width <= 0 || view.height <= 0) {
-            rejectStart(context, projection, "The game surface has no size")
-            return
+        val sourceWidth: Int
+        val sourceHeight: Int
+        if (captureSpec == null) {
+            if (view == null) {
+                rejectStart(context, projection, "The game surface is not registered yet")
+                return
+            }
+            if (view !is TextureView) {
+                rejectStart(context, projection, "Recording requires a TextureView game surface")
+                return
+            }
+            if (view.width <= 0 || view.height <= 0) {
+                rejectStart(context, projection, "The game surface has no size")
+                return
+            }
+            sourceWidth = view.width
+            sourceHeight = view.height
+        } else {
+            // Window capture copies the activity window: no TextureView exists
+            // in the Rust engine, so only the host-provided size is required.
+            if (captureSpec.sourceWidth <= 0 || captureSpec.sourceHeight <= 0) {
+                rejectStart(context, projection, "The capture window has no size")
+                return
+            }
+            sourceWidth = captureSpec.sourceWidth
+            sourceHeight = captureSpec.sourceHeight
         }
 
         val settings = RecorderSettings.snapshot()
@@ -225,7 +262,7 @@ object GameRecorder {
             return
         }
 
-        val newSession = Session(context, settings, projection)
+        val newSession = Session(context, settings, projection, captureSpec)
         newSession.micEnabled = when (settings.audioMode) {
             RecorderAudioMode.NONE -> false
             // Validation already required RECORD_AUDIO for these two modes.
@@ -240,10 +277,11 @@ object GameRecorder {
         session = newSession
         activeCapture = null
         setState(RecordingState.Preparing)
+        val sourceKind = if (captureSpec != null) "window" else "view"
         Log.i(
             TAG,
             "Starting session ${newSession.sessionId}: mode=${settings.audioMode} " +
-                "view=${view.width}x${view.height}"
+                "source=${sourceWidth}x${sourceHeight} ($sourceKind)"
         )
 
         projection?.let {
@@ -278,9 +316,9 @@ object GameRecorder {
             )
             newSession.muxerWriter = writer
 
-            val candidates = EncoderConfigResolver.resolve(view.width, view.height, settings)
+            val candidates = EncoderConfigResolver.resolve(sourceWidth, sourceHeight, settings)
             if (candidates.isEmpty()) {
-                failSession("No H.264 encoder supports ${view.width}x${view.height}")
+                failSession("No H.264 encoder supports ${sourceWidth}x${sourceHeight}")
                 return
             }
 
@@ -381,7 +419,11 @@ object GameRecorder {
 
         // Capture starts only now that the muxer is open.
         val capture = try {
-            TextureCapture(video.width, video.height, video.frameRate.coerceAtLeast(1))
+            current.captureSpec?.create(
+                video.width,
+                video.height,
+                video.frameRate.coerceAtLeast(1)
+            ) ?: TextureCapture(video.width, video.height, video.frameRate.coerceAtLeast(1))
         } catch (t: Throwable) {
             failSession("Not enough memory for the capture buffers")
             return
@@ -389,7 +431,10 @@ object GameRecorder {
         current.captureStarted = true
         current.capture = capture
         activeCapture = capture
-        capture.start { bitmap, _ -> video.drawFrame(bitmap) }
+        capture.start(
+            sink = { bitmap, _ -> video.drawFrame(bitmap) },
+            onError = { message -> controller?.post { handleRuntimeError(message) } },
+        )
 
         // Anchor both streams at the moment capture really starts, not at
         // muxer.start(): bitmap pre-allocation and controller work between the
@@ -787,6 +832,7 @@ object GameRecorder {
         val context: Context,
         val settings: RecorderSettingsSnapshot,
         var projection: MediaProjection?,
+        val captureSpec: CaptureSourceSpec?,
     ) {
         val sessionId: String = UUID.randomUUID().toString()
         val pauseTimeline = PauseTimeline()
@@ -795,7 +841,7 @@ object GameRecorder {
         var muxerWriter: MuxerWriter? = null
         var video: VideoEncodePipeline? = null
         var audio: AudioCaptureEngine? = null
-        var capture: TextureCapture? = null
+        var capture: CaptureSource? = null
 
         var projectionCallbackRegistered = false
         var finalising = false

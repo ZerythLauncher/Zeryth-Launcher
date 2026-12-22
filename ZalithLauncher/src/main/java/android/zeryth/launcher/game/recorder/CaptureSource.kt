@@ -33,12 +33,42 @@ private const val TAG = "GameCapture"
  * Source of video frames for the recorder.
  *
  * [sink] is invoked on the capture consumer thread; the implementation returns
- * the frame bitmap to its pool as soon as [sink] returns.
+ * the frame bitmap to its pool as soon as [sink] returns.  [onError] reports a
+ * fatal capture failure; it may be called from any capture thread and the
+ * controller is responsible for marshalling it to its own thread.
  */
 internal interface CaptureSource {
-    fun start(sink: (Bitmap, Long) -> Unit)
+    fun start(sink: (Bitmap, Long) -> Unit, onError: (String) -> Unit)
+
+    /** Gates capture without tearing the source down (pause / resume). */
+    fun setAcceptingFrames(accept: Boolean)
+
+    fun droppedFrames(): Long
+
     fun stop()
+
+    /** Join the source threads and recycle the pooled buffers. */
+    fun release()
 }
+
+/**
+ * Host-supplied capture source selection for the next recording start.
+ *
+ * The Rust engine host registers one of these before [GameRecorder.start]; the
+ * recorder consumes it and builds a [CaptureSource] instead of the default
+ * [TextureCapture] (which stays the behavior when no spec is registered).
+ *
+ * @property sourceWidth width of the content being captured; the encoder
+ *   configuration (and therefore the pooled bitmap size) derives from it
+ * @property sourceHeight height of the content being captured
+ * @property create builds the source on the recorder controller thread with the
+ *   resolved encoder size and frame rate
+ */
+internal class CaptureSourceSpec(
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+    val create: (targetWidth: Int, targetHeight: Int, frameRate: Int) -> CaptureSource,
+)
 
 /**
  * Small bounded pool of encoder-sized ARGB bitmaps.
@@ -216,14 +246,14 @@ internal class TextureCapture(
     /** Serialises in-flight capture with the final bitmap-pool release. */
     private val captureLock = Any()
 
-    override fun start(sink: (Bitmap, Long) -> Unit) {
+    override fun start(sink: (Bitmap, Long) -> Unit, onError: (String) -> Unit) {
         if (running) return
         running = true
         consumer = Thread({ consume(sink) }, "GameRecorder-Feeder").apply { start() }
     }
 
     /** Gates capture without tearing the consumer down (pause / resume). */
-    fun setAcceptingFrames(accept: Boolean) {
+    override fun setAcceptingFrames(accept: Boolean) {
         accepting = accept
         if (!accept) {
             lastCaptureNanos = 0L
@@ -260,7 +290,7 @@ internal class TextureCapture(
         }
     }
 
-    fun droppedFrames(): Long = mailbox.droppedFrames()
+    override fun droppedFrames(): Long = mailbox.droppedFrames()
 
     override fun stop() {
         accepting = false
@@ -272,7 +302,7 @@ internal class TextureCapture(
      * Join the feeder and recycle the pool.  Called by the controller once the
      * video encoder thread has stopped (never while it may still draw).
      */
-    fun release() {
+    override fun release() {
         stop()
         val thread = consumer
         thread?.join(1500L)

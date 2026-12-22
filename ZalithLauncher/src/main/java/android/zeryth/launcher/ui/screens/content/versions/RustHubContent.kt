@@ -53,6 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,6 +63,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -72,15 +74,25 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import android.os.Build
 import android.zeryth.launcher.R
 import io.github.juanluci.starling.StarlingActivity
+import android.zeryth.launcher.game.recorder.GameRecorder
+import android.zeryth.launcher.game.recorder.RecorderAudioMode
+import android.zeryth.launcher.game.recorder.RecorderFrameRate
+import android.zeryth.launcher.game.recorder.RecorderQuality
+import android.zeryth.launcher.game.recorder.RecorderResolution
+import android.zeryth.launcher.game.recorder.RecorderSettings
+import android.zeryth.launcher.game.recorder.RecordingState
 import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.ui.components.AnimatedDirection
 import android.zeryth.launcher.ui.components.CardTitleLayout
+import android.zeryth.launcher.ui.components.CheckChip
 import android.zeryth.launcher.ui.components.ScalingActionButton
 import android.zeryth.launcher.ui.components.animated
 import android.zeryth.launcher.ui.components.rememberAnimatedContext
+import android.zeryth.launcher.ui.screens.content.elements.DisabledAlpha
 import android.zeryth.launcher.ui.screens.content.settings.layouts.CardPosition
 import android.zeryth.launcher.ui.screens.content.settings.layouts.IntSliderSettingsCard
 import android.zeryth.launcher.ui.screens.content.settings.layouts.ListSettingsCard
@@ -88,9 +100,11 @@ import android.zeryth.launcher.ui.screens.content.settings.layouts.SettingsCard
 import android.zeryth.launcher.ui.screens.content.settings.layouts.SettingsCardColumn
 import android.zeryth.launcher.ui.screens.content.settings.layouts.SwitchSettingsCard
 import android.zeryth.launcher.ui.screens.content.versions.layouts.VersionChunkBackground
+import android.zeryth.launcher.ui.screens.game.elements.formatRecorderElapsed
 import android.zeryth.launcher.utils.animation.getAnimateTween
 import android.zeryth.launcher.viewmodel.ErrorViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -111,7 +125,13 @@ fun RustHubContent(
     submitError: (ErrorViewModel.ThrowableMessage) -> Unit,
     menuState: MenuState = MenuState.SHOW,
     onSchemeChanged: (String) -> Unit = {},
-    onForceClose: () -> Unit = {}
+    onForceClose: () -> Unit = {},
+    recorderAvailable: Boolean = false,
+    onRecorderStart: () -> Unit = {},
+    onRecorderPause: () -> Unit = {},
+    onRecorderResume: () -> Unit = {},
+    onRecorderStop: () -> Unit = {},
+    onRecorderOpenRecordings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -320,6 +340,14 @@ fun RustHubContent(
                                     },
                                     submitError = submitError,
                                     enabled = engineControlsEnabled
+                                )
+                                HubRecorderSection(
+                                    recorderAvailable = recorderAvailable,
+                                    onRecorderStart = onRecorderStart,
+                                    onRecorderPause = onRecorderPause,
+                                    onRecorderResume = onRecorderResume,
+                                    onRecorderStop = onRecorderStop,
+                                    onRecorderOpenRecordings = onRecorderOpenRecordings
                                 )
                             }
                             // Mouse + look sensitivities.
@@ -1277,6 +1305,475 @@ private fun HubPresetsSection(
     }
 }
 
+private val RecorderResolution.hubLabelRes: Int
+    get() = when (this) {
+        RecorderResolution.NATIVE -> R.string.recorder_resolution_native
+        RecorderResolution.P720 -> R.string.recorder_resolution_720p
+        RecorderResolution.P1080 -> R.string.recorder_resolution_1080p
+        RecorderResolution.P1440 -> R.string.recorder_resolution_1440p
+    }
+
+private val RecorderFrameRate.hubLabelRes: Int
+    get() = when (this) {
+        RecorderFrameRate.FPS_24 -> R.string.recorder_fps_24
+        RecorderFrameRate.FPS_30 -> R.string.recorder_fps_30
+        RecorderFrameRate.FPS_60 -> R.string.recorder_fps_60
+    }
+
+private val RecorderQuality.hubLabelRes: Int
+    get() = when (this) {
+        RecorderQuality.LOW -> R.string.recorder_quality_low
+        RecorderQuality.MEDIUM -> R.string.recorder_quality_medium
+        RecorderQuality.HIGH -> R.string.recorder_quality_high
+        RecorderQuality.CUSTOM -> R.string.recorder_quality_custom
+    }
+
+private val RecorderAudioMode.hubLabelRes: Int
+    get() = when (this) {
+        RecorderAudioMode.NONE -> R.string.recorder_audio_none
+        RecorderAudioMode.GAME -> R.string.recorder_audio_game
+        RecorderAudioMode.GAME_MIC -> R.string.recorder_audio_game_mic
+        RecorderAudioMode.MIC -> R.string.recorder_audio_mic
+    }
+
+/**
+ * Screen-recorder card for the in-game hub.
+ *
+ * Only the Zeryth overlay (which lives inside [StarlingActivity]) passes
+ * `recorderAvailable = true`; the standalone Rust hub activity keeps the
+ * defaults and shows a disabled note instead of dead buttons.
+ */
+@Composable
+private fun HubRecorderSection(
+    recorderAvailable: Boolean,
+    onRecorderStart: () -> Unit,
+    onRecorderPause: () -> Unit,
+    onRecorderResume: () -> Unit,
+    onRecorderStop: () -> Unit,
+    onRecorderOpenRecordings: () -> Unit,
+) {
+    val containerColor = hubCardColor()
+    val state by GameRecorder.state.collectAsState()
+    val sdkSupported = Build.VERSION.SDK_INT >= 34
+    val sdkSupportsGameAudio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+    val busy = state !is RecordingState.Idle && state !is RecordingState.Error
+    val settingsEnabled = !busy
+
+    // Settings are persisted immediately; these locals only drive the controls
+    // while the hub is composed (same pattern as RecorderMenu.kt).
+    var resolution by remember { mutableStateOf(RecorderSettings.resolution) }
+    var frameRate by remember { mutableStateOf(RecorderSettings.frameRate) }
+    var quality by remember { mutableStateOf(RecorderSettings.quality) }
+    var audioMode by remember { mutableStateOf(RecorderSettings.audioMode) }
+    var micGain by remember { mutableIntStateOf(RecorderSettings.micGainPercent) }
+    var micDefault by remember { mutableStateOf(RecorderSettings.micDefault) }
+    var maxDuration by remember { mutableIntStateOf(RecorderSettings.maxDurationMinutes) }
+    var countdownSetting by remember { mutableStateOf(RecorderSettings.countdown) }
+
+    // 3-2-1 ready-up before asking the host to start.  B1b (GameScreen)
+    // counts one second per step; match it.  The hub may close mid-countdown
+    // (composition disposed), which cancels the effect and starts nothing.
+    var countdown by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(countdown) {
+        val value = countdown ?: return@LaunchedEffect
+        delay(1000L)
+        if (value > 1) {
+            countdown = value - 1
+        } else {
+            countdown = null
+            // Limitation: permissions and MediaProjection consent happen in
+            // RustRecorderHost after this countdown, so in game-audio modes
+            // recording only starts after the consent dialog is accepted.
+            // The countdown is a ready-up before consent, not a countdown to
+            // the first captured frame.
+            onRecorderStart()
+        }
+    }
+
+    Text(
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        text = stringResource(R.string.recorder_menu_title),
+        style = MaterialTheme.typography.labelLarge
+    )
+    if (!recorderAvailable) {
+        SettingsCardColumn {
+            SettingsCard(
+                position = CardPosition.Single,
+                containerColor = containerColor
+            ) {
+                Text(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(all = 12.dp)
+                        .alpha(DisabledAlpha),
+                    text = stringResource(R.string.recorder_hub_unavailable),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+    } else {
+        SettingsCardColumn {
+        // ── session card ───────────────────────────────────────────────────
+        SettingsCard(
+            position = CardPosition.Top,
+            containerColor = containerColor
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(all = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val statusText = when (val current = state) {
+                    RecordingState.Idle -> stringResource(R.string.recorder_state_idle)
+                    RecordingState.Preparing -> stringResource(R.string.recorder_state_preparing)
+                    is RecordingState.Recording -> formatRecorderElapsed(current.elapsedMs)
+                    is RecordingState.Paused -> formatRecorderElapsed(current.elapsedMs)
+                    RecordingState.Finalising -> stringResource(R.string.recorder_state_finalising)
+                    is RecordingState.Error -> stringResource(R.string.recorder_state_error)
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.titleSmall
+                )
+
+                val recording = state as? RecordingState.Recording
+                if (recording != null && recording.droppedFrames > 0) {
+                    Text(
+                        text = stringResource(
+                            R.string.recorder_dropped_frames,
+                            recording.droppedFrames
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                val warning = (state as? RecordingState.Recording)?.warning
+                if (warning != null) {
+                    Text(
+                        text = warning,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                val error = state as? RecordingState.Error
+                if (error != null) {
+                    Text(
+                        text = error.message,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                if (!sdkSupported) {
+                    Text(
+                        text = stringResource(R.string.recorder_hub_requires_android14),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                val activeCountdown = countdown
+                if (activeCountdown != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = activeCountdown.toString(),
+                            style = MaterialTheme.typography.displayMedium
+                        )
+                        ScalingActionButton(
+                            onClick = { countdown = null }
+                        ) {
+                            Text(text = stringResource(R.string.generic_cancel))
+                        }
+                    }
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        when (state) {
+                            RecordingState.Idle, is RecordingState.Error -> {
+                                ScalingActionButton(
+                                    enabled = sdkSupported,
+                                    onClick = {
+                                        if (countdownSetting) {
+                                            countdown = 3
+                                        } else {
+                                            onRecorderStart()
+                                        }
+                                    }
+                                ) {
+                                    Text(text = stringResource(R.string.recorder_start))
+                                }
+                            }
+                            RecordingState.Preparing, RecordingState.Finalising -> {
+                                ScalingActionButton(
+                                    enabled = false,
+                                    onClick = {}
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (state == RecordingState.Preparing) {
+                                                R.string.recorder_state_preparing
+                                            } else {
+                                                R.string.recorder_state_finalising
+                                            }
+                                        )
+                                    )
+                                }
+                            }
+                            is RecordingState.Recording -> {
+                                ScalingActionButton(onClick = onRecorderPause) {
+                                    Text(text = stringResource(R.string.recorder_pause))
+                                }
+                            }
+                            is RecordingState.Paused -> {
+                                ScalingActionButton(onClick = onRecorderResume) {
+                                    Text(text = stringResource(R.string.recorder_resume))
+                                }
+                            }
+                        }
+
+                        val active = state is RecordingState.Recording ||
+                            state is RecordingState.Paused
+                        if (active) {
+                            val micEnabled = when (val current = state) {
+                                is RecordingState.Recording -> current.micEnabled
+                                is RecordingState.Paused -> current.micEnabled
+                                else -> false
+                            }
+                            if (audioMode != RecorderAudioMode.NONE) {
+                                ScalingActionButton(
+                                    onClick = { GameRecorder.setMicEnabled(!micEnabled) }
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (micEnabled) R.string.recorder_mic_on
+                                            else R.string.recorder_mic_off
+                                        )
+                                    )
+                                }
+                            }
+                            ScalingActionButton(onClick = onRecorderStop) {
+                                Text(text = stringResource(R.string.recorder_stop_and_save))
+                            }
+                        }
+                    }
+                }
+
+                if (error != null) {
+                    ScalingActionButton(
+                        onClick = { GameRecorder.dismissError() }
+                    ) {
+                        Text(text = stringResource(R.string.recorder_dismiss_error))
+                    }
+                }
+            }
+        }
+
+        // ── video settings ─────────────────────────────────────────────────
+        HubRecorderChoiceCard(
+            title = stringResource(R.string.recorder_settings_resolution),
+            options = RecorderResolution.entries,
+            selected = resolution,
+            position = CardPosition.Middle,
+            containerColor = containerColor,
+            enabled = settingsEnabled,
+            label = { stringResource(it.hubLabelRes) },
+            onSelect = {
+                resolution = it
+                RecorderSettings.resolution = it
+            }
+        )
+        HubRecorderChoiceCard(
+            title = stringResource(R.string.recorder_settings_fps),
+            options = RecorderFrameRate.entries,
+            selected = frameRate,
+            position = CardPosition.Middle,
+            containerColor = containerColor,
+            enabled = settingsEnabled,
+            label = { stringResource(it.hubLabelRes) },
+            onSelect = {
+                frameRate = it
+                RecorderSettings.frameRate = it
+            }
+        )
+        HubRecorderChoiceCard(
+            title = stringResource(R.string.recorder_settings_quality),
+            options = listOf(RecorderQuality.LOW, RecorderQuality.MEDIUM, RecorderQuality.HIGH),
+            selected = quality,
+            position = CardPosition.Middle,
+            containerColor = containerColor,
+            enabled = settingsEnabled,
+            label = { stringResource(it.hubLabelRes) },
+            onSelect = {
+                quality = it
+                RecorderSettings.quality = it
+            }
+        )
+
+        // ── audio settings ─────────────────────────────────────────────────
+        HubRecorderChoiceCard(
+            title = stringResource(R.string.recorder_settings_audio),
+            options = RecorderAudioMode.entries,
+            selected = audioMode,
+            position = CardPosition.Middle,
+            containerColor = containerColor,
+            enabled = settingsEnabled,
+            isOptionEnabled = { option ->
+                sdkSupportsGameAudio ||
+                    (option != RecorderAudioMode.GAME && option != RecorderAudioMode.GAME_MIC)
+            },
+            note = if (!sdkSupportsGameAudio) {
+                stringResource(R.string.recorder_game_audio_unsupported)
+            } else {
+                null
+            },
+            label = { stringResource(it.hubLabelRes) },
+            onSelect = {
+                audioMode = it
+                RecorderSettings.audioMode = it
+            }
+        )
+        if (audioMode != RecorderAudioMode.NONE) {
+            HubSliderCard(
+                value = micGain,
+                title = stringResource(R.string.recorder_settings_mic_gain),
+                position = CardPosition.Middle,
+                containerColor = containerColor,
+                valueRange = 0f..200f,
+                suffix = "%",
+                onValueChange = { micGain = it },
+                onValueChangeFinished = { RecorderSettings.micGainPercent = micGain },
+                enabled = settingsEnabled
+            )
+        }
+        if (audioMode == RecorderAudioMode.GAME) {
+            HubSwitchCard(
+                checked = micDefault,
+                onCheckedChange = {
+                    micDefault = it
+                    RecorderSettings.micDefault = it
+                },
+                title = stringResource(R.string.recorder_settings_mic_default),
+                position = CardPosition.Middle,
+                containerColor = containerColor,
+                enabled = settingsEnabled
+            )
+        }
+
+        // ── output settings ────────────────────────────────────────────────
+        HubListCard(
+            items = listOf(0, 5, 10, 30),
+            currentId = maxDuration.toString(),
+            defaultId = "30",
+            title = stringResource(R.string.recorder_settings_max_duration),
+            position = CardPosition.Middle,
+            containerColor = containerColor,
+            getItemText = {
+                if (it == 0) {
+                    stringResource(R.string.recorder_max_duration_off)
+                } else {
+                    stringResource(R.string.recorder_max_duration_minutes, it)
+                }
+            },
+            getItemId = { it.toString() },
+            onValueChange = {
+                maxDuration = it
+                RecorderSettings.maxDurationMinutes = it
+            },
+            enabled = settingsEnabled
+        )
+        HubSwitchCard(
+            checked = countdownSetting,
+            onCheckedChange = {
+                countdownSetting = it
+                RecorderSettings.countdown = it
+            },
+            title = stringResource(R.string.recorder_settings_countdown),
+            position = CardPosition.Middle,
+            containerColor = containerColor,
+            enabled = settingsEnabled
+        )
+
+        // Filename prefix and output folder stay at their defaults here; the
+        // Java recorder sheet remains the editor for those text fields.
+        SettingsCard(
+            position = CardPosition.Bottom,
+            containerColor = containerColor
+        ) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(all = 12.dp)
+            ) {
+                ScalingActionButton(onClick = onRecorderOpenRecordings) {
+                    Text(text = stringResource(R.string.recorder_open_recordings))
+                }
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun <T> HubRecorderChoiceCard(
+    title: String,
+    options: List<T>,
+    selected: T,
+    position: CardPosition,
+    containerColor: Color,
+    enabled: Boolean,
+    label: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+    isOptionEnabled: (T) -> Boolean = { true },
+    note: String? = null
+) {
+    SettingsCard(
+        position = position,
+        containerColor = containerColor
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(all = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                modifier = Modifier.alpha(if (enabled) 1f else DisabledAlpha),
+                text = title,
+                style = MaterialTheme.typography.titleSmall
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                options.forEach { option ->
+                    CheckChip(
+                        selected = option == selected,
+                        onClick = { onSelect(option) },
+                        enabled = enabled && isOptionEnabled(option),
+                        label = {
+                            Text(
+                                text = label(option),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    )
+                }
+            }
+            if (note != null) {
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
 private val HUB_TABS = listOf(
     R.drawable.ic_dashboard_filled,
     R.drawable.ic_mouse_filled,
@@ -1331,6 +1828,7 @@ private fun HubSliderCard(
     suffix: String? = null,
     valueText: ((Float) -> String)? = null,
     onValueChange: (Int) -> Unit,
+    onValueChangeFinished: () -> Unit = {},
     enabled: Boolean = true
 ) {
     IntSliderSettingsCard(
@@ -1341,6 +1839,7 @@ private fun HubSliderCard(
         suffix = suffix,
         valueText = valueText,
         onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
         innerPadding = HUB_CARD_PADDING,
         containerColor = containerColor,
         enabled = enabled
