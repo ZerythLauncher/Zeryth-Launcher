@@ -1403,7 +1403,7 @@ private fun HubRecorderSection(
     }
 
     val context = LocalContext.current
-    val state by GameRecorder.state.collectAsState()
+    val state = GameRecorder.state.collectAsState().value
     val color = cardColor(false)
     val contentColor = onCardColor()
     val listState = rememberLazyListState()
