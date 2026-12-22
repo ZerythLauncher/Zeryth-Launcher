@@ -21,6 +21,7 @@ package android.zeryth.launcher.ui.components
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -120,27 +121,6 @@ fun FloatingBall(
                         renderPosition.y.roundToInt().coerceIn(0, maxY)
                     )
                 }
-                .then(
-                    if (consumeBehind) {
-                        // Before the controls layer's Initial pass: a ball
-                        // press must not reach the widgets or the engine.
-                        Modifier.pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    // Only the down: consuming moves would
-                                    // starve the ball's own drag detector, and
-                                    // the up must stay free for its tap check.
-                                    event.changes.forEach { change ->
-                                        if (change.changedToDown()) change.consume()
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        Modifier
-                    }
-                )
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -205,7 +185,33 @@ fun FloatingBall(
             contentColor = contentColor,
             shape = shape
         ) {
-            content()
+            Box {
+                if (consumeBehind) {
+                    // Behind content(): the Initial-pass guard only catches
+                    // presses on empty ball areas. Hit testing stops at a
+                    // clickable descendant (e.g. the recording strip buttons)
+                    // first, so those buttons stay clickable, while ball
+                    // presses still never reach the widgets or the engine.
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        // Only the down: consuming moves would
+                                        // starve the ball's own drag detector, and
+                                        // the up must stay free for its tap check.
+                                        event.changes.forEach { change ->
+                                            if (change.changedToDown()) change.consume()
+                                        }
+                                    }
+                                }
+                            }
+                    )
+                }
+                content()
+            }
         }
     }
 }

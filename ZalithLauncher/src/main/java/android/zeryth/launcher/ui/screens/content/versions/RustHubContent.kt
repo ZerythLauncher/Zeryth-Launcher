@@ -72,8 +72,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -95,7 +93,6 @@ import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.ui.AndroidStringText
 import android.zeryth.launcher.ui.androidText
 import android.zeryth.launcher.ui.components.AnimatedDirection
-import android.zeryth.launcher.ui.components.CardTitleLayout
 import android.zeryth.launcher.ui.components.CheckChip
 import android.zeryth.launcher.ui.components.OwnOutlinedTextField
 import android.zeryth.launcher.ui.components.ScalingActionButton
@@ -110,7 +107,6 @@ import android.zeryth.launcher.ui.screens.content.settings.layouts.ListSettingsC
 import android.zeryth.launcher.ui.screens.content.settings.layouts.SettingsCard
 import android.zeryth.launcher.ui.screens.content.settings.layouts.SettingsCardColumn
 import android.zeryth.launcher.ui.screens.content.settings.layouts.SwitchSettingsCard
-import android.zeryth.launcher.ui.screens.content.versions.layouts.VersionChunkBackground
 import android.zeryth.launcher.ui.screens.game.elements.formatRecorderElapsed
 import android.zeryth.launcher.ui.theme.cardColor
 import android.zeryth.launcher.ui.theme.onCardColor
@@ -237,6 +233,9 @@ fun RustHubContent(
 
     val tick = touchTick
     val cfgTick = configTick
+    // Java GameMenuSubscreen card tokens: cardColor(false) + onCardColor().
+    val menuItemColor = cardColor(false)
+    val menuItemContentColor = onCardColor()
 
     // Vanilla hub shell (DualMenuSubscreen + tab row + pager); the Rust
     // options are hosted in the same Menu* primitives the Java game uses.
@@ -298,6 +297,8 @@ fun RustHubContent(
                             // Overview: scheme, layout tools, presets, quick keys.
                             0 -> {
                                 MenuListLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_settings_control_style),
                                     items = listOf("mcpe", "zalith"),
                                     currentItem = controlScheme,
@@ -321,37 +322,53 @@ fun RustHubContent(
                                     }
                                 )
                                 MenuTextButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_customize),
                                     enabled = engineControlsEnabled,
                                     onClick = onCustomize
                                 )
                                 MenuTextButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_send_custom),
                                     onClick = { showCustomPicker = true }
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_keyboard_button),
                                     switch = touchBool("keyboard_button", false),
                                     onSwitch = { v -> putTouch { put("keyboard_button", v) } },
                                     enabled = engineControlsEnabled
                                 )
                                 MenuTextButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = "F1",
                                     onClick = { StarlingActivity.sendCustomInput("key.keyboard.f1") }
                                 )
                                 MenuTextButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = "F3",
                                     onClick = { StarlingActivity.sendCustomInput("key.keyboard.f3") }
                                 )
                                 MenuTextButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = "F5",
                                     onClick = { StarlingActivity.sendCustomInput("key.keyboard.f5") }
                                 )
                                 MenuTextButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_quick_keys) + " · Inv",
                                     onClick = { StarlingActivity.sendCustomInput("action:key.inventory") }
                                 )
                                 MenuTextButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_quick_keys) + " · Chat",
                                     onClick = { StarlingActivity.sendCustomInput("action:key.chat") }
                                 )
@@ -369,6 +386,8 @@ fun RustHubContent(
                             // Mouse + look sensitivities.
                             1 -> {
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_settings_sensitivity),
                                     value = optInt("mouseSensitivity", 50).coerceIn(0, 100),
                                     valueRange = 0f..100f,
@@ -381,17 +400,23 @@ fun RustHubContent(
                                     }
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_controls_invert_y),
                                     switch = touchBool("invert_y", false),
                                     onSwitch = { v -> putTouch { put("invert_y", v) } }
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_virtual_mouse),
                                     switch = touchBool("virtual_mouse_enabled", false),
                                     onSwitch = { v -> putTouch { put("virtual_mouse_enabled", v) } },
                                     enabled = engineControlsEnabled
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_settings_touch_sensitivity),
                                     value = (touchDouble("sensitivity", 1.0) * 100)
                                         .toInt().coerceIn(0, 200),
@@ -403,6 +428,8 @@ fun RustHubContent(
                                     }
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_hub_sensitivity_h),
                                     value = (touchDouble("sensitivity_horizontal", 1.0) * 100)
                                         .toInt().coerceIn(0, 200),
@@ -416,6 +443,8 @@ fun RustHubContent(
                                     }
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_hub_sensitivity_v),
                                     value = (touchDouble("sensitivity_vertical", 1.0) * 100)
                                         .toInt().coerceIn(0, 200),
@@ -429,6 +458,8 @@ fun RustHubContent(
                                     }
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_hub_vm_sensitivity),
                                     value = (touchDouble("virtual_mouse_sensitivity", 1.0) * 100)
                                         .toInt().coerceIn(0, 200),
@@ -443,6 +474,8 @@ fun RustHubContent(
                                     }
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_hub_pointer_size),
                                     value = (touchDouble("virtual_mouse_pointer_scale", 1.0) * 100)
                                         .toInt().coerceIn(50, 200),
@@ -461,6 +494,8 @@ fun RustHubContent(
                                 // They only drive our panel mouse under ZL2.
                                 val javaMouseEnabled = !engineControlsEnabled
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.settings_control_mouse_hide_title),
                                     switch = ControlSettings.hideMouse.state,
                                     onSwitch = { ControlSettings.hideMouse.save(it) },
@@ -469,6 +504,8 @@ fun RustHubContent(
                                         MouseControlMode.CLICK
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.settings_control_mouse_enable_click_title),
                                     switch = ControlSettings.enableMouseClick.state,
                                     onSwitch = { ControlSettings.enableMouseClick.save(it) },
@@ -477,6 +514,8 @@ fun RustHubContent(
                                         MouseControlMode.SLIDE
                                 )
                                 MenuListLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.settings_control_mouse_control_mode_title),
                                     items = MouseControlMode.entries,
                                     currentItem = ControlSettings.mouseControlMode.state,
@@ -485,6 +524,8 @@ fun RustHubContent(
                                     enabled = javaMouseEnabled
                                 )
                                 MenuListLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.settings_control_mouse_block_touch_title),
                                     items = MouseTouchBlockMode.entries,
                                     currentItem = ControlSettings.mouseTouchBlockMode.state,
@@ -493,6 +534,8 @@ fun RustHubContent(
                                     enabled = javaMouseEnabled
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.settings_control_mouse_size_title),
                                     value = ControlSettings.mouseSize.state,
                                     valueRange = ControlSettings.mouseSize.floatRange,
@@ -502,6 +545,8 @@ fun RustHubContent(
                                     onValueChangeFinished = { ControlSettings.mouseSize.save(it) }
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.settings_control_mouse_sensitivity_title),
                                     value = ControlSettings.cursorSensitivity.state,
                                     valueRange = ControlSettings.cursorSensitivity.floatRange,
@@ -511,6 +556,8 @@ fun RustHubContent(
                                     onValueChangeFinished = { ControlSettings.cursorSensitivity.save(it) }
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.settings_control_mouse_capture_sensitivity_title),
                                     value = ControlSettings.mouseCaptureSensitivity.state,
                                     valueRange = ControlSettings.mouseCaptureSensitivity.floatRange,
@@ -520,6 +567,8 @@ fun RustHubContent(
                                     onValueChangeFinished = { ControlSettings.mouseCaptureSensitivity.save(it) }
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.settings_control_mouse_long_press_delay_title),
                                     value = ControlSettings.mouseLongPressDelay.state,
                                     valueRange = ControlSettings.mouseLongPressDelay.floatRange,
@@ -531,12 +580,16 @@ fun RustHubContent(
                                 // Gesture actions of the panel mouse layer;
                                 // they only exist under ZL2.
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.settings_control_gesture_control_title),
                                     switch = ControlSettings.gestureControl.state,
                                     onSwitch = { ControlSettings.gestureControl.save(it) },
                                     enabled = !engineControlsEnabled
                                 )
                                 MenuListLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.settings_control_gesture_tap_action_title),
                                     items = GestureActionType.entries,
                                     currentItem = ControlSettings.gestureTapMouseAction.state,
@@ -546,6 +599,8 @@ fun RustHubContent(
                                         ControlSettings.gestureControl.state
                                 )
                                 MenuListLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.settings_control_gesture_long_press_action_title),
                                     items = GestureActionType.entries,
                                     currentItem = ControlSettings.gestureLongPressMouseAction.state,
@@ -558,12 +613,16 @@ fun RustHubContent(
                             // Touch controls: layout, HUD and button set.
                             2 -> {
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_settings_split_controls),
                                     switch = touchBool("split_controls", false),
                                     onSwitch = { v -> putTouch { put("split_controls", v) } },
                                     enabled = engineControlsEnabled
                                 )
                                 MenuListLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_hub_movement_mode),
                                     items = listOf("crosshair", "tap", "dpad"),
                                     currentItem = touchString("mode", "crosshair"),
@@ -578,6 +637,8 @@ fun RustHubContent(
                                     enabled = engineControlsEnabled
                                 )
                                 MenuListLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_settings_joystick_zone),
                                     items = listOf(
                                         "follow-finger", "mid-bottom-left",
@@ -604,46 +665,62 @@ fun RustHubContent(
                                     enabled = engineControlsEnabled
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_settings_left_handed),
                                     switch = touchBool("left_handed", false),
                                     onSwitch = { v -> putTouch { put("left_handed", v) } },
                                     enabled = engineControlsEnabled
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_controls_toggle_sprint),
                                     switch = touchBool("toggle_sprint", false),
                                     onSwitch = { v -> putTouch { put("toggle_sprint", v) } },
                                     enabled = engineControlsEnabled
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_settings_inventory_controls),
                                     switch = touchBool("inventory_controls", false),
                                     onSwitch = { v -> putTouch { put("inventory_controls", v) } },
                                     enabled = engineControlsEnabled
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_controls_auto_jump),
                                     switch = optBool("autoJump", false),
                                     onSwitch = { putOption("autoJump", it.toString()) }
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_settings_control_hub),
                                     switch = touchBool("show_control_hub", true),
                                     onSwitch = { v -> putTouch { put("show_control_hub", v) } },
                                     enabled = engineControlsEnabled
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_attack_look),
                                     switch = touchBool("attack_button_look", false),
                                     onSwitch = { v -> putTouch { put("attack_button_look", v) } },
                                     enabled = engineControlsEnabled
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_crosshair_gestures),
                                     switch = touchBool("crosshair_gestures", false),
                                     onSwitch = { v -> putTouch { put("crosshair_gestures", v) } }
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_settings_hud_scale),
                                     value = (touchDouble("button_scale", 1.0) * 100)
                                         .toInt().coerceIn(50, 200),
@@ -658,6 +735,8 @@ fun RustHubContent(
                                     }
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_hub_circle_size),
                                     value = touchDouble("circle_size", 32.0).toInt().coerceIn(16, 64),
                                     valueRange = 16f..64f,
@@ -676,6 +755,8 @@ fun RustHubContent(
                                     Triple("contextual_interact", R.string.rust_hub_contextual, touchBool("contextual_interact", false))
                                 ).forEach { (key, label, checked) ->
                                     MenuSwitchButton(
+                                        color = menuItemColor,
+                                        contentColor = menuItemContentColor,
                                         text = stringResource(label),
                                         switch = checked,
                                         onSwitch = { v -> putTouch { put(key, v) } },
@@ -683,6 +764,8 @@ fun RustHubContent(
                                     )
                                 }
                                 MenuTextButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_visibility_preset),
                                     enabled = engineControlsEnabled,
                                     onClick = {
@@ -696,24 +779,32 @@ fun RustHubContent(
                                     }
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_avoid_cutout),
                                     switch = touchBool("avoid_cutout", true),
                                     onSwitch = { v -> putTouch { put("avoid_cutout", v) } },
                                     enabled = engineControlsEnabled
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_dynamic_joystick),
                                     switch = touchBool("dynamic_joystick", false),
                                     onSwitch = { v -> putTouch { put("dynamic_joystick", v) } },
                                     enabled = engineControlsEnabled
                                 )
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_snap_grid),
                                     switch = touchBool("snap_to_grid", false),
                                     onSwitch = { v -> putTouch { put("snap_to_grid", v) } },
                                     enabled = engineControlsEnabled
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_hub_margin_x),
                                     value = (touchDouble("horizontal_margin", 0.0) * 100)
                                         .toInt().coerceIn(0, 50),
@@ -728,6 +819,8 @@ fun RustHubContent(
                                     }
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_hub_margin_y),
                                     value = (touchDouble("vertical_margin", 0.0) * 100)
                                         .toInt().coerceIn(0, 50),
@@ -745,11 +838,15 @@ fun RustHubContent(
                             // Gyroscope.
                             else -> {
                                 MenuSwitchButton(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_gyroscope),
                                     switch = touchBool("gyroscope", false),
                                     onSwitch = { v -> putTouch { put("gyroscope", v) } }
                                 )
                                 MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
                                     title = stringResource(R.string.rust_hub_gyro_sensitivity),
                                     value = (touchDouble("gyro_sensitivity", 1.0) * 100)
                                         .toInt().coerceIn(0, 200),
@@ -776,98 +873,179 @@ fun RustHubContent(
             )
         },
         rightMenuContent = {
-            Column(
+            val listState = rememberLazyListState()
+            LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(all = 8.dp),
+                    .weight(1f)
+                    .lazyScrollWithBar(listState),
+                state = listState,
+                contentPadding = PaddingValues(all = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                MenuSliderLayout(
-                    title = stringResource(R.string.rust_settings_resolution_scale),
-                    value = (graphics["resolutionScale"]?.toIntOrNull() ?: 100)
-                        .coerceIn(25, 200),
-                    valueRange = 25f..200f,
-                    suffix = "%",
-                    onValueChange = { v -> putGraphics("resolutionScale", v.toString()) },
-                    onValueChangeFinished = { v ->
-                        putGraphics("resolutionScale", v.toString())
-                    }
-                )
-                MenuTextButton(
-                    text = stringResource(R.string.rust_hub_force_kill),
-                    onClick = { forceCloseState = ForceCloseOperation.Show }
-                )
-                MenuTextButton(
-                    text = stringResource(R.string.rust_hub_open_logs),
-                    onClick = {
-                        val logs = PathManager.getLauncherLogsDir(context)
-                        android.zeryth.launcher.filemanager.FileManagerLauncher.launch(
-                            context = context,
-                            rootPath = logs.absolutePath,
-                            currentPath = logs.absolutePath
-                        )
-                    }
-                )
-                MenuSwitchButton(
-                    text = stringResource(R.string.rust_hub_pause_background),
-                    switch = optBool("pauseOnLostFocus", false),
-                    onSwitch = { putOption("pauseOnLostFocus", it.toString()) }
-                )
-                MenuSwitchButton(
-                    text = stringResource(R.string.rust_hub_game_animations),
-                    switch = if (launcherConfig.has("disable_game_animations")) {
-                        launcherConfig.optBoolean("disable_game_animations", false)
-                    } else {
-                        false
-                    },
-                    onSwitch = { v -> putConfig { put("disable_game_animations", v) } }
-                )
-                MenuSwitchButton(
-                    text = stringResource(R.string.rust_hub_vibrate),
-                    switch = touchBool("vibrate", true),
-                    onSwitch = { v -> putTouch { put("vibrate", v) } },
-                    enabled = engineControlsEnabled
-                )
-                MenuSwitchButton(
-                    text = stringResource(R.string.rust_hub_ui_vibrate),
-                    switch = touchBool("ui_vibrate", false),
-                    onSwitch = { v -> putTouch { put("ui_vibrate", v) } }
-                )
-                MenuSwitchButton(
-                    text = stringResource(R.string.game_menu_option_show_menu),
-                    switch = GameUiSettings.showMenuBall.state,
-                    onSwitch = { GameUiSettings.showMenuBall.save(it) }
-                )
-                MenuSliderLayout(
-                    title = stringResource(R.string.game_menu_option_menu_ball_opacity),
-                    value = GameUiSettings.menuBallOpacity.state,
-                    valueRange = GameUiSettings.menuBallOpacity.floatRange,
-                    suffix = "%",
-                    enabled = GameUiSettings.showMenuBall.state,
-                    onValueChange = { GameUiSettings.menuBallOpacity.updateState(it) },
-                    onValueChangeFinished = { GameUiSettings.menuBallOpacity.save(it) }
-                )
-                MenuSwitchButton(
-                    text = stringResource(R.string.game_menu_option_switch_fps),
-                    switch = GameUiSettings.showFPS.state,
-                    onSwitch = { GameUiSettings.showFPS.save(it) },
-                    enabled = GameUiSettings.showMenuBall.state
-                )
-                MenuListLayout(
-                    title = stringResource(R.string.game_menu_option_fps_display_mode),
-                    items = FpsDisplayMode.entries,
-                    currentItem = GameUiSettings.fpsDisplayMode.state,
-                    onItemChange = { GameUiSettings.fpsDisplayMode.save(it) },
-                    getItemText = { stringResource(it.nameRes) },
-                    enabled = GameUiSettings.showMenuBall.state && GameUiSettings.showFPS.state
-                )
-                MenuSwitchButton(
-                    text = stringResource(R.string.game_menu_option_switch_memory),
-                    switch = GameUiSettings.showMemory.state,
-                    onSwitch = { GameUiSettings.showMemory.save(it) },
-                    enabled = GameUiSettings.showMenuBall.state
-                )
+                // A: actions
+                item(key = "force_kill") {
+                    MenuTextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.rust_hub_force_kill),
+                        onClick = { forceCloseState = ForceCloseOperation.Show },
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
+                item(key = "open_logs") {
+                    MenuTextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.rust_hub_open_logs),
+                        onClick = {
+                            val logs = PathManager.getLauncherLogsDir(context)
+                            android.zeryth.launcher.filemanager.FileManagerLauncher.launch(
+                                context = context,
+                                rootPath = logs.absolutePath,
+                                currentPath = logs.absolutePath
+                            )
+                        },
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
+
+                item(key = "separator_actions") {
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                // B: behavior and feedback
+                item(key = "pause_background") {
+                    MenuSwitchButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.rust_hub_pause_background),
+                        switch = optBool("pauseOnLostFocus", false),
+                        onSwitch = { putOption("pauseOnLostFocus", it.toString()) },
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
+                item(key = "game_animations") {
+                    MenuSwitchButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.rust_hub_game_animations),
+                        switch = if (launcherConfig.has("disable_game_animations")) {
+                            launcherConfig.optBoolean("disable_game_animations", false)
+                        } else {
+                            false
+                        },
+                        onSwitch = { v -> putConfig { put("disable_game_animations", v) } },
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
+                item(key = "vibrate") {
+                    MenuSwitchButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.rust_hub_vibrate),
+                        switch = touchBool("vibrate", true),
+                        onSwitch = { v -> putTouch { put("vibrate", v) } },
+                        enabled = engineControlsEnabled,
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
+                item(key = "ui_vibrate") {
+                    MenuSwitchButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.rust_hub_ui_vibrate),
+                        switch = touchBool("ui_vibrate", false),
+                        onSwitch = { v -> putTouch { put("ui_vibrate", v) } },
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
+
+                item(key = "separator_behavior") {
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                // C: menu ball and display
+                item(key = "show_menu_ball") {
+                    MenuSwitchButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.game_menu_option_show_menu),
+                        switch = GameUiSettings.showMenuBall.state,
+                        onSwitch = { GameUiSettings.showMenuBall.save(it) },
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
+                item(key = "menu_ball_opacity") {
+                    MenuSliderLayout(
+                        modifier = Modifier.fillMaxWidth(),
+                        title = stringResource(R.string.game_menu_option_menu_ball_opacity),
+                        value = GameUiSettings.menuBallOpacity.state,
+                        valueRange = GameUiSettings.menuBallOpacity.floatRange,
+                        suffix = "%",
+                        enabled = GameUiSettings.showMenuBall.state,
+                        onValueChange = { GameUiSettings.menuBallOpacity.updateState(it) },
+                        onValueChangeFinished = { GameUiSettings.menuBallOpacity.save(it) },
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
+                item(key = "fps") {
+                    MenuSwitchButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.game_menu_option_switch_fps),
+                        switch = GameUiSettings.showFPS.state,
+                        onSwitch = { GameUiSettings.showFPS.save(it) },
+                        enabled = GameUiSettings.showMenuBall.state,
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
+                item(key = "fps_display_mode") {
+                    MenuListLayout(
+                        modifier = Modifier.fillMaxWidth(),
+                        title = stringResource(R.string.game_menu_option_fps_display_mode),
+                        items = FpsDisplayMode.entries,
+                        currentItem = GameUiSettings.fpsDisplayMode.state,
+                        onItemChange = { GameUiSettings.fpsDisplayMode.save(it) },
+                        getItemText = { stringResource(it.nameRes) },
+                        enabled = GameUiSettings.showMenuBall.state && GameUiSettings.showFPS.state,
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
+                item(key = "memory") {
+                    MenuSwitchButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.game_menu_option_switch_memory),
+                        switch = GameUiSettings.showMemory.state,
+                        onSwitch = { GameUiSettings.showMemory.save(it) },
+                        enabled = GameUiSettings.showMenuBall.state,
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
+
+                item(key = "separator_display") {
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                // D: resolution
+                item(key = "resolution_scale") {
+                    MenuSliderLayout(
+                        modifier = Modifier.fillMaxWidth(),
+                        title = stringResource(R.string.rust_settings_resolution_scale),
+                        value = (graphics["resolutionScale"]?.toIntOrNull() ?: 100)
+                            .coerceIn(25, 200),
+                        valueRange = 25f..200f,
+                        suffix = "%",
+                        onValueChange = { v -> putGraphics("resolutionScale", v.toString()) },
+                        onValueChangeFinished = { v ->
+                            putGraphics("resolutionScale", v.toString())
+                        },
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
             }
         }
     )
@@ -1044,7 +1222,7 @@ private fun HubPresetsSection(
         RustContentStore.listHubPresets(gameHome, style)
     }
     val activeId = RustContentStore.activeHubPresetId(touch, style)
-    val hubCardContainerColor = hubCardColor()
+    val hubCardContainerColor = cardColor(false)
 
     Text(
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1900,21 +2078,6 @@ private val HUB_TABS = listOf(
 )
 
 private val HUB_CARD_PADDING = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-
-/**
- * Card color lighter than the container's surfaceBright (darker in light
- * themes) so joined groups stay distinct from the container without
- * matching it.
- */
-@Composable
-private fun hubCardColor(): Color {
-    val base = MaterialTheme.colorScheme.surfaceBright
-    return if (base.luminance() > 0.5f) {
-        lerp(base, Color.Black, 0.08f)
-    } else {
-        lerp(base, Color.White, 0.16f)
-    }
-}
 
 @Composable
 private fun HubSwitchCard(
