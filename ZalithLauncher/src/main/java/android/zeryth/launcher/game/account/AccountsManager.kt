@@ -223,7 +223,7 @@ object AccountsManager {
                             otherBaseUrl = "https://authserver.ely.by",
                             otherAccount = engine.name,
                             otherPassword = "",
-                            accountType = "Ely.by"
+                            accountType = AccountType.Auth("Ely.by")
                         )
                     } else {
                         Account(
@@ -233,7 +233,7 @@ object AccountsManager {
                             refreshToken = engine.refreshToken,
                             expiresAt = engine.expiresAtMs,
                             xUid = engine.xuid,
-                            accountType = AccountType.MICROSOFT.tag
+                            accountType = AccountType.Microsoft
                         )
                     }
                     accountDao.saveAccount(account)
