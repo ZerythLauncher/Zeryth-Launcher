@@ -18,7 +18,7 @@
 
 package android.zeryth.launcher.game.account.offline
 
-import android.zeryth.launcher.game.account.wardrobe.SkinModelType
+import android.zeryth.launcher.game.account.wardrobe.skin.SkinModelType
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 

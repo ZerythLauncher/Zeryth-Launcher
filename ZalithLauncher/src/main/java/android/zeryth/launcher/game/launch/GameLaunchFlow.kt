@@ -28,6 +28,7 @@ import android.zeryth.launcher.coroutine.buildPhase
 import android.zeryth.launcher.game.account.Account
 import android.zeryth.launcher.game.account.AccountsManager
 import android.zeryth.launcher.game.account.auth_server.AuthServerHelper
+import android.zeryth.launcher.game.account.authServerName
 import android.zeryth.launcher.game.account.isLocalAccount
 import android.zeryth.launcher.game.account.isMicrosoftAccount
 import android.zeryth.launcher.game.account.isReloginRequired
@@ -340,7 +341,7 @@ class GameLaunchFlow(scope: CoroutineScope) {
         task.updateMessage(androidText(R.string.account_logging_in, account.username))
         val helper = AuthServerHelper(
             baseUrl = account.otherBaseUrl!!,
-            serverName = account.accountType!!,
+            serverName = account.authServerName!!,
             email = account.otherAccount!!,
             password = account.otherPassword!!
         )

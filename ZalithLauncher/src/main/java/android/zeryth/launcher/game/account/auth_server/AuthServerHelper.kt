@@ -24,6 +24,7 @@ import android.zeryth.launcher.coroutine.Task
 import android.zeryth.launcher.coroutine.TaskSystem
 import android.zeryth.launcher.game.account.Account
 import android.zeryth.launcher.game.account.AccountLoginException
+import android.zeryth.launcher.game.account.AccountType
 import android.zeryth.launcher.game.account.AccountsManager
 import android.zeryth.launcher.game.account.LoginError
 import android.zeryth.launcher.game.account.LoginStage
@@ -106,7 +107,7 @@ class AuthServerHelper(
             this.otherBaseUrl = baseUrl
             this.otherAccount = email
             this.otherPassword = password
-            this.accountType = serverName
+            this.accountType = AccountType.Auth(serverName)
             this.username = userName
             this.profileId = profileId
         }
@@ -157,7 +158,7 @@ class AuthServerHelper(
      * 从账号管理中查找同一个配置Id的账号（当前账号类型）
      */
     private fun loadFromProfileID(profileId: String): Account {
-        return AccountsManager.loadFromProfileID(profileId, serverName) ?: Account()
+        return AccountsManager.loadFromProfileID(profileId, AccountType.Auth(serverName)) ?: Account()
     }
 
     /**

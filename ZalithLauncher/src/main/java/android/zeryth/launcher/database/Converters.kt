@@ -19,7 +19,10 @@
 package android.zeryth.launcher.database
 
 import androidx.room.TypeConverter
-import android.zeryth.launcher.game.account.wardrobe.SkinModelType
+import android.zeryth.launcher.game.account.AccountType
+import android.zeryth.launcher.game.account.wardrobe.skin.SkinModelType
+
+private const val AUTH_TYPE_PREFIX = "auth:"
 
 class Converters {
     @TypeConverter
@@ -28,4 +31,20 @@ class Converters {
     @TypeConverter
     fun toSkinModelType(value: String): SkinModelType =
         enumValueOf(value)
+
+    @TypeConverter
+    fun fromAccountType(type: AccountType?): String? = when (type) {
+        null -> null
+        AccountType.Microsoft, AccountType.Local -> type.tag
+        is AccountType.Auth -> "$AUTH_TYPE_PREFIX${type.serverName}"
+    }
+
+    @TypeConverter
+    fun toAccountType(value: String?): AccountType? = when {
+        value == null -> null
+        value == AccountType.Microsoft.tag -> AccountType.Microsoft
+        value == AccountType.Local.tag -> AccountType.Local
+        value.startsWith(AUTH_TYPE_PREFIX) -> AccountType.Auth(value.removePrefix(AUTH_TYPE_PREFIX))
+        else -> error("Unknown account type value: $value")
+    }
 }

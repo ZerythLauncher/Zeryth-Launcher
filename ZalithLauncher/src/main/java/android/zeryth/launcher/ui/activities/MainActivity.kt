@@ -51,7 +51,6 @@ import android.zeryth.launcher.game.control.ControlManager
 import android.zeryth.launcher.game.path.getVersionsHome
 import android.zeryth.launcher.game.plugin.PluginLoader
 import android.zeryth.launcher.game.renderer.Renderers
-import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionsManager
 import android.zeryth.launcher.notification.NotificationManager
 import android.zeryth.launcher.path.PathManager
@@ -63,6 +62,7 @@ import android.zeryth.launcher.ui.androidText
 import android.zeryth.launcher.ui.base.BaseAppCompatActivity
 import android.zeryth.launcher.ui.base.ObserveFullScreenSetting
 import android.zeryth.launcher.ui.buildAppendedText
+import android.zeryth.launcher.ui.components.LocalFileRevisions
 import android.zeryth.launcher.ui.components.SimpleAlertDialog
 import android.zeryth.launcher.ui.guide.GuideKeys
 import android.zeryth.launcher.ui.guide.GuideProgress
@@ -91,7 +91,6 @@ import android.zeryth.launcher.utils.compareLangTag
 import android.zeryth.launcher.utils.copyText
 import android.zeryth.launcher.utils.device.VulkanCheckRequest
 import android.zeryth.launcher.utils.festival.getTodayFestivals
-import android.zeryth.launcher.ui.components.LocalFileRevisions
 import android.zeryth.launcher.utils.file.shareFile
 import android.zeryth.launcher.utils.isChinese
 import android.zeryth.launcher.utils.logging.Logger
@@ -117,13 +116,13 @@ import android.zeryth.launcher.viewmodel.SponsorsDialog
 import android.zeryth.launcher.viewmodel.SponsorsViewModel
 import android.zeryth.launcher.viewmodel.VulkanCheckerViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.Locale
 
 private const val TAG = "MainActivity"
 
@@ -383,7 +382,8 @@ class MainActivity : BaseAppCompatActivity() {
                         },
                         toAccountManageScreen = { menu ->
                             screenBackStackModel.mainScreen.navigateTo(
-                                screenKey = NormalNavKey.AccountManager(menu)
+                                screenKey = NestedNavKey.AccountManager(menu),
+                                useClassEquality = true
                             )
                         },
                         toVersionManageScreen = {

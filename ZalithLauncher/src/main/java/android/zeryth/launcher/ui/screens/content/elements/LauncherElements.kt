@@ -60,6 +60,7 @@ import android.zeryth.launcher.coroutine.TaskSystem
 import android.zeryth.launcher.game.account.Account
 import android.zeryth.launcher.game.account.AccountsManager
 import android.zeryth.launcher.game.account.accountErrorText
+import android.zeryth.launcher.game.account.authServerName
 import android.zeryth.launcher.game.account.auth_server.AuthServerHelper
 import android.zeryth.launcher.game.account.isMicrosoftAccount
 import android.zeryth.launcher.game.account.microsoftLogin
@@ -385,7 +386,7 @@ fun LaunchGameOperation(
                         launchGameViewModel.updateOperation(operation.copy(logging = true, error = null))
                         AuthServerHelper(
                             baseUrl = operation.account.otherBaseUrl!!,
-                            serverName = operation.account.accountType!!,
+                            serverName = operation.account.authServerName!!,
                             email = operation.account.otherAccount!!,
                             password = password,
                             onSuccess = { acc, _ ->
