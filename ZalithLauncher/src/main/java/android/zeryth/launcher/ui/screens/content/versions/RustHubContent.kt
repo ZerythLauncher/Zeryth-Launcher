@@ -3,7 +3,6 @@ package android.zeryth.launcher.ui.screens.content.versions
 import android.widget.Toast
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -83,9 +82,6 @@ import android.zeryth.launcher.R
 import io.github.juanluci.starling.StarlingActivity
 import android.zeryth.launcher.game.recorder.GameRecorder
 import android.zeryth.launcher.game.recorder.RecorderAudioMode
-import android.zeryth.launcher.game.recorder.RecorderFrameRate
-import android.zeryth.launcher.game.recorder.RecorderQuality
-import android.zeryth.launcher.game.recorder.RecorderResolution
 import android.zeryth.launcher.game.recorder.RecorderSettings
 import android.zeryth.launcher.game.recorder.RecordingState
 import android.zeryth.launcher.game.rustengine.RustContentStore
@@ -93,8 +89,8 @@ import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.ui.AndroidStringText
 import android.zeryth.launcher.ui.androidText
 import android.zeryth.launcher.ui.components.AnimatedDirection
-import android.zeryth.launcher.ui.components.CheckChip
 import android.zeryth.launcher.ui.components.OwnOutlinedTextField
+import android.zeryth.launcher.ui.components.RecorderSettingsCard
 import android.zeryth.launcher.ui.components.ScalingActionButton
 import android.zeryth.launcher.ui.components.SimpleTextInputField
 import android.zeryth.launcher.ui.components.animated
@@ -909,6 +905,21 @@ fun RustHubContent(
                     )
                 }
 
+                item(key = "screen_recorder") {
+                    MenuTextButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = stringResource(R.string.recorder_menu_title),
+                        onClick = {
+                            // Mirrors Java: switch the left hub pager to the
+                            // recorder tab (last HUB_TABS entry); the menu
+                            // stays open.
+                            tab = HUB_TABS.lastIndex
+                        },
+                        color = menuItemColor,
+                        contentColor = menuItemContentColor,
+                    )
+                }
+
                 item(key = "separator_actions") {
                     Spacer(modifier = Modifier.height(8.dp))
                 }
@@ -1499,37 +1510,6 @@ private fun HubPresetsSection(
     }
 }
 
-private val RecorderResolution.labelRes: Int
-    get() = when (this) {
-        RecorderResolution.NATIVE -> R.string.recorder_resolution_native
-        RecorderResolution.P720 -> R.string.recorder_resolution_720p
-        RecorderResolution.P1080 -> R.string.recorder_resolution_1080p
-        RecorderResolution.P1440 -> R.string.recorder_resolution_1440p
-    }
-
-private val RecorderFrameRate.labelRes: Int
-    get() = when (this) {
-        RecorderFrameRate.FPS_24 -> R.string.recorder_fps_24
-        RecorderFrameRate.FPS_30 -> R.string.recorder_fps_30
-        RecorderFrameRate.FPS_60 -> R.string.recorder_fps_60
-    }
-
-private val RecorderQuality.labelRes: Int
-    get() = when (this) {
-        RecorderQuality.LOW -> R.string.recorder_quality_low
-        RecorderQuality.MEDIUM -> R.string.recorder_quality_medium
-        RecorderQuality.HIGH -> R.string.recorder_quality_high
-        RecorderQuality.CUSTOM -> R.string.recorder_quality_custom
-    }
-
-private val RecorderAudioMode.labelRes: Int
-    get() = when (this) {
-        RecorderAudioMode.NONE -> R.string.recorder_audio_none
-        RecorderAudioMode.GAME -> R.string.recorder_audio_game
-        RecorderAudioMode.GAME_MIC -> R.string.recorder_audio_game_mic
-        RecorderAudioMode.MIC -> R.string.recorder_audio_mic
-    }
-
 /** True while a session is being prepared or is running. */
 private fun RecordingState.isRecorderBusy(): Boolean = when (this) {
     RecordingState.Idle, is RecordingState.Error -> false
@@ -1601,7 +1581,6 @@ private fun HubRecorderSection(
     var prefix by remember { mutableStateOf(RecorderSettings.filenamePrefix) }
 
     val sdkSupported = Build.VERSION.SDK_INT >= 34
-    val sdkSupportsGameAudio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
     val settingsEnabled = !state.isRecorderBusy()
     // Preserves the existing Rust gates: stop/mic only while Recording/Paused,
     // the record icon also while Preparing.
@@ -1774,74 +1753,32 @@ private fun HubRecorderSection(
             )
         }
 
-        // ── video settings ────────────────────────────────────────────────
+        // ── preset settings card ──────────────────────────────────────────
         item {
-            RecorderChoiceGroup(
-                title = stringResource(R.string.recorder_settings_resolution),
-                options = RecorderResolution.entries,
-                selected = resolution,
-                enabled = settingsEnabled,
-                label = { stringResource(it.labelRes) },
-                onSelect = {
+            RecorderSettingsCard(
+                modifier = Modifier.fillMaxWidth(),
+                resolution = resolution,
+                frameRate = frameRate,
+                quality = quality,
+                audioMode = audioMode,
+                onResolutionChange = {
                     resolution = it
                     RecorderSettings.resolution = it
-                }
-            )
-        }
-        item {
-            RecorderChoiceGroup(
-                title = stringResource(R.string.recorder_settings_fps),
-                options = RecorderFrameRate.entries,
-                selected = frameRate,
-                enabled = settingsEnabled,
-                label = { stringResource(it.labelRes) },
-                onSelect = {
+                },
+                onFrameRateChange = {
                     frameRate = it
                     RecorderSettings.frameRate = it
-                }
-            )
-        }
-        item {
-            RecorderChoiceGroup(
-                title = stringResource(R.string.recorder_settings_quality),
-                options = listOf(RecorderQuality.LOW, RecorderQuality.MEDIUM, RecorderQuality.HIGH),
-                selected = quality,
-                enabled = settingsEnabled,
-                label = { stringResource(it.labelRes) },
-                onSelect = {
+                },
+                onQualityChange = {
                     quality = it
                     RecorderSettings.quality = it
-                }
+                },
+                onAudioModeChange = {
+                    audioMode = it
+                    RecorderSettings.audioMode = it
+                },
+                enabled = settingsEnabled
             )
-        }
-
-        // ── audio settings ───────────────────────────────────────────────
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                RecorderChoiceGroup(
-                    title = stringResource(R.string.recorder_settings_audio),
-                    options = RecorderAudioMode.entries,
-                    selected = audioMode,
-                    enabled = settingsEnabled,
-                    isOptionEnabled = { option ->
-                        sdkSupportsGameAudio ||
-                            (option != RecorderAudioMode.GAME && option != RecorderAudioMode.GAME_MIC)
-                    },
-                    label = { stringResource(it.labelRes) },
-                    onSelect = {
-                        audioMode = it
-                        RecorderSettings.audioMode = it
-                    }
-                )
-                if (!sdkSupportsGameAudio) {
-                    Text(
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        text = stringResource(R.string.recorder_game_audio_unsupported),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
         }
         if (audioMode != RecorderAudioMode.NONE) {
             item {
@@ -1932,49 +1869,6 @@ private fun HubRecorderSection(
                     Toast.makeText(context, text.toAndroidString(context), duration).show()
                 }
             )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun <T> RecorderChoiceGroup(
-    title: String,
-    options: List<T>,
-    selected: T,
-    enabled: Boolean,
-    onSelect: (T) -> Unit,
-    label: @Composable (T) -> String,
-    isOptionEnabled: (T) -> Boolean = { true },
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            modifier = Modifier
-                .padding(horizontal = 8.dp)
-                .alpha(if (enabled) 1f else DisabledAlpha),
-            text = title,
-            style = MaterialTheme.typography.titleSmall
-        )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            options.forEach { option ->
-                CheckChip(
-                    selected = option == selected,
-                    onClick = { onSelect(option) },
-                    enabled = enabled && isOptionEnabled(option),
-                    label = {
-                        Text(
-                            text = label(option),
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                )
-            }
         }
     }
 }

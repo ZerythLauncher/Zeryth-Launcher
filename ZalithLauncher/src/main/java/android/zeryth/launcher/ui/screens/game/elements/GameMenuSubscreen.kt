@@ -292,15 +292,6 @@ private fun GameActionContent(
                 modifier = Modifier.fillMaxWidth(),
                 text = stringResource(R.string.recorder_menu_title),
                 onClick = onOpenRecorder,
-                appendLayout = {
-                    Icon(
-                        modifier = Modifier
-                            .padding(end = 16.dp)
-                            .size(18.dp),
-                        painter = painterResource(R.drawable.ic_videocam_outlined),
-                        contentDescription = null
-                    )
-                },
                 color = color,
                 contentColor = contentColor,
             )

@@ -7,6 +7,7 @@ import android.zeryth.launcher.setting.enums.GestureActionType
 import android.zeryth.launcher.setting.enums.MouseControlMode
 import android.zeryth.launcher.setting.enums.toAction
 import android.zeryth.launcher.ui.components.MenuState
+import android.zeryth.launcher.ui.components.RecorderCountdownOverlay
 import android.zeryth.launcher.ui.control.mouse.SwitchableMouseLayout
 import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_SWITCH_IME
 import android.zeryth.launcher.ui.control.event.LAUNCHER_EVENT_TOGGLE_GUI
@@ -22,11 +23,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,12 +40,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -918,29 +914,10 @@ private fun ZalithControls(
         // while visible; tap cancels (no resources exist yet, same as Java).
         val countdown = recorderPhase as? RecorderStartPhase.Countdown
         if (countdown != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable(
-                        indication = null,
-                        interactionSource = remember { MutableInteractionSource() }
-                    ) {
-                        onRecorderCountdownCancel()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = countdown.remaining.toString(),
-                        style = MaterialTheme.typography.displayLarge
-                    )
-                    Text(
-                        text = stringResource(R.string.recorder_countdown_cancel),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
+            RecorderCountdownOverlay(
+                remaining = countdown.remaining,
+                onCancel = onRecorderCountdownCancel
+            )
         }
     }
 }

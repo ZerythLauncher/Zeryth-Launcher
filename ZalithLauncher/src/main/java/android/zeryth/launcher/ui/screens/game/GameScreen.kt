@@ -30,9 +30,6 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -121,6 +118,7 @@ import android.zeryth.launcher.terracotta.Terracotta
 import android.zeryth.launcher.ui.components.BackgroundCard
 import android.zeryth.launcher.ui.components.LittleTextLabel
 import android.zeryth.launcher.ui.components.MenuState
+import android.zeryth.launcher.ui.components.RecorderCountdownOverlay
 import android.zeryth.launcher.ui.AndroidStringText
 import android.zeryth.launcher.ui.activities.EXTRA_OPEN_RECORDINGS
 import android.zeryth.launcher.ui.activities.MainActivity
@@ -1210,31 +1208,14 @@ fun GameScreen(
         // 录制倒计时遮罩：点击取消，此时尚未获取投屏令牌，无需释放任何资源
         val countdownValue = recorderCountdown
         if (countdownValue != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable(
-                        indication = null,
-                        interactionSource = remember { MutableInteractionSource() }
-                    ) {
-                        recorderCountdown = null
-                        pendingProjection = null
-                        pendingRecorderStart = false
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = countdownValue.toString(),
-                        style = MaterialTheme.typography.displayLarge
-                    )
-                    Text(
-                        text = stringResource(R.string.recorder_countdown_cancel),
-                        style = MaterialTheme.typography.labelMedium
-                    )
+            RecorderCountdownOverlay(
+                remaining = countdownValue,
+                onCancel = {
+                    recorderCountdown = null
+                    pendingProjection = null
+                    pendingRecorderStart = false
                 }
-            }
+            )
         }
     }
 
