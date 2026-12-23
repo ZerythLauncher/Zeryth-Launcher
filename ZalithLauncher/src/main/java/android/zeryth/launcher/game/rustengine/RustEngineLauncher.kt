@@ -7,6 +7,9 @@ import android.system.Os
 import android.zeryth.launcher.game.account.Account
 import android.zeryth.launcher.game.account.isLocalAccount
 import android.zeryth.launcher.game.account.isMicrosoftAccount
+import android.zeryth.launcher.game.account.wardrobe.skin.AccountSkinStore
+import android.zeryth.launcher.game.account.wardrobe.skin.SkinModelType
+import android.zeryth.launcher.game.account.wardrobe.skin.WardrobeModel
 import android.zeryth.launcher.game.version.installed.VersionConfig
 import android.zeryth.launcher.utils.logging.Logger
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +19,7 @@ import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.security.KeyStore
+import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -119,17 +123,6 @@ object RustEngineLauncher {
                 }.onFailure {
                     Logger.warning(TAG, "Could not stage native mod build $nativeModBuild", it)
                 }
-            }
-            // Wardrobe: stage sunrise-appearance.json from this instance's
-            // wardrobe selection (the engine's prepare_game contract), since
-            // Zeryth launches straight into the game, past its launcher.
-            runCatching {
-                val key = RustContentStore.resolveWardrobeKey(
-                    privateDir, account?.username ?: "Steve"
-                )
-                RustContentStore.stageAppearance(engineHome, key)
-            }.onFailure {
-                Logger.warning(TAG, "Could not stage wardrobe appearance", it)
             }
             // Strip the engine launcher UI from the launch path: with an
             // owner account (Microsoft/Ely federated into the engine store)
@@ -269,6 +262,28 @@ object RustEngineLauncher {
                 File(privateDir, "launcher-open").delete()
             }.onFailure {
                 Logger.warning(TAG, "Could not stage direct-to-game launch", it)
+            }
+            // Account skin: online accounts with a snapshot URL are staged into
+            // accounts.json (Account.skin) by writeEngineProfile. Local accounts
+            // (and online accounts with no URL snapshot) wear the ZL wardrobe
+            // skin through the engine's per-profile local skin contract:
+            // <profile home>/sunrise-skins.json + <profile home>/skins/.
+            // The engine enters profile_home(): engineHome for profile 0, else
+            // engineHome/profiles/profile-<n> (ha_launcher/catalog.rs profile_home).
+            runCatching {
+                val profile = RustContentStore.readLauncherConfig(engineHome)
+                    .optInt("profile", 0)
+                val profileHome = if (profile == 0) {
+                    engineHome
+                } else {
+                    File(engineHome, "profiles/profile-$profile")
+                }
+                account?.let {
+                    profileHome.mkdirs()
+                    stageAccountSkin(privateDir, profileHome, it)
+                }
+            }.onFailure {
+                Logger.warning(TAG, "Could not stage account skin", it)
             }
             // Recorded for non-Activity callers (the engine's documents
             // provider runs in its own process and cannot see the intent
@@ -439,6 +454,12 @@ object RustEngineLauncher {
         val root = runCatching { JSONObject(indexFile.readText()) }
             .getOrElse { JSONObject() }
         val accounts = root.optJSONArray("accounts") ?: JSONArray()
+        // Engine Account.skin: Option<(String, String)> = [texture URL, "classic"|"slim"]
+        // (starling-account/src/lib.rs Account). Written only when the account's
+        // online wardrobe snapshot provides a URL; an existing entry's skin is
+        // preserved when it does not. Cape is left alone: AccountCapeStore
+        // exposes only resolved bytes/hash, no remote URL.
+        val onlineSkin = onlineSkinEntry(account)
         var replaced = false
         for (i in 0 until accounts.length()) {
             val entry = accounts.optJSONObject(i) ?: continue
@@ -448,6 +469,7 @@ object RustEngineLauncher {
                 entry.put("provider", if (isEly) "ely" else "microsoft")
                 entry.put("uuid", uuid)
                 entry.put("name", account.username)
+                onlineSkin?.let { entry.put("skin", it) }
                 replaced = true
             }
         }
@@ -456,6 +478,7 @@ object RustEngineLauncher {
                 put("provider", if (isEly) "ely" else "microsoft")
                 put("uuid", uuid)
                 put("name", account.username)
+                onlineSkin?.let { put("skin", it) }
             })
         }
         root.put("accounts", accounts)
@@ -467,6 +490,179 @@ object RustEngineLauncher {
             indexPart.delete()
         }
         Logger.info(TAG, "Synced engine account profile: ${account.username}")
+    }
+
+    /**
+     * The account's active online wardrobe skin as the engine's accounts.json
+     * `Account.skin` tuple ([texture URL, "classic"|"slim"]): the URL the engine
+     * downloads for its Microsoft "Account Skin" (accounts::player_skin ->
+     * own_skin.rs account_worn). Null when there is no snapshot or no URL, so
+     * an existing entry is never clobbered.
+     */
+    private fun onlineSkinEntry(account: Account): JSONArray? = runCatching {
+        val config = AccountSkinStore.listOnlineSkins(listOf(account))
+            .firstOrNull { it.owner.uniqueUUID == account.uniqueUUID }
+            ?.entry?.config ?: return@runCatching null
+        val url = config.url
+        if (url.isBlank()) return@runCatching null
+        val model = if (config.model == WardrobeModel.SLIM) "slim" else "classic"
+        JSONArray().put(url).put(model)
+    }.onFailure {
+        Logger.warning(TAG, "Could not read online skin snapshot for ${account.username}", it)
+    }.getOrNull()
+
+    /**
+     * Stages the account's ZL wardrobe skin for a launch where accounts.json
+     * carries no online skin URL (local account, or a snapshot without a URL).
+     * The pinned engine reads local skins per profile from
+     * `<profile home>/sunrise-skins.json`:
+     * `{"<playerKey>": {"wardrobe": {"skin": "<file>", "model": "slim"|"classic"}}}`
+     * (sunrise-client-render/src/own_skin.rs SkinChoice::for_game/read_choice,
+     * read by gameplay own_skin.rs put_on_profile_skin -> own_skin_sprite), and
+     * loads `<file>` from `<profile home>/skins/`. The stable per-account file
+     * name is overwritten in place, and only the `wardrobe` key of this profile
+     * is touched, preserving other profiles/fields. When an online URL exists
+     * any earlier ZL fallback entry/file is removed so it cannot mask the
+     * account skin (own_skin_sprite takes precedence over account_worn).
+     */
+    private fun stageAccountSkin(privateDir: File, profileHome: File, account: Account) {
+        val fileName = zlSkinFileName(account)
+        // The engine reads the entry under player_key() (or "" without one);
+        // also clear any stale entry under the legacy resolveWardrobeKey key
+        // (offline:<lowercase-name>) left by earlier staging.
+        val legacyKey = RustContentStore.resolveWardrobeKey(
+            privateDir, account.username.ifBlank { "Steve" }
+        )
+        val key = enginePlayerKey(privateDir)
+        val cleanupKeys = listOf(key, legacyKey).distinct()
+        val onlineUrl = runCatching {
+            AccountSkinStore.listOnlineSkins(listOf(account))
+                .firstOrNull { it.owner.uniqueUUID == account.uniqueUUID }
+                ?.entry?.config?.url?.isNotBlank() == true
+        }.onFailure {
+            Logger.warning(TAG, "Could not read online skin snapshot for ${account.username}", it)
+        }.getOrDefault(false)
+        if (onlineUrl) {
+            runCatching { removeStagedAccountSkin(profileHome, fileName, cleanupKeys) }
+                .onFailure { Logger.warning(TAG, "Could not clear staged account skin", it) }
+            return
+        }
+        val skin = runCatching { AccountSkinStore.currentSkin(account) }
+            .onFailure {
+                Logger.warning(TAG, "Could not resolve wardrobe skin for ${account.username}", it)
+            }
+            .getOrNull()
+        if (skin == null || skin.bytes.isEmpty()) {
+            runCatching { removeStagedAccountSkin(profileHome, fileName, cleanupKeys) }
+                .onFailure { Logger.warning(TAG, "Could not clear staged account skin", it) }
+            return
+        }
+        val model = if (skin.model == SkinModelType.ALEX) "slim" else "classic"
+        val skinsDir = File(profileHome, RustContentStore.SKINS_DIR).apply { mkdirs() }
+        val target = File(skinsDir, fileName)
+        val imagePart = File(skinsDir, "$fileName.part")
+        imagePart.writeBytes(skin.bytes)
+        if (!imagePart.renameTo(target)) {
+            imagePart.copyTo(target, overwrite = true)
+            imagePart.delete()
+        }
+        val profiles = File(profileHome, RustContentStore.SKINS_PROFILES_FILE)
+        val root = runCatching { JSONObject(profiles.readText()) }.getOrElse { JSONObject() }
+        val entry = root.optJSONObject(key) ?: JSONObject().also { root.put(key, it) }
+        val wardrobe = entry.optJSONObject("wardrobe") ?: JSONObject()
+        wardrobe.put("skin", fileName)
+        wardrobe.put("model", model)
+        entry.put("wardrobe", wardrobe)
+        val indexPart = File(profileHome, "${RustContentStore.SKINS_PROFILES_FILE}.part")
+        indexPart.writeText(root.toString())
+        if (!indexPart.renameTo(profiles)) {
+            indexPart.copyTo(profiles, overwrite = true)
+            indexPart.delete()
+        }
+        Logger.info(TAG, "Staged ZL account skin for ${account.username}: $fileName ($model, key=$key)")
+    }
+
+    /**
+     * Removes this account's ZL fallback entry (and its PNG) from the profile,
+     * under each candidate key (the engine's current player key and the legacy
+     * resolveWardrobeKey key). Only an entry whose wardrobe.skin is our staged
+     * file name is removed, so a user's own engine-side choice is preserved.
+     */
+    private fun removeStagedAccountSkin(profileHome: File, fileName: String, keys: List<String>) {
+        File(File(profileHome, RustContentStore.SKINS_DIR), fileName).delete()
+        val profiles = File(profileHome, RustContentStore.SKINS_PROFILES_FILE)
+        if (!profiles.isFile) return
+        val root = runCatching { JSONObject(profiles.readText()) }.getOrNull() ?: return
+        var changed = false
+        for (key in keys) {
+            val entry = root.optJSONObject(key) ?: continue
+            val wardrobe = entry.optJSONObject("wardrobe") ?: continue
+            if (wardrobe.optString("skin") == fileName) {
+                entry.remove("wardrobe")
+                changed = true
+            }
+        }
+        if (!changed) return
+        val part = File(profileHome, "${RustContentStore.SKINS_PROFILES_FILE}.part")
+        part.writeText(root.toString())
+        if (!part.renameTo(profiles)) {
+            part.copyTo(profiles, overwrite = true)
+            part.delete()
+        }
+    }
+
+    /**
+     * The key the engine reads this profile's local skin entry under:
+     * `SkinChoice::for_game(dir, accounts::player_key().as_deref())`
+     * (sunrise-client-gameplay own_skin.rs put_on_profile_skin; render
+     * own_skin.rs `read_profiles(dir).get(key.unwrap_or(""))`), where
+     * `player_key()` is `Accounts::player().map(Player::key)`
+     * (sunrise-client accounts.rs):
+     * - `selected` names an account entry -> that account's key (`Account::key`,
+     *   starling-account lib.rs: Microsoft `<uuid>`, Ely `ely<uuid>`); the
+     *   engine build is the offline one (`OFFLINE = !STARLING_ONLINE`), so
+     *   `allowed()` accepts every provider (lib.rs);
+     * - else `offline_selected` names an entry in `offline` ->
+     *   `offline:<exact stored name>` (profiles.rs Accounts::player/Player::key);
+     * - else no playing profile -> `""` (for_game's `key.unwrap_or("")`).
+     */
+    private fun enginePlayerKey(privateDir: File): String {
+        val index = File(privateDir, "accounts/accounts.json")
+        if (!index.isFile) return ""
+        val root = runCatching { JSONObject(index.readText()) }.getOrNull() ?: return ""
+        // serde requires `accounts` (no default): without it the engine falls
+        // back to a default Accounts, i.e. no selected profile.
+        val accounts = root.optJSONArray("accounts") ?: return ""
+        val selected = root.opt("selected") as? String ?: ""
+        if (selected.isNotBlank()) {
+            for (i in 0 until accounts.length()) {
+                val entry = accounts.optJSONObject(i) ?: continue
+                val uuid = entry.optString("uuid").replace("-", "").lowercase()
+                val provider = entry.optString("provider", "microsoft")
+                val key = if (provider == "ely") "ely$uuid" else uuid
+                if (key == selected) return key
+            }
+        }
+        val offlineSelected = root.opt("offline_selected") as? String ?: ""
+        if (offlineSelected.isNotBlank()) {
+            val offline = root.optJSONArray("offline")
+            if (offline != null) {
+                for (i in 0 until offline.length()) {
+                    if (offline.optString(i) == offlineSelected) return "offline:$offlineSelected"
+                }
+            }
+        }
+        return ""
+    }
+
+    /** Stable per-account fallback skin file name (bounded: overwritten in place). */
+    private fun zlSkinFileName(account: Account): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(account.uniqueUUID.toByteArray(Charsets.UTF_8))
+        val tag = digest.take(8).joinToString("") {
+            (it.toInt() and 0xFF).toString(16).padStart(2, '0')
+        }
+        return "wardrobe-zl-$tag.png"
     }
 
     /** Seals with the engine shell's Keystore key (get-or-create, same spec as StarlingActivity.secretKey). */

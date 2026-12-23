@@ -38,7 +38,8 @@ object RustContentStore {
     const val TOUCH_FILE = "sunrise-touch.json"
     const val LAUNCHER_CONFIG_FILE = "android-launcher.json"
     const val WARDROBE_DIR = "wardrobe"
-    const val APPEARANCE_FILE = "sunrise-appearance.json"
+    const val SKINS_DIR = "skins"
+    const val SKINS_PROFILES_FILE = "sunrise-skins.json"
 
     const val REGISTRY_INDEX_URL = "https://sunrise-org.github.io/sunrise-mods/v2/index.json"
 
@@ -374,26 +375,6 @@ object RustContentStore {
             if (selected.isNotBlank()) return selected
         }
         return "offline:${fallbackName.lowercase()}"
-    }
-
-    /** Mirrors the engine's `Library::prepare_game`: writes `sunrise-appearance.json`. */
-    fun stageAppearance(gameHome: File, accountKey: String) {
-        val root = wardrobeRoot(gameHome)
-        val selection = loadWardrobeSelection(gameHome, accountKey)
-        val descriptor = JSONObject().put("schema", 1)
-        fun imagePath(id: String?) = id?.let { File(root, "images/$it.png") }?.takeIf { it.isFile }
-        val skin = imagePath(selection.skin)
-        val cape = if (selection.hideCape) null else imagePath(selection.cape)
-        if (skin == null && cape == null && !selection.hideCape) {
-            File(gameHome, APPEARANCE_FILE).delete()
-            return
-        }
-        if (skin != null) descriptor.put("skin", skin.absolutePath) else descriptor.put("skin", JSONObject.NULL)
-        if (cape != null) descriptor.put("cape", cape.absolutePath) else descriptor.put("cape", JSONObject.NULL)
-        descriptor.put("slim", selection.slim)
-        descriptor.put("hide_cape", selection.hideCape)
-        runCatching { File(gameHome, APPEARANCE_FILE).writeText(descriptor.toString()) }
-            .onFailure { Logger.warning(TAG, "Staging appearance failed", it) }
     }
 
     // ---------------------------------------------------------------- registry
