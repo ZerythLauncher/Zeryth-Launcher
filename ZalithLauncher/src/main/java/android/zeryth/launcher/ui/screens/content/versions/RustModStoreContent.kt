@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -118,6 +119,22 @@ fun RustModStoreContent(
     var modrinthDetail by remember { mutableStateOf<RustContentStore.ModrinthProject?>(null) }
     var modrinthVersions by remember { mutableStateOf<List<RustContentStore.ModrinthFile>>(emptyList()) }
     var modrinthDetailLoading by remember { mutableStateOf(false) }
+
+    // Live Mod Lab state (native registry mods). Backend follows the Engine
+    // Settings "Mod compiler" choice (`mod_build_server`); build id is the
+    // pinned engine commit; storage indexes/libraries are keyed by ABI.
+    val labBackend = remember(registryReload) { RustContentStore.modLabBackend(gameHome) }
+    val labBuild = RustContentStore.ENGINE_BUILD_ID
+    val labAbi = remember { RustContentStore.modLabAbi() }
+    var labIndex by remember { mutableStateOf<RustContentStore.ModLabIndex?>(null) }
+    var labJobIds by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var labJobs by remember {
+        mutableStateOf<Map<String, RustContentStore.ModLabJobState>>(emptyMap())
+    }
+    var labRequesting by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var labBrokenDetail by remember {
+        mutableStateOf<RustContentStore.ModLabStatus.Broken?>(null)
+    }
 
     fun submitFailure(e: Throwable) {
         Logger.warning(TAG, "Mod operation failed", e)
@@ -277,6 +294,75 @@ fun RustModStoreContent(
         }
     }
 
+    // Mod Lab: store index + persisted job ids for the selected backend/build/ABI.
+    LaunchedEffect(registryReload, labBackend.id) {
+        val backend = labBackend
+        val filesDir = context.filesDir
+        labIndex = withContext(Dispatchers.IO) {
+            runCatching {
+                RustContentStore.readCachedModLabIndex(filesDir, backend, labBuild, labAbi)
+            }.getOrNull()
+        }
+        labJobIds = withContext(Dispatchers.IO) {
+            runCatching {
+                RustContentStore.modLabJobs(context, backend.id, labBuild, labAbi)
+            }.getOrDefault(emptyMap())
+        }
+        val fetched = withContext(Dispatchers.IO) {
+            runCatching {
+                RustContentStore.fetchModLabIndex(filesDir, backend, labBuild, labAbi)
+            }
+        }
+        fetched.onSuccess { labIndex = it }
+        // On failure keep the cached/last index (statuses stay as they were;
+        // only with no index at all does the UI resolve Unknown).
+    }
+
+    fun labJobIdFor(file: RustContentStore.RegistryFile): String? =
+        labJobIds[file.sha256.lowercase()]
+
+    fun labStatusFor(
+        project: RustContentStore.RegistryProject,
+        file: RustContentStore.RegistryFile?
+    ): RustContentStore.ModLabStatus {
+        if (file == null) return RustContentStore.ModLabStatus.Unknown()
+        val jobId = labJobIdFor(file)
+        return RustContentStore.resolveModLabStatus(
+            index = labIndex,
+            projectId = project.id,
+            file = file,
+            abi = labAbi,
+            jobId = jobId,
+            jobState = jobId?.let { labJobs[it] }
+        )
+    }
+
+    fun requestLabBuild(file: RustContentStore.RegistryFile?) {
+        val target = file ?: return
+        val key = target.sha256.lowercase()
+        if (key in labRequesting || installingId != null) return
+        labRequesting = labRequesting + key
+        val backend = labBackend
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    RustContentStore.requestModLabBuild(
+                        context = context,
+                        backend = backend,
+                        build = labBuild,
+                        abi = labAbi,
+                        file = target
+                    )
+                }
+            }
+            labRequesting = labRequesting - key
+            result.onSuccess { jobId ->
+                labJobIds = labJobIds + (key to jobId)
+                labJobs = labJobs - jobId
+            }.onFailure { submitFailure(it) }
+        }
+    }
+
     val isVisible = true
         val installed = remember(reloadCounter) {
             RustContentStore.listInstalledMods(gameHome)
@@ -307,6 +393,80 @@ fun RustModStoreContent(
         if (!isModrinthMode && page >= pageCount) page = pageCount - 1
         val pageProjects = filteredProjects.drop(page * pageSize).take(pageSize)
         val queryIsLink = searchQuery.trim().startsWith("https://")
+
+        // Mod Lab polling: one coroutine (single-flight per job) keyed by the
+        // active job ids on screen (native-mod latest files on the page and
+        // versions in the open detail), every ~5 s. Stops when none remain.
+        val labActiveJobIds: Set<String> = remember(
+            pageProjects, detailProject, labJobIds, labIndex, labJobs, labAbi
+        ) {
+            val files = mutableListOf<RustContentStore.RegistryFile>()
+            pageProjects.forEach { p ->
+                if (p.kind == "native-mod") p.latest?.let { files += it }
+            }
+            detailProject?.let { d ->
+                if (d.kind == "native-mod") files += d.versions
+            }
+            val ids = mutableSetOf<String>()
+            for (file in files) {
+                val sha = file.sha256.lowercase()
+                val jobId = labJobIds[sha] ?: continue
+                val idx = labIndex
+                if (idx != null) {
+                    if (idx.readyFor(sha, labAbi) != null) continue
+                    if (idx.failed.any { it.job == jobId }) continue
+                }
+                when (labJobs[jobId]?.state) {
+                    "failed" -> Unit
+                    "done" -> if (idx == null || idx.mods.none { it.job == jobId }) ids += jobId
+                    else -> ids += jobId
+                }
+            }
+            ids
+        }
+
+        LaunchedEffect(labBackend.id, labBuild, labAbi, labActiveJobIds) {
+            if (labActiveJobIds.isEmpty()) return@LaunchedEffect
+            val backend = labBackend
+            val filesDir = context.filesDir
+            while (true) {
+                var anyActive = false
+                for (jobId in labActiveJobIds) {
+                    val polled = withContext(Dispatchers.IO) {
+                        runCatching { RustContentStore.pollModLabJob(backend, labBuild, jobId) }
+                    }
+                    val state = polled.getOrNull()
+                    if (state != null) {
+                        labJobs = labJobs + (jobId to state)
+                        when (state.state) {
+                            "failed" -> Unit
+                            "done" -> {
+                                // Done on the worker: re-fetch the store index;
+                                // Ready comes from the index row, not the poll.
+                                val refreshed = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        RustContentStore.fetchModLabIndex(
+                                            filesDir, backend, labBuild, labAbi
+                                        )
+                                    }
+                                }
+                                refreshed.onSuccess { labIndex = it }
+                                val ready = refreshed.getOrNull()
+                                    ?.mods?.any { it.job == jobId } == true
+                                if (!ready) anyActive = true
+                            }
+                            else -> anyActive = true
+                        }
+                    } else {
+                        // Network failure: keep the last known badge and retry
+                        // while the screen stays open.
+                        if (labJobs[jobId]?.state != "failed") anyActive = true
+                    }
+                }
+                if (!anyActive) break
+                delay(5000)
+            }
+        }
 
         val ctx = rememberAnimatedContext(isVisible = isVisible)
 
@@ -540,6 +700,7 @@ fun RustModStoreContent(
                             val updateAvailable = isInstalled && !installedVersion.isNullOrBlank() &&
                                 project.latest != null && installedVersion != project.latest.version
                             val iconBytes = project.icon?.let { rememberRegistryBytes(it) }
+                            val labLatestSha = project.latest?.sha256?.lowercase()
                             RustManagerItemRow(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -553,22 +714,86 @@ fun RustModStoreContent(
                                 ).joinToString("\n"),
                                 iconBytes = iconBytes,
                                 trailing = {
-                                    IconTextButton(
-                                        onClick = { installProject(project) },
-                                        painter = painterResource(
-                                            if (isInstalled && !updateAvailable) R.drawable.ic_check
-                                            else R.drawable.ic_download_2_filled
-                                        ),
-                                        text = stringResource(
-                                            when {
-                                                updateAvailable -> R.string.rust_mods_update
-                                                isInstalled -> R.string.rust_mods_installed_mark
-                                                else -> R.string.generic_download
+                                    val labStatus = if (project.kind == "native-mod") {
+                                        labStatusFor(project, project.latest)
+                                    } else null
+                                    if (labStatus == null) {
+                                        IconTextButton(
+                                            onClick = { installProject(project) },
+                                            painter = painterResource(
+                                                if (isInstalled && !updateAvailable) R.drawable.ic_check
+                                                else R.drawable.ic_download_2_filled
+                                            ),
+                                            text = stringResource(
+                                                when {
+                                                    updateAvailable -> R.string.rust_mods_update
+                                                    isInstalled -> R.string.rust_mods_installed_mark
+                                                    else -> R.string.generic_download
+                                                }
+                                            ),
+                                            enabled = (!isInstalled || updateAvailable) &&
+                                                installingId != project.id + "@" + (project.latest?.version ?: "")
+                                        )
+                                    } else {
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            ModLabStatusChip(status = labStatus)
+                                            when (labStatus) {
+                                                is RustContentStore.ModLabStatus.Ready,
+                                                is RustContentStore.ModLabStatus.Unknown -> {
+                                                    // Ready (and offline/unknown) keep the
+                                                    // existing install flow as-is.
+                                                    IconTextButton(
+                                                        onClick = { installProject(project) },
+                                                        painter = painterResource(
+                                                            if (isInstalled && !updateAvailable) R.drawable.ic_check
+                                                            else R.drawable.ic_download_2_filled
+                                                        ),
+                                                        text = stringResource(
+                                                            when {
+                                                                updateAvailable -> R.string.rust_mods_update
+                                                                isInstalled -> R.string.rust_mods_installed_mark
+                                                                else -> R.string.generic_download
+                                                            }
+                                                        ),
+                                                        enabled = (!isInstalled || updateAvailable) &&
+                                                            installingId != project.id + "@" +
+                                                            (project.latest?.version ?: "")
+                                                    )
+                                                }
+                                                is RustContentStore.ModLabStatus.NotBuilt -> {
+                                                    IconTextButton(
+                                                        onClick = { requestLabBuild(project.latest) },
+                                                        painter = painterResource(R.drawable.ic_build_filled),
+                                                        text = stringResource(R.string.rust_mod_lab_request_build),
+                                                        enabled = labLatestSha != null &&
+                                                            labLatestSha !in labRequesting &&
+                                                            installingId == null
+                                                    )
+                                                }
+                                                is RustContentStore.ModLabStatus.Building -> {
+                                                    IconTextButton(
+                                                        onClick = {},
+                                                        painter = painterResource(R.drawable.ic_build_outlined),
+                                                        text = labBuildingLabel(labStatus),
+                                                        enabled = false
+                                                    )
+                                                }
+                                                is RustContentStore.ModLabStatus.Broken -> {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        IconTextButton(
+                                                            onClick = {},
+                                                            painter = painterResource(R.drawable.ic_warning),
+                                                            text = stringResource(R.string.rust_mod_lab_build_failed),
+                                                            enabled = false
+                                                        )
+                                                        TextButton(onClick = { labBrokenDetail = labStatus }) {
+                                                            Text(text = stringResource(R.string.rust_mod_lab_details))
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        ),
-                                        enabled = (!isInstalled || updateAvailable) &&
-                                            installingId != project.id + "@" + (project.latest?.version ?: "")
-                                    )
+                                        }
+                                    }
                                     IconButton(onClick = { detailProject = project }) {
                                         Icon(
                                             painter = painterResource(R.drawable.ic_info_outlined),
@@ -670,6 +895,12 @@ fun RustModStoreContent(
                                 (project.latest?.let { " · v" + it.version } ?: ""),
                             style = MaterialTheme.typography.bodySmall
                         )
+                        if (project.kind == "native-mod" && project.latest != null) {
+                            ModLabStatusChip(
+                                status = labStatusFor(project, project.latest),
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
                         val body = project.description.ifBlank { project.summary }
                         if (body.isNotBlank()) {
                             Text(
@@ -749,16 +980,82 @@ fun RustModStoreContent(
                                         if (revoked) " · " + stringResource(R.string.rust_mods_revoked) else "",
                                     style = MaterialTheme.typography.bodyMedium
                                 )
-                                OutlinedButton(
-                                    enabled = !revoked && installingId != project.id + "@" + file.version,
-                                    onClick = { installProject(project, file) }
-                                ) {
-                                    Text(
-                                        text = stringResource(
-                                            if (versionInstalled) R.string.rust_mods_installed_mark
-                                            else R.string.generic_download
+                                if (project.kind != "native-mod") {
+                                    OutlinedButton(
+                                        enabled = !revoked && installingId != project.id + "@" + file.version,
+                                        onClick = { installProject(project, file) }
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                if (versionInstalled) R.string.rust_mods_installed_mark
+                                                else R.string.generic_download
+                                            )
                                         )
+                                    }
+                                } else {
+                                    val labStatus = labStatusFor(project, file)
+                                    val fileSha = file.sha256.lowercase()
+                                    ModLabStatusChip(
+                                        status = labStatus,
+                                        modifier = Modifier.padding(end = 8.dp)
                                     )
+                                    when (labStatus) {
+                                        is RustContentStore.ModLabStatus.Ready,
+                                        is RustContentStore.ModLabStatus.Unknown -> {
+                                            OutlinedButton(
+                                                enabled = !revoked &&
+                                                    installingId != project.id + "@" + file.version,
+                                                onClick = { installProject(project, file) }
+                                            ) {
+                                                Text(
+                                                    text = stringResource(
+                                                        if (versionInstalled) R.string.rust_mods_installed_mark
+                                                        else R.string.generic_download
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        is RustContentStore.ModLabStatus.NotBuilt -> {
+                                            OutlinedButton(
+                                                enabled = !revoked && fileSha !in labRequesting &&
+                                                    installingId == null,
+                                                onClick = { requestLabBuild(file) }
+                                            ) {
+                                                Text(
+                                                    text = stringResource(
+                                                        R.string.rust_mod_lab_request_build
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        is RustContentStore.ModLabStatus.Building -> {
+                                            OutlinedButton(
+                                                enabled = false,
+                                                onClick = {}
+                                            ) {
+                                                Text(text = labBuildingLabel(labStatus))
+                                            }
+                                        }
+                                        is RustContentStore.ModLabStatus.Broken -> {
+                                            OutlinedButton(
+                                                enabled = false,
+                                                onClick = {}
+                                            ) {
+                                                Text(
+                                                    text = stringResource(
+                                                        R.string.rust_mod_lab_build_failed
+                                                    )
+                                                )
+                                            }
+                                            TextButton(onClick = { labBrokenDetail = labStatus }) {
+                                                Text(
+                                                    text = stringResource(
+                                                        R.string.rust_mod_lab_details
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -766,6 +1063,43 @@ fun RustModStoreContent(
                 },
                 confirmButton = {
                     TextButton(onClick = { detailProject = null }) {
+                        Text(text = stringResource(R.string.generic_close))
+                    }
+                }
+            )
+        }
+
+        labBrokenDetail?.let { broken ->
+            AlertDialog(
+                onDismissRequest = { labBrokenDetail = null },
+                title = {
+                    Text(text = stringResource(R.string.rust_mod_lab_build_failed))
+                },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = stringResource(R.string.rust_mod_lab_job) + ": " + broken.jobId,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = stringResource(R.string.rust_mod_lab_state) + ": " + broken.state,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        broken.error?.takeIf { it.isNotBlank() }?.let { rawError ->
+                            Text(
+                                modifier = Modifier.padding(top = 8.dp),
+                                text = rawError,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { labBrokenDetail = null }) {
                         Text(text = stringResource(R.string.generic_close))
                     }
                 }
@@ -856,6 +1190,56 @@ fun RustModStoreContent(
             )
         }
 
+    }
+
+/** Mod Lab status chip (Ready / Not built / Building / Broken / Unknown). */
+@Composable
+private fun ModLabStatusChip(
+    status: RustContentStore.ModLabStatus,
+    modifier: Modifier = Modifier
+) {
+    val label = when (status) {
+        is RustContentStore.ModLabStatus.Ready -> stringResource(R.string.rust_mod_lab_ready)
+        is RustContentStore.ModLabStatus.NotBuilt -> stringResource(R.string.rust_mod_lab_not_built)
+        is RustContentStore.ModLabStatus.Building -> labBuildingLabel(status)
+        is RustContentStore.ModLabStatus.Broken -> stringResource(R.string.rust_mod_lab_broken)
+        is RustContentStore.ModLabStatus.Unknown -> stringResource(R.string.rust_mod_lab_unknown)
+    }
+    val container = when (status) {
+        is RustContentStore.ModLabStatus.Ready -> MaterialTheme.colorScheme.primaryContainer
+        is RustContentStore.ModLabStatus.NotBuilt -> MaterialTheme.colorScheme.surfaceVariant
+        is RustContentStore.ModLabStatus.Building -> MaterialTheme.colorScheme.secondaryContainer
+        is RustContentStore.ModLabStatus.Broken -> MaterialTheme.colorScheme.errorContainer
+        is RustContentStore.ModLabStatus.Unknown -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val content = when (status) {
+        is RustContentStore.ModLabStatus.Ready -> MaterialTheme.colorScheme.onPrimaryContainer
+        is RustContentStore.ModLabStatus.NotBuilt -> MaterialTheme.colorScheme.onSurfaceVariant
+        is RustContentStore.ModLabStatus.Building -> MaterialTheme.colorScheme.onSecondaryContainer
+        is RustContentStore.ModLabStatus.Broken -> MaterialTheme.colorScheme.onErrorContainer
+        is RustContentStore.ModLabStatus.Unknown -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        modifier = modifier,
+        color = container,
+        contentColor = content,
+        shape = MaterialTheme.shapes.small
+    ) {
+        Text(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            text = label,
+            style = MaterialTheme.typography.labelSmall
+        )
+    }
+}
+
+/** Button/chip text for a build in progress: the worker's state, no invented reasons. */
+@Composable
+private fun labBuildingLabel(status: RustContentStore.ModLabStatus.Building): String =
+    when (status.state) {
+        "queued" -> stringResource(R.string.rust_mod_lab_queued)
+        "done" -> stringResource(R.string.rust_mod_lab_finishing)
+        else -> stringResource(R.string.rust_mod_lab_building)
     }
 
 /** Cached registry image bytes (`mod-browser/icons/`), best-effort. */

@@ -3609,6 +3609,18 @@
     <string name="rust_store_filter_packs">Resource Packs</string>
     <string name="rust_store_filter_shaders">Shaders</string>
     <string name="rust_store_filter_all">All</string>
+    <string name="rust_mod_lab_ready">Ready</string>
+    <string name="rust_mod_lab_not_built">Not built</string>
+    <string name="rust_mod_lab_building">Building…</string>
+    <string name="rust_mod_lab_queued">Queued</string>
+    <string name="rust_mod_lab_finishing">Finishing…</string>
+    <string name="rust_mod_lab_broken">Broken</string>
+    <string name="rust_mod_lab_unknown">Unknown</string>
+    <string name="rust_mod_lab_request_build">Request build</string>
+    <string name="rust_mod_lab_build_failed">Build failed</string>
+    <string name="rust_mod_lab_details">Build details</string>
+    <string name="rust_mod_lab_job">Job</string>
+    <string name="rust_mod_lab_state">State</string>
     <string name="generic_previous_page">Previous</string>
     <string name="generic_next_page">Next</string>
 

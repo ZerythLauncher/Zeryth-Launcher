@@ -1,5 +1,7 @@
 package android.zeryth.launcher.game.rustengine
 
+import android.content.Context
+import android.os.Build
 import android.zeryth.launcher.utils.logging.Logger
 import org.json.JSONArray
 import org.json.JSONObject
@@ -930,5 +932,396 @@ object RustContentStore {
     fun isShaderFileName(name: String): Boolean {
         val l = name.lowercase()
         return l.endsWith(".zip") || l.endsWith(".sshader")
+    }
+
+    // ------------------------------------------------------------ mod lab
+    // Live Mod Lab: per-mod compile status against the store index and the
+    // Compile v2 service, for the pinned engine build.
+    //
+    // - Store index: `https://github.com/<repo>/releases/download/mods-<build>/index.json`
+    //   (mod-builds `scripts/store.py` INDEX, read by the engine's
+    //   `crates/sunrise-client/src/starling_store.rs`).
+    // - Compile v2 job: `POST <worker>/v2/mod?build=<build>&abi=<abi>` with the
+    //   `.smod`/`.hmod` bytes -> `{job, repo, tag}`; `GET <worker>/v2/mod/<build>/<job>`
+    //   -> queued/building/done/failed (mod-builds `worker/src/index.js`).
+    // - Backends (Engine Settings > Mod compiler, `mod_build_server` in
+    //   android-launcher.json): "starling" = upstream starling-client/mod-builds
+    //   + upstream worker (STARLING_BUILD_SERVER); "zeryth" = ZerythLauncher/mod-builds
+    //   + ZERYTH_BUILD_SERVER (same constant RustEngineLauncher.applyModBuildServer writes).
+
+    /** Pinned Starling/Sunrise engine commit (v0.9.3; mod-builds versions.json + store/builds.json). */
+    const val ENGINE_BUILD_ID = "e8f7d1528fd3384287110e52b62f770e0bae0df6"
+    const val STARLING_STORE_REPO = "starling-client/mod-builds"
+    const val ZERYTH_STORE_REPO = "ZerythLauncher/mod-builds"
+    /** Upstream Compile service (packaging/android/build-server.txt in pinned Starling v0.9.3). */
+    const val STARLING_BUILD_SERVER = "https://starling-compile.starling-client.workers.dev"
+
+    data class ModLabBackend(val id: String, val repo: String, val workerBaseUrl: String)
+
+    /** Backend for the persisted mod compiler choice ("starling" unless set to "zeryth"). */
+    fun modLabBackend(gameHome: File): ModLabBackend {
+        val choice = readLauncherConfig(gameHome).optString("mod_build_server", "starling")
+        return if (choice == "zeryth") {
+            ModLabBackend("zeryth", ZERYTH_STORE_REPO, ZERYTH_BUILD_SERVER)
+        } else {
+            ModLabBackend("starling", STARLING_STORE_REPO, STARLING_BUILD_SERVER)
+        }
+    }
+
+    private val MOD_LAB_ABIS = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+
+    /** Device ABI as the store/worker spell it; arm64-v8a when unknown. */
+    fun modLabAbi(): String {
+        val supported = runCatching {
+            Build.SUPPORTED_ABIS?.map { it.lowercase() } ?: emptyList()
+        }.getOrDefault(emptyList())
+        return supported.firstOrNull { it in MOD_LAB_ABIS } ?: "arm64-v8a"
+    }
+
+    data class ModLabLibrary(
+        val id: String,
+        val version: String,
+        val source: String,
+        val abi: String,
+        val job: String,
+        val file: String,
+        val library: String,
+        val sha256: String,
+        val size: Long,
+        val release: String
+    )
+
+    data class ModLabFailure(
+        val job: String,
+        val id: String,
+        val source: String,
+        val abi: String,
+        val error: String,
+        val settled: Boolean
+    )
+
+    data class ModLabIndex(
+        val build: String,
+        val mods: List<ModLabLibrary>,
+        val failed: List<ModLabFailure>
+    ) {
+        fun readyFor(source: String, abi: String): ModLabLibrary? =
+            mods.firstOrNull { it.source == source && it.abi == abi }
+
+        fun failureFor(projectId: String, source: String, abi: String): ModLabFailure? =
+            failed.firstOrNull { it.source == source && it.abi == abi }
+                ?: failed.firstOrNull { it.source.isBlank() && it.id == projectId }
+    }
+
+    data class ModLabJobState(
+        val jobId: String,
+        val state: String,
+        val error: String? = null,
+        val settled: Boolean = false,
+        val ahead: Int? = null,
+        val seconds: Long? = null
+    )
+
+    sealed class ModLabStatus {
+        data class Ready(val library: ModLabLibrary) : ModLabStatus()
+        object NotBuilt : ModLabStatus()
+        data class Building(
+            val jobId: String,
+            val state: String? = null,
+            val ahead: Int? = null,
+            val seconds: Long? = null
+        ) : ModLabStatus()
+
+        data class Broken(
+            val jobId: String,
+            val state: String,
+            val error: String? = null,
+            val settled: Boolean = false
+        ) : ModLabStatus()
+
+        data class Unknown(val reason: String? = null) : ModLabStatus()
+    }
+
+    fun modLabIndexUrl(backend: ModLabBackend, build: String): String =
+        "https://github.com/${backend.repo}/releases/download/mods-$build/index.json"
+
+    private fun isLowerHex(text: String, length: Int): Boolean =
+        text.length == length && text.all { it in '0'..'9' || it in 'a'..'f' }
+
+    /**
+     * `mods-<build>/index.json`: `{schema, build, mods: [...], failed: [...]}`.
+     * Rows are accepted only when the engine's store client would load them
+     * (starling_store.rs `Library::plain`: source/job/abi/file/library/identity).
+     */
+    fun parseModLabIndex(bytes: ByteArray, build: String): ModLabIndex {
+        val json = JSONObject(bytes.decodeToString())
+        if (json.optInt("schema", 0) != 1) error("Unsupported store index schema")
+        if (json.optString("build") != build) error("Store index is for another build")
+        val mods = mutableListOf<ModLabLibrary>()
+        json.optJSONArray("mods")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONObject(i) ?: continue
+                if (r.optString("state") != "done") continue
+                val source = r.optString("source").lowercase()
+                val abi = r.optString("abi")
+                val job = r.optString("job")
+                val file = r.optString("file")
+                val library = r.optString("library")
+                val sha = r.optString("sha256").lowercase()
+                val size = r.optLong("size", 0L)
+                val identity = r.optString("identity")
+                if (abi.isBlank() || !isLowerHex(source, 64) || !isLowerHex(sha, 64) || size <= 0L) continue
+                if (job != "${source.take(32)}.$abi") continue
+                if (file != "$job.so") continue
+                if (!library.startsWith("lib") || !library.endsWith(".so")) continue
+                if (identity.substringBefore(' ') != build) continue
+                mods += ModLabLibrary(
+                    id = r.optString("id"),
+                    version = r.optString("version"),
+                    source = source,
+                    abi = abi,
+                    job = job,
+                    file = file,
+                    library = library,
+                    sha256 = sha,
+                    size = size,
+                    release = r.optString("release")
+                )
+            }
+        }
+        val failed = mutableListOf<ModLabFailure>()
+        json.optJSONArray("failed")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONObject(i) ?: continue
+                if (r.optString("state") != "failed") continue
+                val source = r.optString("source").lowercase()
+                val abi = r.optString("abi")
+                val job = r.optString("job")
+                val id = r.optString("id")
+                if (source.isNotEmpty() || abi.isNotEmpty()) {
+                    if (abi.isBlank() || !isLowerHex(source, 64)) continue
+                    if (job != "${source.take(32)}.$abi") continue
+                } else if (job.isBlank() && id.isBlank()) {
+                    continue
+                }
+                failed += ModLabFailure(
+                    job = job,
+                    id = id,
+                    source = source,
+                    abi = abi,
+                    error = r.optString("error"),
+                    settled = r.optBoolean("settled", false)
+                )
+            }
+        }
+        return ModLabIndex(build, mods, failed)
+    }
+
+    private val modLabMemoryIndex = java.util.concurrent.ConcurrentHashMap<String, ModLabIndex>()
+
+    private fun modLabIndexKey(backend: ModLabBackend, build: String, abi: String): String =
+        "${backend.id}|$build|$abi"
+
+    private fun modLabIndexCacheFile(filesDir: File, backend: ModLabBackend, build: String, abi: String): File =
+        File(File(filesDir, "mod-browser"), "mod-lab-${backend.id}-$build-$abi.json")
+
+    /** Last store index from memory or the on-disk cache (no network); null when none yet. */
+    fun readCachedModLabIndex(filesDir: File, backend: ModLabBackend, build: String, abi: String): ModLabIndex? {
+        val key = modLabIndexKey(backend, build, abi)
+        modLabMemoryIndex[key]?.let { return it }
+        val cache = modLabIndexCacheFile(filesDir, backend, build, abi)
+        if (!cache.isFile) return null
+        val parsed = runCatching { parseModLabIndex(cache.readBytes(), build) }.getOrNull() ?: return null
+        modLabMemoryIndex[key] = parsed
+        return parsed
+    }
+
+    /**
+     * Fetches and parses the store index for (build, abi), caching bytes in
+     * `mod-browser/` (the catalog's cache folder). On a network failure the last
+     * cached index is returned when one exists, so Ready stays Ready; with no
+     * cache at all the error is thrown and the UI shows Unknown.
+     */
+    fun fetchModLabIndex(filesDir: File, backend: ModLabBackend, build: String, abi: String): ModLabIndex {
+        val key = modLabIndexKey(backend, build, abi)
+        return try {
+            val bytes = fetchBytes(modLabIndexUrl(backend, build), 32L * 1024 * 1024)
+            val parsed = parseModLabIndex(bytes, build)
+            modLabMemoryIndex[key] = parsed
+            runCatching {
+                val dir = File(filesDir, "mod-browser").apply { mkdirs() }
+                val cache = modLabIndexCacheFile(filesDir, backend, build, abi)
+                val part = File(dir, cache.name + ".part")
+                part.writeBytes(bytes)
+                if (!part.renameTo(cache)) {
+                    part.copyTo(cache, overwrite = true)
+                    part.delete()
+                }
+            }
+            parsed
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            modLabMemoryIndex[key]?.let { return it }
+            readCachedModLabIndex(filesDir, backend, build, abi)?.let { return it }
+            throw e
+        }
+    }
+
+    private const val MOD_LAB_PREFS = "mod_lab_jobs"
+
+    private fun modLabJobKey(backendId: String, build: String, abi: String, sha256: String): String =
+        "$backendId|$build|$abi|${sha256.lowercase()}"
+
+    /** Persisted build job ids for (backend, build, abi): package SHA-256 -> job id. */
+    fun modLabJobs(context: Context, backendId: String, build: String, abi: String): Map<String, String> {
+        val prefix = "$backendId|$build|$abi|"
+        val all = context.getSharedPreferences(MOD_LAB_PREFS, Context.MODE_PRIVATE).all
+        val out = mutableMapOf<String, String>()
+        for ((key, value) in all) {
+            if (key.startsWith(prefix) && value is String && value.isNotBlank()) {
+                val sha = key.removePrefix(prefix)
+                if (isLowerHex(sha, 64)) out[sha] = value
+            }
+        }
+        return out
+    }
+
+    fun modLabJobId(context: Context, backendId: String, build: String, abi: String, sha256: String): String? {
+        val sha = sha256.lowercase()
+        if (!isLowerHex(sha, 64)) return null
+        return context.getSharedPreferences(MOD_LAB_PREFS, Context.MODE_PRIVATE)
+            .getString(modLabJobKey(backendId, build, abi, sha), null)
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    private fun saveModLabJob(
+        context: Context,
+        backendId: String,
+        build: String,
+        abi: String,
+        sha256: String,
+        jobId: String
+    ) {
+        context.getSharedPreferences(MOD_LAB_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(modLabJobKey(backendId, build, abi, sha256), jobId)
+            .commit()
+    }
+
+    /**
+     * Requests a build of [file]'s package through [backend]'s Compile v2 worker:
+     * downloads the package through [downloadVerified] (the install path's own
+     * verification), POSTs its bytes to `/v2/mod?build=&abi=`, and persists the
+     * returned job id in `mod_lab_jobs` before returning it.
+     */
+    fun requestModLabBuild(
+        context: Context,
+        backend: ModLabBackend,
+        build: String,
+        abi: String,
+        file: RegistryFile
+    ): String {
+        val dir = File(context.cacheDir, "mod-lab").apply { mkdirs() }
+        val pkg = File(dir, "${file.sha256.lowercase()}.pkg")
+        downloadVerified(file.url, file.size, file.sha256, pkg)
+        val bytes = try {
+            pkg.readBytes()
+        } finally {
+            runCatching { pkg.delete() }
+        }
+        val jobId = postModLabBuild(backend, build, abi, bytes)
+        saveModLabJob(context, backend.id, build, abi, file.sha256, jobId)
+        return jobId
+    }
+
+    private fun postModLabBuild(backend: ModLabBackend, build: String, abi: String, packageBytes: ByteArray): String {
+        val buildParam = java.net.URLEncoder.encode(build, "UTF-8")
+        val abiParam = java.net.URLEncoder.encode(abi, "UTF-8")
+        val conn = (URL("${backend.workerBaseUrl}/v2/mod?build=$buildParam&abi=$abiParam")
+            .openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 20_000
+            readTimeout = 120_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "ZerythLauncher")
+            setRequestProperty("Content-Type", "application/octet-stream")
+            setFixedLengthStreamingMode(packageBytes.size)
+        }
+        conn.outputStream.use { it.write(packageBytes) }
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.use { it.readBytes() }
+            ?.decodeToString()
+            ?: ""
+        conn.disconnect()
+        val json = runCatching { JSONObject(text) }.getOrNull()
+        if (code !in 200..299) {
+            val message = json?.optString("error")?.takeIf { it.isNotBlank() }
+            error(message ?: "HTTP $code from build server")
+        }
+        return json?.optString("job")?.takeIf { it.isNotBlank() }
+            ?: error("Build server returned no job id")
+    }
+
+    /** `GET /v2/mod/<build>/<job>`: queued/building/done/failed with the raw error when failed. */
+    fun pollModLabJob(backend: ModLabBackend, build: String, jobId: String): ModLabJobState {
+        val jobParam = java.net.URLEncoder.encode(jobId, "UTF-8")
+        val json = JSONObject(
+            fetchBytes("${backend.workerBaseUrl}/v2/mod/$build/$jobParam", 1024L * 1024).decodeToString()
+        )
+        val state = json.optString("state").ifBlank { error("No job state in response") }
+        return ModLabJobState(
+            jobId = jobId,
+            state = state,
+            error = json.optString("error").takeIf { it.isNotBlank() },
+            settled = json.optBoolean("settled", false),
+            ahead = if (json.has("ahead")) json.optInt("ahead") else null,
+            seconds = if (json.has("seconds")) json.optLong("seconds") else null
+        )
+    }
+
+    /**
+     * Status of [file] for build [abi], in order:
+     * 1. store index has a done library for the package SHA-256 -> Ready;
+     * 2. store index lists it failed (by source+abi, or unplayable by mod id) -> Broken;
+     * 3. a persisted job: queued/building -> Building, failed -> Broken,
+     *    done -> Building(state="done") while the store index lags
+     *    (Ready is picked up by step 1 once the index has the row);
+     * 4. no job and a loaded index -> NotBuilt;
+     * 5. no index at all (offline, never cached) -> Unknown.
+     */
+    fun resolveModLabStatus(
+        index: ModLabIndex?,
+        projectId: String,
+        file: RegistryFile,
+        abi: String,
+        jobId: String?,
+        jobState: ModLabJobState?
+    ): ModLabStatus {
+        val source = file.sha256.lowercase()
+        if (index != null) {
+            index.readyFor(source, abi)?.let { return ModLabStatus.Ready(it) }
+            index.failureFor(projectId, source, abi)?.let {
+                return ModLabStatus.Broken(
+                    jobId = it.job,
+                    state = "failed",
+                    error = it.error.takeIf { e -> e.isNotBlank() },
+                    settled = it.settled
+                )
+            }
+        }
+        if (jobId == null) {
+            return if (index == null) ModLabStatus.Unknown() else ModLabStatus.NotBuilt
+        }
+        if (jobState == null) {
+            return if (index == null) ModLabStatus.Unknown() else ModLabStatus.Building(jobId)
+        }
+        return when (jobState.state) {
+            "failed" -> ModLabStatus.Broken(jobId, "failed", jobState.error, jobState.settled)
+            "done" -> ModLabStatus.Building(jobId, "done", jobState.ahead, jobState.seconds)
+            "queued", "building" -> ModLabStatus.Building(jobId, jobState.state, jobState.ahead, jobState.seconds)
+            else -> ModLabStatus.Unknown(jobState.state.takeIf { it.isNotBlank() })
+        }
     }
 }
