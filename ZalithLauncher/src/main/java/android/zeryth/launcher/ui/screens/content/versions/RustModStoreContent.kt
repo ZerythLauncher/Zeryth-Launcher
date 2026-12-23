@@ -50,6 +50,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
 import android.zeryth.launcher.coroutine.TaskSystem
@@ -736,12 +739,18 @@ fun RustModStoreContent(
                                         )
                                     } else {
                                         Column(horizontalAlignment = Alignment.End) {
-                                            ModLabStatusChip(status = labStatus)
+                                            ModLabStatusChip(
+                                                status = labStatus,
+                                                onClick = if (labStatus is RustContentStore.ModLabStatus.Broken) {
+                                                    { labBrokenDetail = labStatus }
+                                                } else null
+                                            )
                                             when (labStatus) {
                                                 is RustContentStore.ModLabStatus.Ready,
-                                                is RustContentStore.ModLabStatus.Unknown -> {
-                                                    // Ready (and offline/unknown) keep the
-                                                    // existing install flow as-is.
+                                                is RustContentStore.ModLabStatus.Unknown,
+                                                is RustContentStore.ModLabStatus.Broken -> {
+                                                    // Ready, offline/unknown, and broken all keep
+                                                    // the existing verified install flow as-is.
                                                     IconTextButton(
                                                         onClick = { installProject(project) },
                                                         painter = painterResource(
@@ -777,19 +786,6 @@ fun RustModStoreContent(
                                                         text = labBuildingLabel(labStatus),
                                                         enabled = false
                                                     )
-                                                }
-                                                is RustContentStore.ModLabStatus.Broken -> {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        IconTextButton(
-                                                            onClick = {},
-                                                            painter = painterResource(R.drawable.ic_warning),
-                                                            text = stringResource(R.string.rust_mod_lab_build_failed),
-                                                            enabled = false
-                                                        )
-                                                        TextButton(onClick = { labBrokenDetail = labStatus }) {
-                                                            Text(text = stringResource(R.string.rust_mod_lab_details))
-                                                        }
-                                                    }
                                                 }
                                             }
                                         }
@@ -896,9 +892,13 @@ fun RustModStoreContent(
                             style = MaterialTheme.typography.bodySmall
                         )
                         if (project.kind == "native-mod" && project.latest != null) {
+                            val latestStatus = labStatusFor(project, project.latest)
                             ModLabStatusChip(
-                                status = labStatusFor(project, project.latest),
-                                modifier = Modifier.padding(top = 4.dp)
+                                status = latestStatus,
+                                modifier = Modifier.padding(top = 4.dp),
+                                onClick = if (latestStatus is RustContentStore.ModLabStatus.Broken) {
+                                    { labBrokenDetail = latestStatus }
+                                } else null
                             )
                         }
                         val body = project.description.ifBlank { project.summary }
@@ -997,11 +997,15 @@ fun RustModStoreContent(
                                     val fileSha = file.sha256.lowercase()
                                     ModLabStatusChip(
                                         status = labStatus,
-                                        modifier = Modifier.padding(end = 8.dp)
+                                        modifier = Modifier.padding(end = 8.dp),
+                                        onClick = if (labStatus is RustContentStore.ModLabStatus.Broken) {
+                                            { labBrokenDetail = labStatus }
+                                        } else null
                                     )
                                     when (labStatus) {
                                         is RustContentStore.ModLabStatus.Ready,
-                                        is RustContentStore.ModLabStatus.Unknown -> {
+                                        is RustContentStore.ModLabStatus.Unknown,
+                                        is RustContentStore.ModLabStatus.Broken -> {
                                             OutlinedButton(
                                                 enabled = !revoked &&
                                                     installingId != project.id + "@" + file.version,
@@ -1034,25 +1038,6 @@ fun RustModStoreContent(
                                                 onClick = {}
                                             ) {
                                                 Text(text = labBuildingLabel(labStatus))
-                                            }
-                                        }
-                                        is RustContentStore.ModLabStatus.Broken -> {
-                                            OutlinedButton(
-                                                enabled = false,
-                                                onClick = {}
-                                            ) {
-                                                Text(
-                                                    text = stringResource(
-                                                        R.string.rust_mod_lab_build_failed
-                                                    )
-                                                )
-                                            }
-                                            TextButton(onClick = { labBrokenDetail = labStatus }) {
-                                                Text(
-                                                    text = stringResource(
-                                                        R.string.rust_mod_lab_details
-                                                    )
-                                                )
                                             }
                                         }
                                     }
@@ -1196,8 +1181,13 @@ fun RustModStoreContent(
 @Composable
 private fun ModLabStatusChip(
     status: RustContentStore.ModLabStatus,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
+    val clickHandler = onClick?.takeIf { status is RustContentStore.ModLabStatus.Broken }
+    val detailsLabel = if (clickHandler != null) {
+        stringResource(R.string.rust_mod_lab_details)
+    } else ""
     val label = when (status) {
         is RustContentStore.ModLabStatus.Ready -> stringResource(R.string.rust_mod_lab_ready)
         is RustContentStore.ModLabStatus.NotBuilt -> stringResource(R.string.rust_mod_lab_not_built)
@@ -1220,7 +1210,15 @@ private fun ModLabStatusChip(
         is RustContentStore.ModLabStatus.Unknown -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
-        modifier = modifier,
+        modifier = if (clickHandler != null) {
+            modifier
+                .clickable(
+                    onClickLabel = detailsLabel.ifEmpty { null },
+                    role = Role.Button,
+                    onClick = clickHandler
+                )
+                .semantics { contentDescription = label + ", " + detailsLabel }
+        } else modifier,
         color = container,
         contentColor = content,
         shape = MaterialTheme.shapes.small
