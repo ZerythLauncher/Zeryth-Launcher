@@ -36,7 +36,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -249,30 +248,35 @@ private fun <T> RecorderDropdownRow(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 4.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                options.forEach { option ->
-                    val optionEnabled = enabled && isOptionEnabled(option)
+                options.chunked(2).forEach { pair ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = optionEnabled) {
-                                expanded = false
-                                if (option != selected) onSelect(option)
-                            }
-                            .padding(horizontal = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RadioButton(
-                            selected = option == selected,
-                            onClick = null,
-                            enabled = optionEnabled
-                        )
-                        Text(
-                            modifier = Modifier.alpha(if (optionEnabled) 1f else DisabledAlpha),
-                            text = optionLabel(option),
-                            style = MaterialTheme.typography.labelMedium
-                        )
+                        pair.forEach { option ->
+                            val optionEnabled = enabled && isOptionEnabled(option)
+                            CheckChip(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .alpha(if (optionEnabled) 1f else DisabledAlpha),
+                                selected = option == selected,
+                                onClick = {
+                                    expanded = false
+                                    if (option != selected) onSelect(option)
+                                },
+                                enabled = optionEnabled,
+                                label = {
+                                    Text(
+                                        text = optionLabel(option),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
             }
