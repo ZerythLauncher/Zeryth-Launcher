@@ -9,6 +9,7 @@ import android.zeryth.launcher.game.renderer.loadRenderer
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionFolders
 import android.zeryth.launcher.game.version.installed.VersionInfoParser
+import android.zeryth.launcher.game.version.installed.hasVulkanBackend
 import android.zeryth.launcher.game.version.mod.AllModReader
 import android.zeryth.launcher.game.version.mod.DISABLED_MOD_SUFFIX
 import android.zeryth.launcher.game.version.mod.LocalMod
@@ -451,7 +452,7 @@ private fun Version.manifestMajorVersion(): Int? = runCatching {
 }.getOrNull()
 
 /**
- * 读取最新原版崩溃报告（crash-reports/*.txt）与游戏日志（logs/latest.log）的尾部内容，
+ * 读取最新原版崩溃报告（crash-reports 目录下最新的 .txt 文件）与游戏日志（logs/latest.log）的尾部内容，
  * 补充给 Crash Doctor 分析
  */
 suspend fun Version.readExtraCrashLogLines(): List<String> = withContext(Dispatchers.IO) {
