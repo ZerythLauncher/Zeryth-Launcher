@@ -29,11 +29,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import com.jakewharton.processphoenix.ProcessPhoenix
 import android.zeryth.launcher.R
 import android.zeryth.launcher.context.COPY_LABEL_LINK
+import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.ui.base.BaseAppCompatActivity
+import android.zeryth.launcher.ui.components.MarqueeText
+import android.zeryth.launcher.ui.components.ScalingActionButton
 import android.zeryth.launcher.ui.screens.main.ErrorScreen
 import android.zeryth.launcher.ui.screens.main.crashlogs.ShareLinkOperation
 import android.zeryth.launcher.ui.theme.ZalithLauncherTheme
@@ -61,13 +65,14 @@ fun showExitMessage(
     context: Context,
     code: Int,
     isSignal: Boolean,
-    logPath: String
+    logPath: String,
+    version: Version? = null
 ) {
     val intent = Intent(context, ErrorActivity::class.java).apply {
         addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         putExtra(BUNDLE_EXIT_TYPE, EXIT_JVM)
-        putExtra(BUNDLE_JVM_CRASH, JvmCrash(code, isSignal, logPath))
+        putExtra(BUNDLE_JVM_CRASH, JvmCrash(code, isSignal, logPath, version))
     }
     context.startActivity(intent)
 }
@@ -76,7 +81,8 @@ fun showExitMessage(
 private data class JvmCrash(
     val code: Int,
     val isSignal: Boolean,
-    val logPath: String
+    val logPath: String,
+    val version: Version? = null
 ): Parcelable
 
 @AndroidEntryPoint
@@ -108,7 +114,10 @@ class ErrorActivity : BaseAppCompatActivity() {
                     logFile = File(jvmCrash.logPath).also { file ->
                         //检查日志文件是否适合上传
                         viewModel.check(file)
-                    }
+                    },
+                    crashCode = jvmCrash.code,
+                    crashIsSignal = jvmCrash.isSignal,
+                    crashVersion = jvmCrash.version
                 )
             }
             else -> {
@@ -176,6 +185,21 @@ class ErrorActivity : BaseAppCompatActivity() {
                             text = errorMessage.messageBody,
                             style = MaterialTheme.typography.bodyMedium
                         )
+                        if (errorMessage.crashType == CrashType.GAME_CRASH) {
+                            ScalingActionButton(
+                                onClick = {
+                                    showCrashDoctor(
+                                        this@ErrorActivity,
+                                        errorMessage.crashCode,
+                                        errorMessage.crashIsSignal,
+                                        errorMessage.logFile.absolutePath,
+                                        errorMessage.crashVersion
+                                    )
+                                }
+                            ) {
+                                MarqueeText(text = stringResource(R.string.crash_doctor_diagnose))
+                            }
+                        }
                     }
                 }
             }
@@ -186,7 +210,10 @@ class ErrorActivity : BaseAppCompatActivity() {
         val message: String,
         val messageBody: String,
         val crashType: CrashType,
-        val logFile: File
+        val logFile: File,
+        val crashCode: Int = 0,
+        val crashIsSignal: Boolean = false,
+        val crashVersion: Version? = null
     )
 }
 

@@ -714,6 +714,12 @@ class VMActivity : BaseAppCompatActivity(), SurfaceTextureListener {
         CallbackBridge.nativeSetWindowAttrib(LwjglGlfwKeycode.GLFW_HOVERED, nativeWindowHovered)
     }
 
+    private fun launchConfigVersion(): Version? {
+        return runCatching {
+            intent.extras?.getParcelableSafely(INTENT_GAME_CONFIG, LaunchConfig::class.java)?.version
+        }.getOrNull()
+    }
+
     private fun onLauncherExit(exitCode: Int, isSignal: Boolean) {
         stopAllService()
         if (exitCode != 0) {
@@ -723,7 +729,8 @@ class VMActivity : BaseAppCompatActivity(), SurfaceTextureListener {
                 this@VMActivity,
                 exitCode,
                 isSignal,
-                session.launcher.getLogFile().absolutePath
+                session.launcher.getLogFile().absolutePath,
+                version = launchConfigVersion()
             )
         } else {
             //重启启动器
