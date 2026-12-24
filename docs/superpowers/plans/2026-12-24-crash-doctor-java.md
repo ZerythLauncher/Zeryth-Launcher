@@ -262,3 +262,10 @@ Shared names (used identically in every task):
 - The Rust engine (which bypasses `buildLaunchPhases` at GameLaunchFlow.kt:188-230) will later feed the same `CrashFinding`/`ModSummary` model: a `RustLogAnalyser` stub is a future note only — no code task in this plan. The model and `CrashDoctorScreen`/`CrashDoctorActivity` are already engine-neutral (no `RendererInterface`, `LocalMod`, Android or Compose types in `CrashFinding.kt`/`JavaLogAnalyser.kt`).
 - `ModSummary` intentionally carries no dependency data: a dependency-graph pre-flight needs an extended mod-metadata reader (Fabric `depends`, Quilt metadata, Forge dependency resolution beyond `analyzeLoader`) — explicit future work, not planned here.
 - Rust engine pre-flight and Rust log ingestion can reuse `CrashDoctorScreen` states unchanged; only the analyser implementation is added later.
+
+## Addendum (2026-12-24, device-test fix): Minecraft-version + loader mismatch
+
+- Device testing found a mod built for a higher Minecraft version and the wrong loader went undetected: `LocalMod` drops `depends` metadata, and the Crash Doctor had no instance MC-version/loader context.
+- Fix-1: `ModSummary` gains trailing `minecraftDepends` + `supportedLoaders` (filled by jar inspection in `ModInventory` — wired next in Fix-2); `JavaLogAnalyser` gains pure Minecraft version-range and loader-compatibility rules that take instance MC version and loader label as parameters.
+- The caller (Fix-2) derives the instance Minecraft version and loader label from `Version.getVersionInfo()`; hybrid jars are detected via their per-loader `supportedLoaders` set rather than the singleton `loaderLabel`.
+- New `CrashCause` values `WRONG_MINECRAFT_VERSION` and `WRONG_MOD_LOADER` (with `DisableMod` fixes and evidence), plus log markers (`Incompatible mod set detected` / `which is incompatible!` + `requires version ... minecraft`, and `missing mods.toml` / `missing fabric.mod.json` / `missing quilt.mod.json`) and their strings/label mappings.
