@@ -1,0 +1,51 @@
+package android.zeryth.launcher.game.crashdoctor
+
+enum class CrashCause {
+    MIXIN_FAILURE,
+    NO_SUCH_METHOD,
+    NO_CLASS_DEF_FOUND,
+    MISSING_DEPENDENCY,
+    WRONG_JAVA_VERSION,
+    OUT_OF_MEMORY,
+    DUPLICATE_MOD_ID,
+}
+
+sealed interface CrashFix {
+    data class DisableMod(val modId: String) : CrashFix
+    data object LaunchAnyway : CrashFix
+    data object ShareLogs : CrashFix
+    data object None : CrashFix
+}
+
+data class CrashFinding(
+    val cause: CrashCause,
+    val subject: String,
+    val evidence: List<String>,
+    val fix: CrashFix = CrashFix.None,
+)
+
+data class ModSummary(
+    val id: String,
+    val name: String,
+    val version: String?,
+    val loaderLabel: String,
+    val filePath: String,
+    val enabled: Boolean,
+)
+
+sealed interface DisableModOutcome {
+    data class Disabled(val resultingPath: String) : DisableModOutcome
+    data object NoChange : DisableModOutcome
+    data class Failed(val reason: String) : DisableModOutcome
+}
+
+sealed interface CrashDoctorState {
+    data object Loading : CrashDoctorState
+    data object Clean : CrashDoctorState
+    data class Findings(
+        val findings: List<CrashFinding>,
+        val inventoryAvailable: Boolean = true,
+        val fixResults: Map<String, DisableModOutcome> = emptyMap(),
+    ) : CrashDoctorState
+    data class Error(val message: String) : CrashDoctorState
+}
