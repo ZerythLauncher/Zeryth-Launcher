@@ -34,6 +34,9 @@ import android.zeryth.launcher.game.account.isMicrosoftAccount
 import android.zeryth.launcher.game.account.isReloginRequired
 import android.zeryth.launcher.game.account.microsoft.validateAccessToken
 import android.zeryth.launcher.game.account.refreshMicrosoft
+import android.zeryth.launcher.game.crashdoctor.CrashFinding
+import android.zeryth.launcher.game.crashdoctor.JavaLogAnalyser
+import android.zeryth.launcher.game.crashdoctor.toModSummaries
 import android.zeryth.launcher.game.download.game.GameLibDownloader
 import android.zeryth.launcher.game.renderer.RendererInterface
 import android.zeryth.launcher.game.renderer.Renderers
@@ -52,6 +55,7 @@ import android.zeryth.launcher.game.version.installed.hasVulkanBackend
 import android.zeryth.launcher.game.version.installed.utils.isBiggerVer
 import android.zeryth.launcher.game.version.installed.utils.isLowerVer
 import android.zeryth.launcher.game.version.mod.AllModReader
+import android.zeryth.launcher.game.version.mod.LocalMod
 import android.zeryth.launcher.game.version.mod.isEnabled
 import android.zeryth.launcher.game.versioninfo.models.GameManifest
 import android.zeryth.launcher.ui.activities.runGame
@@ -80,6 +84,9 @@ private class LaunchCheckFailed(
 /** 用户在渲染器不兼容确认框选择取消时抛出 */
 private class LaunchRendererDeclined : RuntimeException("Launch declined at renderer compatibility check")
 
+/** 用户在崩溃医生预检提示中选择取消时抛出 */
+private class LaunchCrashDoctorDeclined : RuntimeException("Launch declined at crash doctor pre-flight")
+
 
 /**
  * 游戏启动器
@@ -95,6 +102,8 @@ class GameLaunchFlow(scope: CoroutineScope) {
      * @param ensureVulkanSupported 校验设备 Vulkan 能力，不满足时挂起展示检测流程
      * @param onRendererUnsupported 挂起展示渲染器不兼容确认框，返回是否忽略风险继续启动
      * @param onRendererDeclined 用户在渲染器不兼容确认框选择取消
+     * @param onCrashDoctorProblems 挂起展示崩溃医生预检结果，返回是否继续启动
+     * @param onCrashDoctorDeclined 用户在崩溃医生预检中选择取消
      */
     fun launch(
         context: Context,
@@ -104,6 +113,8 @@ class GameLaunchFlow(scope: CoroutineScope) {
         ensureVulkanSupported: suspend (String?, VulkanCheckRequest) -> Boolean = { _, _ -> true },
         onRendererUnsupported: suspend (RendererInterface, Version) -> Boolean = { _, _ -> true },
         onRendererDeclined: () -> Unit = {},
+        onCrashDoctorProblems: suspend (List<CrashFinding>, Version) -> Boolean = { _, _ -> true },
+        onCrashDoctorDeclined: () -> Unit = {},
         onReloginRequired: (Account) -> Unit = {},
         onRefreshFailed: (Account, Throwable) -> Unit = { _, _ -> },
         isRunning: () -> Unit = {},
@@ -137,6 +148,7 @@ class GameLaunchFlow(scope: CoroutineScope) {
                             exitActivity = exitActivity,
                             ensureVulkanSupported = ensureVulkanSupported,
                             onRendererUnsupported = onRendererUnsupported,
+                            onCrashDoctorProblems = onCrashDoctorProblems,
                             onError = handleError
                         )
                     )
@@ -148,6 +160,7 @@ class GameLaunchFlow(scope: CoroutineScope) {
                     is LaunchReloginRequired -> onReloginRequired(th.account)
                     is LaunchCheckFailed -> onRefreshFailed(th.account, th.cause ?: th)
                     is LaunchRendererDeclined -> onRendererDeclined()
+                    is LaunchCrashDoctorDeclined -> onCrashDoctorDeclined()
                     else -> handleError(
                         ErrorViewModel.ThrowableMessage(
                             title = androidText(R.string.generic_error),
@@ -174,6 +187,7 @@ class GameLaunchFlow(scope: CoroutineScope) {
         exitActivity: () -> Unit,
         ensureVulkanSupported: suspend (String?, VulkanCheckRequest) -> Boolean,
         onRendererUnsupported: suspend (RendererInterface, Version) -> Boolean,
+        onCrashDoctorProblems: suspend (List<CrashFinding>, Version) -> Boolean,
         onError: (ErrorViewModel.ThrowableMessage) -> Unit
     ): TaskFlowExecutor.TaskPhase {
         //检查是否联网，根据这个条件决定是否校验账号
@@ -263,7 +277,12 @@ class GameLaunchFlow(scope: CoroutineScope) {
                 title = androidText(R.string.launch_check_environment),
                 dispatcher = Dispatchers.IO
             ) { task ->
-                val patchedManifest = checkMods(version)
+                val (patchedManifest, mods) = checkMods(version)
+                // 崩溃医生预检仅基于模组清单（不读取可能陈旧的 latest_game.log）；Rust 引擎版本走上方 isRustEngine 分支，不经过此处
+                val findings = JavaLogAnalyser.analyseInventory(mods.toModSummaries())
+                if (findings.isNotEmpty() && !onCrashDoctorProblems(findings, version)) {
+                    throw LaunchCrashDoctorDeclined()
+                }
                 checkRendererSupport(
                     version = version,
                     ensureVulkanSupported = ensureVulkanSupported,
@@ -376,9 +395,9 @@ class GameLaunchFlow(scope: CoroutineScope) {
 
     /**
      * 扫描模组列表并开启对应功能
-     * @return 经过补丁的游戏清单，为 null 则表示没什么补丁
+     * @return 经过补丁的游戏清单（为 null 则表示没什么补丁）与扫描到的本地模组列表
      */
-    private suspend fun checkMods(version: Version): GameManifest? {
+    private suspend fun checkMods(version: Version): Pair<GameManifest?, List<LocalMod>> {
         val modsDir = VersionFolders.MOD.getDir(version.getGameDir())
         val mods = AllModReader(modsDir).readAllLocals()
         version.fpeEmulatorModDetected = detectFpeEmulatorMods(mods)
@@ -388,7 +407,7 @@ class GameLaunchFlow(scope: CoroutineScope) {
         }
 
         val patched = patchLwjgl3ifyIfNeeded(version, mods)
-        return patched
+        return patched to mods
     }
 
     /**
