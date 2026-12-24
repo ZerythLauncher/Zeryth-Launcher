@@ -68,6 +68,7 @@ import android.zeryth.launcher.ui.theme.onBackgroundColor
  * @param onShareLogs 分享日志
  * @param onBack 返回
  * @param showLaunchAnyway 是否在底部展示“仍然启动”按钮
+ * @param subtitle 标题下方的副标题（如退出码说明），为 null 时不显示
  */
 @Composable
 fun CrashDoctorScreen(
@@ -77,7 +78,8 @@ fun CrashDoctorScreen(
     onShareLogs: () -> Unit = {},
     onBack: () -> Unit = {},
     showLaunchAnyway: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
 ) {
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -106,6 +108,13 @@ fun CrashDoctorScreen(
                 Text(
                     text = stringResource(R.string.crash_doctor_title),
                     style = MaterialTheme.typography.titleLarge
+                )
+            }
+
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall
                 )
             }
 

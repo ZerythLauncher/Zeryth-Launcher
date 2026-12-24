@@ -354,3 +354,22 @@ private fun Version.manifestMajorVersion(): Int? = runCatching {
     } ?: VersionInfoParser(this).setInheriting().build()
     manifest.javaVersion?.majorVersion
 }.getOrNull()
+
+/**
+ * 读取最新原版崩溃报告（crash-reports/*.txt）与游戏日志（logs/latest.log）的尾部内容，
+ * 补充给 Crash Doctor 分析
+ */
+suspend fun Version.readExtraCrashLogLines(): List<String> = withContext(Dispatchers.IO) {
+    val lines = mutableListOf<String>()
+    runCatching {
+        File(getGameDir(), "crash-reports").listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".txt") }
+            ?.maxByOrNull { it.lastModified() }
+            ?.let { lines += LogTailReader.readTail(it) }
+    }
+    runCatching {
+        val latestLog = File(getGameDir(), "logs/latest.log")
+        if (latestLog.isFile) lines += LogTailReader.readTail(latestLog)
+    }
+    lines
+}

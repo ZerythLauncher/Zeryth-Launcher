@@ -29,6 +29,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import android.zeryth.launcher.R
 import android.zeryth.launcher.game.crashdoctor.CrashDoctorState
 import android.zeryth.launcher.game.crashdoctor.DisableModOutcome
 import android.zeryth.launcher.game.crashdoctor.JavaLogAnalyser
@@ -37,6 +39,7 @@ import android.zeryth.launcher.game.crashdoctor.disableModByFinding
 import android.zeryth.launcher.game.crashdoctor.crashDoctorInstanceConfig
 import android.zeryth.launcher.game.crashdoctor.crashDoctorLoaderLabel
 import android.zeryth.launcher.game.crashdoctor.crashDoctorMinecraftVersion
+import android.zeryth.launcher.game.crashdoctor.readExtraCrashLogLines
 import android.zeryth.launcher.game.crashdoctor.toModSummariesWithMetadata
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionFolders
@@ -95,10 +98,16 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                 var state by remember { mutableStateOf<CrashDoctorState>(CrashDoctorState.Loading) }
                 var loadedLines by remember { mutableStateOf<List<String>>(emptyList()) }
                 val scope = rememberCoroutineScope()
+                val subtitle = if (payload.isSignal) {
+                    stringResource(R.string.crash_singnal_message, payload.code)
+                } else {
+                    stringResource(R.string.crash_exit_message, payload.code)
+                }
 
                 LaunchedEffect(payload) {
                     try {
-                        val lines = LogTailReader.readTail(File(payload.logPath))
+                        val lines = LogTailReader.readTail(File(payload.logPath)) +
+                                (payload.version?.readExtraCrashLogLines() ?: emptyList())
                         loadedLines = lines
                         val mods = payload.version?.let { version ->
                             AllModReader(VersionFolders.MOD.getDir(version.getGameDir()))
@@ -182,7 +191,8 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                         }
                     },
                     onBack = { finish() },
-                    showLaunchAnyway = false
+                    showLaunchAnyway = false,
+                    subtitle = subtitle
                 )
             }
         }
