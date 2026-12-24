@@ -187,6 +187,44 @@
     <string name="crash_launch_crash_title">App Launch Failed</string>
     <!-- Message of the dialog shown when the launcher fails to start -->
     <string name="crash_launch_crash_message">The launcher encountered a serious problem and crashed during startup</string>
+    <!-- Title of the Crash Doctor screen and pre-flight dialog -->
+    <string name="crash_doctor_title">Crash Doctor</string>
+    <!-- Loading text shown while the Crash Doctor analyzes the crash log -->
+    <string name="crash_doctor_loading">Checking the logs for problems...</string>
+    <!-- Title shown by the Crash Doctor when no known problem is found -->
+    <string name="crash_doctor_clean_title">No problems found</string>
+    <!-- Body shown by the Crash Doctor when no known problem is found -->
+    <string name="crash_doctor_clean_message">The Crash Doctor could not find a known issue in this crash log.</string>
+    <!-- Title shown by the Crash Doctor when diagnosis itself fails -->
+    <string name="crash_doctor_error_title">Diagnosis Failed</string>
+    <!-- Button to disable the problematic mod -->
+    <string name="crash_doctor_fix_disable_mod">Disable Mod</string>
+    <!-- Outcome shown after a mod was disabled; %1$s is the resulting file path -->
+    <string name="crash_doctor_disable_ok">Mod disabled: %1$s</string>
+    <!-- Outcome shown when disabling a mod made no change -->
+    <string name="crash_doctor_disable_no_change">No change was made; the mod is already disabled or missing.</string>
+    <!-- Outcome shown when disabling a mod failed; %1$s is the failure reason -->
+    <string name="crash_doctor_disable_failed">Could not disable the mod: %1$s</string>
+    <!-- Button to continue launching despite detected problems -->
+    <string name="crash_doctor_launch_anyway">Launch Anyway</string>
+    <!-- Button to share the crash log -->
+    <string name="crash_doctor_share_logs">Share Logs</string>
+    <!-- Note shown when the mod list was unavailable and mod checks were skipped -->
+    <string name="crash_doctor_log_only_note">The mod list was not available, so mod-related checks were skipped.</string>
+    <!-- Crash Doctor cause label for a mod mixin failure -->
+    <string name="crash_doctor_cause_mixin_failure">Mod mixin failed to apply</string>
+    <!-- Crash Doctor cause label for a missing method error -->
+    <string name="crash_doctor_cause_no_such_method">Missing method (NoSuchMethodError)</string>
+    <!-- Crash Doctor cause label for a missing class error -->
+    <string name="crash_doctor_cause_no_class_def_found">Missing class (NoClassDefFoundError)</string>
+    <!-- Crash Doctor cause label for a missing mod dependency -->
+    <string name="crash_doctor_cause_missing_dependency">Missing mod dependency</string>
+    <!-- Crash Doctor cause label for a wrong Java version -->
+    <string name="crash_doctor_cause_wrong_java_version">Wrong Java version</string>
+    <!-- Crash Doctor cause label for running out of memory -->
+    <string name="crash_doctor_cause_out_of_memory">Out of memory</string>
+    <!-- Crash Doctor cause label for duplicate enabled mod IDs -->
+    <string name="crash_doctor_cause_duplicate_mod_id">Duplicate mod ID</string>
     <!-- Error message shown when importing an image, such as a skin or icon, fails -->
     <string name="error_import_image">An error occurred while importing the image</string>
     <!-- Error message shown when importing a file fails -->
