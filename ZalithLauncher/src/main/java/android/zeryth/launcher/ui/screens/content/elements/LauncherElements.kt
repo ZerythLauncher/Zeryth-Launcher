@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -69,6 +70,7 @@ import android.zeryth.launcher.game.crashdoctor.CrashFinding
 import android.zeryth.launcher.game.crashdoctor.DisableModOutcome
 import android.zeryth.launcher.game.crashdoctor.JavaLogAnalyser
 import android.zeryth.launcher.game.crashdoctor.disableModByFinding
+import android.zeryth.launcher.game.crashdoctor.crashDoctorInstanceConfig
 import android.zeryth.launcher.game.crashdoctor.crashDoctorLoaderLabel
 import android.zeryth.launcher.game.crashdoctor.crashDoctorMinecraftVersion
 import android.zeryth.launcher.game.crashdoctor.toModSummariesWithMetadata
@@ -277,6 +279,7 @@ fun LaunchGameOperation(
             )
         }
         is LaunchGameOperation.CrashDoctorProblems -> {
+            val context = LocalContext.current
             var fixResults by remember(operation.version) { mutableStateOf(emptyMap<String, DisableModOutcome>()) }
             var currentFindings by remember(operation.version) { mutableStateOf(operation.findings) }
             val scope = rememberCoroutineScope()
@@ -295,7 +298,12 @@ fun LaunchGameOperation(
                             currentFindings = JavaLogAnalyser.analyseInventory(
                                 mods,
                                 operation.version.crashDoctorMinecraftVersion(),
-                                operation.version.crashDoctorLoaderLabel()
+                                operation.version.crashDoctorLoaderLabel(),
+                                // 渲染器校验由启动流程的 checkRendererSupport 负责，诊断不重复解析渲染器
+                                instanceConfig = operation.version.crashDoctorInstanceConfig(
+                                    context,
+                                    includeRendererRange = false
+                                )
                             )
                         }
                     }

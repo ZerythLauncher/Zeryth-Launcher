@@ -36,6 +36,7 @@ import android.zeryth.launcher.game.account.microsoft.validateAccessToken
 import android.zeryth.launcher.game.account.refreshMicrosoft
 import android.zeryth.launcher.game.crashdoctor.CrashFinding
 import android.zeryth.launcher.game.crashdoctor.JavaLogAnalyser
+import android.zeryth.launcher.game.crashdoctor.crashDoctorInstanceConfig
 import android.zeryth.launcher.game.crashdoctor.crashDoctorLoaderLabel
 import android.zeryth.launcher.game.crashdoctor.crashDoctorMinecraftVersion
 import android.zeryth.launcher.game.crashdoctor.toModSummariesWithMetadata
@@ -284,7 +285,9 @@ class GameLaunchFlow(scope: CoroutineScope) {
                 val findings = JavaLogAnalyser.analyseInventory(
                     mods.toModSummariesWithMetadata(),
                     version.crashDoctorMinecraftVersion(),
-                    version.crashDoctorLoaderLabel()
+                    version.crashDoctorLoaderLabel(),
+                    // 渲染器校验由下方的 checkRendererSupport 负责，诊断不重复解析渲染器
+                    instanceConfig = version.crashDoctorInstanceConfig(context, includeRendererRange = false)
                 )
                 if (findings.isNotEmpty() && !onCrashDoctorProblems(findings, version)) {
                     throw LaunchCrashDoctorDeclined()

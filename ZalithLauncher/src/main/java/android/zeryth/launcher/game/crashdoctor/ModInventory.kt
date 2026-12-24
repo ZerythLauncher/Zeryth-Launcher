@@ -1,12 +1,22 @@
 package android.zeryth.launcher.game.crashdoctor
 
+import android.content.Context
+import android.zeryth.launcher.components.jre.Jre
+import android.zeryth.launcher.game.addons.modloader.ModLoader
+import android.zeryth.launcher.game.multirt.RuntimesManager
+import android.zeryth.launcher.game.renderer.Renderers
+import android.zeryth.launcher.game.renderer.loadRenderer
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionFolders
+import android.zeryth.launcher.game.version.installed.VersionInfoParser
 import android.zeryth.launcher.game.version.mod.AllModReader
 import android.zeryth.launcher.game.version.mod.DISABLED_MOD_SUFFIX
 import android.zeryth.launcher.game.version.mod.LocalMod
 import android.zeryth.launcher.game.version.mod.isDisabled
 import android.zeryth.launcher.game.version.mod.isEnabled
+import android.zeryth.launcher.game.versioninfo.models.GameManifest
+import android.zeryth.launcher.setting.GameSettings
+import android.zeryth.launcher.utils.GSON
 import com.google.gson.JsonParser
 import com.moandjiezana.toml.Toml
 import kotlinx.coroutines.CancellationException
@@ -253,4 +263,94 @@ private fun parseLitemod(text: String): String? = runCatching {
     JsonParser.parseString(text).asJsonObject
         .get("mcversion")?.takeIf { it.isJsonPrimitive }?.asString
         ?.takeIf { it.isNotBlank() }
+}.getOrNull()
+
+/**
+ * 解析崩溃诊断所需的实例配置（渲染器名称及 Minecraft 版本范围、Java 大版本、内存分配）。
+ * @param includeRendererRange 为 false 时完全跳过渲染器解析：
+ * 启动流程的 checkRendererSupport 已在启动前负责渲染器校验，诊断流程不应重复执行或重复弹窗。
+ */
+suspend fun Version.crashDoctorInstanceConfig(
+    context: Context,
+    includeRendererRange: Boolean,
+): InstanceConfig = withContext(Dispatchers.IO) {
+    var rendererLabel: String? = null
+    var minMc: String? = null
+    var maxMc: String? = null
+
+    if (includeRendererRange) {
+        // 镜像启动流程的渲染器解析：Renderers.setCurrentRenderer + LoadedRenderer 版本范围
+        // （参见 GameLaunchFlow.checkRendererSupport）；
+        // SFPEW 兼容层开启时隐藏最低版本要求（对 fpeProvided 的近似处理）
+        runCatching {
+            val renderer = Renderers.setCurrentRenderer(getRenderer())
+            val loaded = loadRenderer(renderer, this@crashDoctorInstanceConfig)
+            Triple(
+                renderer.getRendererName().takeIf { it.isNotBlank() },
+                if (loaded.sfpewLayerEnabled == true) null else loaded.getMinMCVersion(),
+                loaded.getMaxMCVersion(),
+            )
+        }.getOrNull()?.let { (label, minVersion, maxVersion) ->
+            rendererLabel = label
+            minMc = minVersion
+            maxMc = maxVersion
+        }
+    }
+
+    val javaMajor = resolveCrashDoctorJavaMajor()
+    val memoryMb = runCatching { getRamAllocation(context) }.getOrNull()
+
+    InstanceConfig(
+        rendererLabel = rendererLabel,
+        rendererMinMinecraft = minMc,
+        rendererMaxMinecraft = maxMc,
+        javaMajorVersion = javaMajor,
+        memoryMb = memoryMb,
+    )
+}
+
+/**
+ * 解析实例的 Java 大版本，镜像 GameLauncher.getRuntime 的解析流程
+ * （不调用其私有实现，以避免引入启动器 Activity 依赖）：
+ * 版本独立运行环境 → 全局运行环境 → 内置 JRE 8 回退 → 自动选择。
+ */
+private fun Version.resolveCrashDoctorJavaMajor(): Int? = runCatching {
+    val versionRuntime = getJavaRuntime()
+    var runtime = versionRuntime.ifEmpty { GameSettings.javaRuntime.getValue() }
+
+    if (!RuntimesManager.isRuntimeExists(runtime)) {
+        // 与 getRuntime 一致：运行环境不存在时回退到内置 Internal-8，并继续执行下方的自动选择逻辑（不提前返回）
+        runtime = Jre.JRE_8.jreName
+    } else if (versionRuntime.isNotEmpty()) {
+        // 与 getRuntime 一致：版本独立设置的运行环境有效时直接选用
+        return@runCatching RuntimesManager.forceReload(runtime).javaVersion.takeIf { it > 0 }
+    }
+
+    val pickedRuntime = RuntimesManager.forceReload(runtime)
+    if (GameSettings.autoPickJavaRuntime.getValue()) {
+        val targetJavaVersion = when (getVersionInfo()?.primaryLoader?.loader) {
+            ModLoader.BABRIC -> 17 // 与 getRuntime 一致：Babric 推荐使用 17
+            else -> manifestMajorVersion()
+                ?: JavaLogAnalyser.requiredJavaMajor(crashDoctorMinecraftVersion())
+                ?: 8
+        }
+        if (pickedRuntime.javaVersion == 0 || pickedRuntime.javaVersion < targetJavaVersion) {
+            RuntimesManager.getNearestJreName(targetJavaVersion)?.let { fallback ->
+                return@runCatching RuntimesManager.forceReload(fallback).javaVersion.takeIf { it > 0 }
+            }
+        }
+    }
+    pickedRuntime.javaVersion.takeIf { it > 0 }
+}.getOrNull()
+
+/**
+ * 从版本推导启动清单（GameManifest）声明的 Java 大版本。
+ * 镜像 GameLauncher.launch 的清单解析路径：优先解析已携带的 launchManifest JSON，
+ * 否则通过 VersionInfoParser 合并版本 JSON 与继承清单。
+ */
+private fun Version.manifestMajorVersion(): Int? = runCatching {
+    val manifest = launchManifest?.let { json ->
+        runCatching { GSON.fromJson(json, GameManifest::class.java) }.getOrNull()
+    } ?: VersionInfoParser(this).setInheriting().build()
+    manifest.javaVersion?.majorVersion
 }.getOrNull()

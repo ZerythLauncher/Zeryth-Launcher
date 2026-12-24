@@ -34,6 +34,7 @@ import android.zeryth.launcher.game.crashdoctor.DisableModOutcome
 import android.zeryth.launcher.game.crashdoctor.JavaLogAnalyser
 import android.zeryth.launcher.game.crashdoctor.LogTailReader
 import android.zeryth.launcher.game.crashdoctor.disableModByFinding
+import android.zeryth.launcher.game.crashdoctor.crashDoctorInstanceConfig
 import android.zeryth.launcher.game.crashdoctor.crashDoctorLoaderLabel
 import android.zeryth.launcher.game.crashdoctor.crashDoctorMinecraftVersion
 import android.zeryth.launcher.game.crashdoctor.toModSummariesWithMetadata
@@ -108,7 +109,10 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                             lines,
                             mods,
                             payload.version?.crashDoctorMinecraftVersion(),
-                            payload.version?.crashDoctorLoaderLabel()
+                            payload.version?.crashDoctorLoaderLabel(),
+                            instanceConfig = payload.version?.let {
+                                it.crashDoctorInstanceConfig(this@CrashDoctorActivity, includeRendererRange = true)
+                            }
                         )
                         state = if (findings.isEmpty()) {
                             CrashDoctorState.Clean
@@ -149,7 +153,11 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                                             loadedLines,
                                             newMods,
                                             version.crashDoctorMinecraftVersion(),
-                                            version.crashDoctorLoaderLabel()
+                                            version.crashDoctorLoaderLabel(),
+                                            instanceConfig = version.crashDoctorInstanceConfig(
+                                                this@CrashDoctorActivity,
+                                                includeRendererRange = true
+                                            )
                                         )
                                         state = if (newFindings.isEmpty()) {
                                             CrashDoctorState.Clean
