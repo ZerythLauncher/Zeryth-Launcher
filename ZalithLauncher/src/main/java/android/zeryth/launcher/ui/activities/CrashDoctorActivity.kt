@@ -31,27 +31,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import android.zeryth.launcher.R
-import android.zeryth.launcher.game.crashdoctor.CrashDoctorState
-import android.zeryth.launcher.game.crashdoctor.DisableModOutcome
-import android.zeryth.launcher.game.crashdoctor.JavaLogAnalyser
-import android.zeryth.launcher.game.crashdoctor.LogTailReader
 import android.zeryth.launcher.game.crashdoctor.disableAllMods
-import android.zeryth.launcher.game.crashdoctor.disableModByFinding
 import android.zeryth.launcher.game.crashdoctor.enableAllMods
-import android.zeryth.launcher.game.crashdoctor.crashDoctorInstanceConfig
-import android.zeryth.launcher.game.crashdoctor.crashDoctorLoaderLabel
-import android.zeryth.launcher.game.crashdoctor.crashDoctorMinecraftVersion
-import android.zeryth.launcher.game.crashdoctor.readExtraCrashLogLines
-import android.zeryth.launcher.game.crashdoctor.toModSummariesWithMetadata
 import android.zeryth.launcher.game.version.installed.Version
-import android.zeryth.launcher.game.version.installed.VersionFolders
-import android.zeryth.launcher.game.version.mod.AllModReader
 import android.zeryth.launcher.ui.base.BaseAppCompatActivity
+import android.zeryth.launcher.ui.screens.main.CrashDoctorController
+import android.zeryth.launcher.ui.screens.main.CrashDoctorMode
 import android.zeryth.launcher.ui.screens.main.CrashDoctorScreen
 import android.zeryth.launcher.ui.theme.ZalithLauncherTheme
 import android.zeryth.launcher.utils.file.shareFile
 import android.zeryth.launcher.utils.getParcelableSafely
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import java.io.File
@@ -97,8 +86,14 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
 
         setContent {
             ZalithLauncherTheme {
-                var state by remember { mutableStateOf<CrashDoctorState>(CrashDoctorState.Loading) }
-                var loadedLines by remember { mutableStateOf<List<String>>(emptyList()) }
+                val controller = remember(payload) {
+                    CrashDoctorController(
+                        context = this@CrashDoctorActivity,
+                        version = payload.version,
+                        mode = CrashDoctorMode.CrashLog,
+                        logPath = payload.logPath
+                    )
+                }
                 var doctorDisabledAll by remember { mutableStateOf(false) }
                 var bulkMessage by remember { mutableStateOf<String?>(null) }
                 val scope = rememberCoroutineScope()
@@ -108,116 +103,15 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                     stringResource(R.string.crash_exit_message, payload.code)
                 }
 
-                LaunchedEffect(payload) {
-                    try {
-                        val lines = LogTailReader.readTail(File(payload.logPath)) +
-                                (payload.version?.readExtraCrashLogLines() ?: emptyList())
-                        loadedLines = lines
-                        val mods = payload.version?.let { version ->
-                            AllModReader(VersionFolders.MOD.getDir(version.getGameDir()))
-                                .readAllLocals()
-                                .toModSummariesWithMetadata()
-                        } ?: emptyList()
-                        val findings = JavaLogAnalyser.analyse(
-                            lines,
-                            mods,
-                            payload.version?.crashDoctorMinecraftVersion(),
-                            payload.version?.crashDoctorLoaderLabel(),
-                            instanceConfig = payload.version?.let {
-                                it.crashDoctorInstanceConfig(
-                                    this@CrashDoctorActivity,
-                                    includeRendererRange = true,
-                                    includeVulkan = true
-                                )
-                            }
-                        )
-                        state = if (findings.isEmpty()) {
-                            CrashDoctorState.Clean
-                        } else {
-                            CrashDoctorState.Findings(
-                                findings = findings,
-                                inventoryAvailable = payload.version != null
-                            )
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        state = CrashDoctorState.Error(e.message ?: e::class.java.simpleName)
-                    }
-                }
-
-                suspend fun recomputeState(version: Version) {
-                    val cur = state as? CrashDoctorState.Findings
-                    val newMods = AllModReader(
-                        VersionFolders.MOD.getDir(version.getGameDir())
-                    ).readAllLocals().toModSummariesWithMetadata()
-                    val newFindings = JavaLogAnalyser.analyse(
-                        loadedLines,
-                        newMods,
-                        version.crashDoctorMinecraftVersion(),
-                        version.crashDoctorLoaderLabel(),
-                        instanceConfig = version.crashDoctorInstanceConfig(
-                            this@CrashDoctorActivity,
-                            includeRendererRange = true,
-                            includeVulkan = true
-                        )
-                    )
-                    state = if (newFindings.isEmpty()) {
-                        CrashDoctorState.Clean
-                    } else {
-                        CrashDoctorState.Findings(
-                            findings = newFindings,
-                            inventoryAvailable = true,
-                            fixResults = cur?.fixResults ?: emptyMap()
-                        )
-                    }
+                LaunchedEffect(controller) {
+                    controller.load()
                 }
 
                 CrashDoctorScreen(
-                    state = state,
+                    state = controller.state,
                     onDisableMod = { modId ->
                         scope.launch {
-                            val version = payload.version
-                            val cur = state as? CrashDoctorState.Findings
-                            if (version == null) {
-                                if (cur != null) {
-                                    val newResults = cur.fixResults +
-                                            (modId to DisableModOutcome.Failed("version unavailable"))
-                                    state = cur.copy(fixResults = newResults)
-                                }
-                            } else {
-                                val outcome = disableModByFinding(version, modId)
-                                if (cur != null) {
-                                    val newResults = cur.fixResults + (modId to outcome)
-                                    if (outcome is DisableModOutcome.Disabled) {
-                                        val newMods = AllModReader(
-                                            VersionFolders.MOD.getDir(version.getGameDir())
-                                        ).readAllLocals().toModSummariesWithMetadata()
-                                        val newFindings = JavaLogAnalyser.analyse(
-                                            loadedLines,
-                                            newMods,
-                                            version.crashDoctorMinecraftVersion(),
-                                            version.crashDoctorLoaderLabel(),
-                                            instanceConfig = version.crashDoctorInstanceConfig(
-                                                this@CrashDoctorActivity,
-                                                includeRendererRange = true,
-                                                includeVulkan = true
-                                            )
-                                        )
-                                        state = if (newFindings.isEmpty()) {
-                                            CrashDoctorState.Clean
-                                        } else {
-                                            CrashDoctorState.Findings(
-                                                findings = newFindings,
-                                                inventoryAvailable = true,
-                                                fixResults = newResults
-                                            )
-                                        }
-                                    } else {
-                                        state = cur.copy(fixResults = newResults)
-                                    }
-                                }
-                            }
+                            controller.disableMod(modId)
                         }
                     },
                     onShareLogs = {
@@ -236,7 +130,7 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                                 result.succeeded,
                                 result.failed
                             )
-                            recomputeState(version)
+                            controller.recompute()
                         }
                     },
                     onEnableAllMods = {
@@ -249,7 +143,7 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                                 result.succeeded,
                                 result.failed
                             )
-                            recomputeState(version)
+                            controller.recompute()
                         }
                     },
                     onBack = { finish() },

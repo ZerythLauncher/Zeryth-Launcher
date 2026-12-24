@@ -19,19 +19,24 @@
 package android.zeryth.launcher.ui.screens.main
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContent
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -40,24 +45,40 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import android.zeryth.launcher.R
 import android.zeryth.launcher.game.crashdoctor.CrashCause
 import android.zeryth.launcher.game.crashdoctor.CrashDoctorState
 import android.zeryth.launcher.game.crashdoctor.CrashFinding
 import android.zeryth.launcher.game.crashdoctor.CrashFix
 import android.zeryth.launcher.game.crashdoctor.DisableModOutcome
-import android.zeryth.launcher.ui.components.AppAlertDialog
+import android.zeryth.launcher.game.version.installed.Version
+import android.zeryth.launcher.ui.components.AppDialog
+import android.zeryth.launcher.ui.components.BackgroundCard
 import android.zeryth.launcher.ui.components.MarqueeText
 import android.zeryth.launcher.ui.components.ScalingActionButton
 import android.zeryth.launcher.ui.components.fadeEdge
+import android.zeryth.launcher.ui.components.rememberDialogMaxHeight
 import android.zeryth.launcher.ui.components.verticalScrollWithBar
 import android.zeryth.launcher.ui.theme.backgroundColor
+import android.zeryth.launcher.ui.theme.cardColor
 import android.zeryth.launcher.ui.theme.onBackgroundColor
+import android.zeryth.launcher.ui.theme.onCardColor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * Java Crash Doctor 独立页面
@@ -151,54 +172,200 @@ fun CrashDoctorScreen(
 }
 
 /**
- * 启动前的 Crash Doctor 对话框
+ * Crash Analyzer 弹窗
  *
- * @param findings 检测到的问题
- * @param fixResults 禁用模组的执行结果
- * @param inventoryAvailable 是否读取到了模组列表
- * @param onDisableMod 禁用指定 ID 的模组
- * @param onLaunchAnyway 忽略问题并继续启动
- * @param onDismiss 取消启动
+ * 崩溃页诊断与启动前预检共用的唯一弹窗实现。
+ * 点击单张卡片上的“Disable Mod”只在弹窗内切换待处理选择，不会立即修改文件；
+ * 点击“Fix Issues”后由 [onApplyFixes] 按顺序应用全部待处理禁用，随后关闭弹窗。
+ *
+ * @param state 当前诊断状态
+ * @param pendingDisableIds 已选中待处理的模组 ID 集合
+ * @param onTogglePendingDisable 切换某个模组 ID 的待处理选择
+ * @param onLaunchAnyway 忽略问题并继续启动/关闭
+ * @param onDismiss 关闭弹窗（放弃待处理选择并取消）
+ * @param onApplyFixes 顺序应用全部待处理的禁用操作
  */
 @Composable
-fun CrashDoctorPreflightDialog(
-    findings: List<CrashFinding>,
-    fixResults: Map<String, DisableModOutcome>,
-    inventoryAvailable: Boolean,
-    onDisableMod: (String) -> Unit,
+fun CrashAnalyzerDialog(
+    state: CrashDoctorState,
+    pendingDisableIds: Set<String>,
+    onTogglePendingDisable: (String) -> Unit,
     onLaunchAnyway: () -> Unit,
+    onDismiss: () -> Unit,
+    onApplyFixes: suspend () -> Unit
+) {
+    val configuration = LocalConfiguration.current
+    val widthFraction = if (configuration.screenWidthDp >= 600) 0.6f else 0.92f
+    val scope = rememberCoroutineScope()
+    var applyingFixes by remember { mutableStateOf(false) }
+
+    val canClose = !applyingFixes
+    val dismiss = { if (canClose) onDismiss() }
+
+    AppDialog(
+        onDismissRequest = dismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .padding(all = 16.dp)
+                .heightIn(max = rememberDialogMaxHeight())
+                .fillMaxHeight()
+                .fillMaxWidth(widthFraction),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .padding(all = 6.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = (maxHeight - 12.dp).coerceAtMost(rememberDialogMaxHeight())),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = cardColor(false),
+                contentColor = onCardColor(),
+                shadowElevation = 6.dp
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, top = 8.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            modifier = Modifier.weight(1f),
+                            text = stringResource(R.string.crash_analyzer_title),
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        IconButton(
+                            onClick = dismiss
+                        ) {
+                            Icon(
+                                modifier = Modifier.size(24.dp),
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = stringResource(R.string.generic_close)
+                            )
+                        }
+                    }
+
+                    CrashDoctorBody(
+                        state = state,
+                        onDisableMod = {},
+                        onLaunchAnyway = onLaunchAnyway,
+                        onShareLogs = {},
+                        showLaunchAnyway = false,
+                        showShareLogs = false,
+                        pendingDisableIds = pendingDisableIds,
+                        onTogglePendingDisable = if (applyingFixes) null else onTogglePendingDisable,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .padding(horizontal = 12.dp)
+                            .padding(top = 8.dp, bottom = 12.dp)
+                    )
+
+                    if (state is CrashDoctorState.Clean || state is CrashDoctorState.Findings) {
+                        Row(
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .padding(horizontal = 12.dp)
+                                .fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                modifier = Modifier.weight(0.5f),
+                                enabled = !applyingFixes,
+                                onClick = onLaunchAnyway
+                            ) {
+                                MarqueeText(text = stringResource(R.string.crash_doctor_launch_anyway))
+                            }
+
+                            Button(
+                                modifier = Modifier.weight(0.5f),
+                                enabled = !applyingFixes,
+                                onClick = {
+                                    if (pendingDisableIds.isEmpty()) {
+                                        onDismiss()
+                                    } else {
+                                        applyingFixes = true
+                                        scope.launch {
+                                            try {
+                                                onApplyFixes()
+                                                onDismiss()
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (_: Exception) {
+                                                onDismiss()
+                                            } finally {
+                                                applyingFixes = false
+                                            }
+                                        }
+                                    }
+                                }
+                            ) {
+                                MarqueeText(text = stringResource(R.string.crash_doctor_fix_issues))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 崩溃页上的 Crash Analyzer 弹窗宿主
+ *
+ * 与独立诊断页共用 [CrashDoctorController] 完成日志读取、分析与重算。
+ *
+ * @param logPath 崩溃日志路径
+ * @param version 崩溃实例
+ * @param onDismiss 关闭弹窗
+ */
+@Composable
+fun CrashAnalyzerCrashDialog(
+    logPath: String,
+    version: Version?,
     onDismiss: () -> Unit
 ) {
-    AppAlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(R.string.crash_doctor_title),
-                style = MaterialTheme.typography.titleLarge
-            )
-        },
-        text = {
-            CrashDoctorBody(
-                state = CrashDoctorState.Findings(
-                    findings = findings,
-                    inventoryAvailable = inventoryAvailable,
-                    fixResults = fixResults
-                ),
-                onDisableMod = onDisableMod,
-                onLaunchAnyway = onLaunchAnyway,
-                onShareLogs = {},
-                showLaunchAnyway = false,
-                showShareLogs = false
-            )
-        },
-        confirmButton = {
-            Button(onClick = onLaunchAnyway) {
-                MarqueeText(text = stringResource(R.string.crash_doctor_launch_anyway))
+    val context = LocalContext.current
+    val controller = remember(logPath, version) {
+        CrashDoctorController(
+            context = context,
+            version = version,
+            mode = CrashDoctorMode.CrashLog,
+            logPath = logPath
+        )
+    }
+    var pendingDisableIds by remember(controller) { mutableStateOf(emptySet<String>()) }
+
+    LaunchedEffect(controller) {
+        controller.load()
+    }
+
+    CrashAnalyzerDialog(
+        state = controller.state,
+        pendingDisableIds = pendingDisableIds,
+        onTogglePendingDisable = { modId ->
+            pendingDisableIds = if (modId in pendingDisableIds) {
+                pendingDisableIds - modId
+            } else {
+                pendingDisableIds + modId
             }
         },
-        dismissButton = {
-            FilledTonalButton(onClick = onDismiss) {
-                MarqueeText(text = stringResource(R.string.generic_cancel))
+        onLaunchAnyway = {
+            pendingDisableIds = emptySet()
+            onDismiss()
+        },
+        onDismiss = {
+            pendingDisableIds = emptySet()
+            onDismiss()
+        },
+        onApplyFixes = {
+            val ids = pendingDisableIds.toList()
+            for (id in ids) {
+                controller.disableMod(id)
             }
         }
     )
@@ -220,6 +387,8 @@ private fun CrashDoctorBody(
     onDisableAllMods: () -> Unit = {},
     onEnableAllMods: () -> Unit = {},
     bulkMessage: String? = null,
+    pendingDisableIds: Set<String> = emptySet(),
+    onTogglePendingDisable: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     when (state) {
@@ -283,7 +452,9 @@ private fun CrashDoctorBody(
                     CrashFindingItem(
                         finding = finding,
                         fixResults = state.fixResults,
-                        onDisableMod = onDisableMod
+                        onDisableMod = onDisableMod,
+                        pendingDisableIds = pendingDisableIds,
+                        onTogglePendingDisable = onTogglePendingDisable
                     )
                 }
 
@@ -355,56 +526,90 @@ private fun CrashDoctorBody(
 private fun CrashFindingItem(
     finding: CrashFinding,
     fixResults: Map<String, DisableModOutcome>,
-    onDisableMod: (String) -> Unit
+    onDisableMod: (String) -> Unit,
+    pendingDisableIds: Set<String> = emptySet(),
+    onTogglePendingDisable: ((String) -> Unit)? = null
 ) {
-    Column(
+    BackgroundCard(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        shape = MaterialTheme.shapes.large,
+        influencedByBackground = false
     ) {
-        Text(
-            text = stringResource(finding.cause.labelRes()),
-            style = MaterialTheme.typography.titleMedium
-        )
-        MarqueeText(
-            text = finding.subject,
-            style = MaterialTheme.typography.bodyMedium
-        )
-        for (line in finding.evidence) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             Text(
-                text = line,
-                style = MaterialTheme.typography.bodySmall
+                text = stringResource(finding.cause.labelRes()),
+                style = MaterialTheme.typography.titleMedium
             )
-        }
-
-        val fix = finding.fix
-        if (fix is CrashFix.DisableMod) {
-            ScalingActionButton(
-                onClick = { onDisableMod(fix.modId) },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                MarqueeText(text = stringResource(R.string.crash_doctor_fix_disable_mod))
+            MarqueeText(
+                text = finding.subject,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            for (line in finding.evidence) {
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
 
-            when (val outcome = fixResults[fix.modId]) {
-                is DisableModOutcome.Disabled -> {
-                    Text(
-                        text = stringResource(R.string.crash_doctor_disable_ok, outcome.resultingPath),
-                        style = MaterialTheme.typography.bodySmall
-                    )
+            val fix = finding.fix
+            if (fix is CrashFix.DisableMod) {
+                val pending = fix.modId in pendingDisableIds
+                ScalingActionButton(
+                    onClick = {
+                        val toggle = onTogglePendingDisable
+                        if (toggle != null) {
+                            toggle(fix.modId)
+                        } else {
+                            onDisableMod(fix.modId)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = if (pending) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors()
+                    }
+                ) {
+                    if (pending) {
+                        Icon(
+                            modifier = Modifier.size(18.dp),
+                            painter = painterResource(R.drawable.ic_check),
+                            contentDescription = null
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    MarqueeText(text = stringResource(R.string.crash_doctor_fix_disable_mod))
                 }
-                DisableModOutcome.NoChange -> {
-                    Text(
-                        text = stringResource(R.string.crash_doctor_disable_no_change),
-                        style = MaterialTheme.typography.bodySmall
-                    )
+
+                when (val outcome = fixResults[fix.modId]) {
+                    is DisableModOutcome.Disabled -> {
+                        Text(
+                            text = stringResource(R.string.crash_doctor_disable_ok, outcome.resultingPath),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    DisableModOutcome.NoChange -> {
+                        Text(
+                            text = stringResource(R.string.crash_doctor_disable_no_change),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    is DisableModOutcome.Failed -> {
+                        Text(
+                            text = stringResource(R.string.crash_doctor_disable_failed, outcome.reason),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    null -> Unit
                 }
-                is DisableModOutcome.Failed -> {
-                    Text(
-                        text = stringResource(R.string.crash_doctor_disable_failed, outcome.reason),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                null -> Unit
             }
         }
     }

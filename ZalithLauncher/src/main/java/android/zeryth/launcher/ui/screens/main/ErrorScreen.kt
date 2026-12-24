@@ -73,8 +73,10 @@ fun ErrorScreen(
     shareLogs: Boolean = true,
     canUpload: Boolean = false,
     canRestart: Boolean = true,
+    canDiagnose: Boolean = false,
     onShareLogsClick: () -> Unit = {},
     onUploadClick: () -> Unit = {},
+    onDiagnoseClick: () -> Unit = {},
     onRestartClick: () -> Unit = {},
     onExitClick: () -> Unit = {},
     onOrientationChanged: (Int) -> Unit = {},
@@ -90,8 +92,10 @@ fun ErrorScreen(
             shareLogs = shareLogs,
             canUpload = canUpload,
             canRestart = canRestart,
+            canDiagnose = canDiagnose,
             onShareLogsClick = onShareLogsClick,
             onUploadClick = onUploadClick,
+            onDiagnoseClick = onDiagnoseClick,
             onRestartClick = onRestartClick,
             onExitClick = onExitClick,
             onRotateClick = {
@@ -105,8 +109,10 @@ fun ErrorScreen(
             shareLogs = shareLogs,
             canUpload = canUpload,
             canRestart = canRestart,
+            canDiagnose = canDiagnose,
             onShareLogsClick = onShareLogsClick,
             onUploadClick = onUploadClick,
+            onDiagnoseClick = onDiagnoseClick,
             onRestartClick = onRestartClick,
             onExitClick = onExitClick,
             onRotateClick = {
@@ -126,8 +132,10 @@ private fun ErrorScreenLandscape(
     shareLogs: Boolean,
     canUpload: Boolean,
     canRestart: Boolean,
+    canDiagnose: Boolean,
     onShareLogsClick: () -> Unit,
     onUploadClick: () -> Unit,
+    onDiagnoseClick: () -> Unit,
     onRestartClick: () -> Unit,
     onExitClick: () -> Unit,
     onRotateClick: () -> Unit,
@@ -189,8 +197,10 @@ private fun ErrorScreenLandscape(
                 shareLogs = shareLogs,
                 canUpload = canUpload,
                 canRestart = canRestart,
+                canDiagnose = canDiagnose,
                 onShareLogsClick = onShareLogsClick,
                 onUploadClick = onUploadClick,
+                onDiagnoseClick = onDiagnoseClick,
                 onRestartClick = onRestartClick,
                 onExitClick = onExitClick
             )
@@ -207,8 +217,10 @@ private fun ErrorScreenPortrait(
     shareLogs: Boolean,
     canUpload: Boolean,
     canRestart: Boolean,
+    canDiagnose: Boolean,
     onShareLogsClick: () -> Unit,
     onUploadClick: () -> Unit,
+    onDiagnoseClick: () -> Unit,
     onRestartClick: () -> Unit,
     onExitClick: () -> Unit,
     onRotateClick: () -> Unit,
@@ -254,6 +266,17 @@ private fun ErrorScreenPortrait(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false }
                         ) {
+                            if (canDiagnose) {
+                                DropdownMenuItem(
+                                    text = {
+                                        MarqueeText(text = stringResource(R.string.crash_doctor_diagnose))
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        onDiagnoseClick()
+                                    }
+                                )
+                            }
                             if (canUpload) {
                                 DropdownMenuItem(
                                     text = {
@@ -366,8 +389,10 @@ private fun ActionLayout(
     shareLogs: Boolean,
     canUpload: Boolean,
     canRestart: Boolean,
+    canDiagnose: Boolean = false,
     onShareLogsClick: () -> Unit = {},
     onUploadClick: () -> Unit = {},
+    onDiagnoseClick: () -> Unit = {},
     onRestartClick: () -> Unit = {},
     onExitClick: () -> Unit = {}
 ) {
@@ -388,6 +413,14 @@ private fun ActionLayout(
         Column(
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom)
         ) {
+            if (canDiagnose) {
+                ScalingActionButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onDiagnoseClick
+                ) {
+                    MarqueeText(text = stringResource(R.string.crash_doctor_diagnose))
+                }
+            }
             if (canUpload) {
                 ScalingActionButton(
                     modifier = Modifier.fillMaxWidth(),

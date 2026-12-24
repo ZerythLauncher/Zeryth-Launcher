@@ -28,16 +28,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import com.jakewharton.processphoenix.ProcessPhoenix
 import android.zeryth.launcher.R
 import android.zeryth.launcher.context.COPY_LABEL_LINK
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.ui.base.BaseAppCompatActivity
-import android.zeryth.launcher.ui.components.MarqueeText
-import android.zeryth.launcher.ui.components.ScalingActionButton
+import android.zeryth.launcher.ui.screens.main.CrashAnalyzerCrashDialog
 import android.zeryth.launcher.ui.screens.main.ErrorScreen
 import android.zeryth.launcher.ui.screens.main.crashlogs.ShareLinkOperation
 import android.zeryth.launcher.ui.theme.ZalithLauncherTheme
@@ -139,6 +141,8 @@ class ErrorActivity : BaseAppCompatActivity() {
 
         setContent {
             ZalithLauncherTheme {
+                var showAnalyzer by remember { mutableStateOf(false) }
+
                 ShareLinkOperation(
                     operation = viewModel.operation,
                     onChange = { viewModel.operation = it },
@@ -161,6 +165,7 @@ class ErrorActivity : BaseAppCompatActivity() {
                         shareLogs = logExists,
                         canUpload = viewModel.canUpload,
                         canRestart = canRestart,
+                        canDiagnose = errorMessage.crashType == CrashType.GAME_CRASH,
                         onShareLogsClick = {
                             if (logExists) {
                                 shareFile(this@ErrorActivity, logFile)
@@ -168,6 +173,9 @@ class ErrorActivity : BaseAppCompatActivity() {
                         },
                         onUploadClick = {
                             viewModel.operation = ShareLinkOperation.Tip
+                        },
+                        onDiagnoseClick = {
+                            showAnalyzer = true
                         },
                         onRestartClick = {
                             ProcessPhoenix.triggerRebirth(this@ErrorActivity)
@@ -185,22 +193,15 @@ class ErrorActivity : BaseAppCompatActivity() {
                             text = errorMessage.messageBody,
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        if (errorMessage.crashType == CrashType.GAME_CRASH) {
-                            ScalingActionButton(
-                                onClick = {
-                                    showCrashDoctor(
-                                        this@ErrorActivity,
-                                        errorMessage.crashCode,
-                                        errorMessage.crashIsSignal,
-                                        errorMessage.logFile.absolutePath,
-                                        errorMessage.crashVersion
-                                    )
-                                }
-                            ) {
-                                MarqueeText(text = stringResource(R.string.crash_doctor_diagnose))
-                            }
-                        }
                     }
+                }
+
+                if (showAnalyzer && errorMessage.crashType == CrashType.GAME_CRASH) {
+                    CrashAnalyzerCrashDialog(
+                        logPath = errorMessage.logFile.absolutePath,
+                        version = errorMessage.crashVersion,
+                        onDismiss = { showAnalyzer = false }
+                    )
                 }
             }
         }
