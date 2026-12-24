@@ -227,6 +227,10 @@
     <string name="crash_doctor_cause_duplicate_mod_id">Duplicate mod ID</string>
     <!-- Crash Doctor action shown on the game crash screen -->
     <string name="crash_doctor_diagnose">Diagnose this crash</string>
+    <!-- Title of the Crash Doctor toggle in settings -->
+    <string name="crash_doctor_settings_title">Crash Doctor</string>
+    <!-- Summary of the Crash Doctor toggle in settings -->
+    <string name="crash_doctor_settings_summary">Check your mod list for problems before launching. You can always continue anyway.</string>
     <!-- Error message shown when importing an image, such as a skin or icon, fails -->
     <string name="error_import_image">An error occurred while importing the image</string>
     <!-- Error message shown when importing a file fails -->

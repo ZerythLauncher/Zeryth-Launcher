@@ -273,6 +273,16 @@ private fun MainMenu(
                 }
             )
 
+            //启用崩溃医生预检
+            SwitchSettingsCard(
+                modifier = Modifier.fillMaxWidth(),
+                position = CardPosition.Middle,
+                unit = MiscSettings.crashDoctorEnabled,
+                title = stringResource(R.string.crash_doctor_settings_title),
+                summary = stringResource(R.string.crash_doctor_settings_summary),
+                verticalAlignment = Alignment.CenterVertically
+            )
+
             val terracottaEnabled = MiscSettings.enableTerracotta.state
 
             //分享联机核心日志
