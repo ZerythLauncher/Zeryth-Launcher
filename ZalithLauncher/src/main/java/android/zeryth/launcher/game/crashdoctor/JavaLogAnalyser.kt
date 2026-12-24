@@ -149,7 +149,36 @@ object JavaLogAnalyser {
                 fix = builder.fix,
             )
         }
-        return result + analyseInventory(mods, instanceMinecraftVersion, instanceLoaderLabel, instanceConfig)
+        val base = result + analyseInventory(mods, instanceMinecraftVersion, instanceLoaderLabel, instanceConfig)
+        return if (base.isNotEmpty()) base else listOfNotNull(fallbackUnknownFinding(lines))
+    }
+
+    private fun fallbackUnknownFinding(lines: List<String>): CrashFinding? {
+        val exceptionToken = Regex("""[\w.$]+(?:Exception|Error)\b""")
+        fun candidate(line: String): Boolean {
+            val t = line.trim()
+            if (t.startsWith("at ")) return false
+            if (t.startsWith("Caused by:")) return true
+            if (line.contains("Exception in thread")) return true
+            if (line.contains("/FATAL]")) return true
+            if (line.contains("/ERROR]")) return true
+            return exceptionToken.containsMatchIn(line) && line.contains(":")
+        }
+        val idx = lines.indexOfLast { candidate(it) }
+        if (idx < 0) return null
+        val headline = lines[idx]
+        val subject = exceptionToken.find(headline)?.value?.substringAfterLast('.')?.takeIf { it.isNotBlank() }
+            ?: "Unknown crash"
+        val evidence = buildList {
+            add(headline)
+            addAll(lines.drop(idx + 1).filter { it.isNotBlank() }.take(3))
+        }
+        return CrashFinding(
+            cause = CrashCause.UNKNOWN_CRASH,
+            subject = subject,
+            evidence = evidence,
+            fix = CrashFix.None,
+        )
     }
 
     fun analyseInventory(

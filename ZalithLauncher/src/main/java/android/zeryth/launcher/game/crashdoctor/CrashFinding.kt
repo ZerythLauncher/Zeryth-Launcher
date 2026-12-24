@@ -15,6 +15,7 @@ enum class CrashCause {
     LOW_MEMORY_ALLOCATION,
     RENDERER_FAILURE,
     INVALID_JVM_ARGUMENTS,
+    UNKNOWN_CRASH,
 }
 
 sealed interface CrashFix {

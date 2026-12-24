@@ -679,4 +679,105 @@ class CrashDoctorAnalyserTest {
         ).single { it.cause == CrashCause.INVALID_JVM_ARGUMENTS }
         assertTrue(vmInit.evidence.isNotEmpty())
     }
+
+    @Test
+    fun stackTraceOnlyLogProducesUnknownCrashFallbackFinding() {
+        val findings = JavaLogAnalyser.analyse(
+            lines = listOf(
+                "[main/INFO]: Loading Minecraft 1.21.1",
+                "java.lang.NullPointerException: Cannot invoke \"Object.toString()\"",
+                "\tat com.example.somemod.Mod.onInit(Mod.java:42)",
+                "\tat net.minecraft.client.Main.main(Main.java:1)",
+            ),
+            mods = emptyList(),
+        )
+
+        assertEquals(1, findings.size)
+        val finding = findings.single()
+        assertEquals(CrashCause.UNKNOWN_CRASH, finding.cause)
+        assertEquals("NullPointerException", finding.subject)
+        assertTrue(finding.evidence.first().contains("NullPointerException"))
+        assertTrue(finding.evidence.any { it.trim().startsWith("at ") })
+        assertEquals(CrashFix.None, finding.fix)
+    }
+
+    @Test
+    fun lastExceptionCandidateWinsForUnknownCrashFallback() {
+        val findings = JavaLogAnalyser.analyse(
+            lines = listOf(
+                "Exception in thread \"Render thread\" java.lang.IllegalStateException: boom",
+                "\tat com.example.Foo.bar(Foo.java:1)",
+                "Caused by: java.util.concurrent.ExecutionException: broken",
+                "\tat com.example.Baz.qux(Baz.java:2)",
+            ),
+            mods = emptyList(),
+        )
+
+        val finding = findings.single { it.cause == CrashCause.UNKNOWN_CRASH }
+        assertEquals("ExecutionException", finding.subject)
+        assertTrue(finding.evidence.first().contains("broken"))
+        assertTrue(finding.evidence.any { it.trim().startsWith("at ") })
+    }
+
+    @Test
+    fun benignLogProducesNoFindingsWithFallback() {
+        val findings = JavaLogAnalyser.analyse(
+            lines = listOf(
+                "[main/INFO]: Loading properties",
+                "[main/INFO]: Done",
+            ),
+            mods = emptyList(),
+        )
+
+        assertTrue(findings.isEmpty())
+    }
+
+    @Test
+    fun knownRuleSuppressesUnknownCrashFallback() {
+        val findings = JavaLogAnalyser.analyse(
+            lines = listOf(
+                "[main/INFO]: Loading Minecraft 1.21.1",
+                "java.lang.OutOfMemoryError: Java heap space",
+                "\tat net.minecraft.client.Main.main(Main.java:1)",
+            ),
+            mods = emptyList(),
+        )
+
+        assertTrue(findings.any { it.cause == CrashCause.OUT_OF_MEMORY })
+        assertTrue(findings.none { it.cause == CrashCause.UNKNOWN_CRASH })
+    }
+
+    @Test
+    fun inventoryFindingSuppressesUnknownCrashFallback() {
+        val findings = JavaLogAnalyser.analyse(
+            lines = listOf(
+                "[main/INFO]: Loading Minecraft 1.21.1",
+                "java.lang.NullPointerException: something unknown",
+                "\tat com.example.somemod.Mod.onInit(Mod.java:42)",
+            ),
+            mods = listOf(
+                mod("sodium", "/mods/sodium-1.jar"),
+                mod("sodium", "/mods/sodium-2.jar"),
+            ),
+        )
+
+        assertTrue(findings.any { it.cause == CrashCause.DUPLICATE_MOD_ID })
+        assertTrue(findings.none { it.cause == CrashCause.UNKNOWN_CRASH })
+    }
+
+    @Test
+    fun fatalLogLineProducesUnknownCrashWithGenericSubject() {
+        val findings = JavaLogAnalyser.analyse(
+            lines = listOf(
+                "[main/INFO]: Starting game",
+                "[Render thread/FATAL]: Failed to start the game",
+            ),
+            mods = emptyList(),
+        )
+
+        val finding = findings.single { it.cause == CrashCause.UNKNOWN_CRASH }
+        assertEquals("Unknown crash", finding.subject)
+        assertTrue(finding.evidence.any { it.contains("/FATAL]") && it.contains("Failed to start the game") })
+        assertEquals(CrashFix.None, finding.fix)
+    }
 }

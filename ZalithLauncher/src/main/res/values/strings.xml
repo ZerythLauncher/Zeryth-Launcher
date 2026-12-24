@@ -239,6 +239,8 @@
     <string name="crash_doctor_cause_renderer_failure">Renderer failed to start</string>
     <!-- Crash Doctor cause label for invalid JVM arguments -->
     <string name="crash_doctor_cause_invalid_jvm_arguments">Invalid JVM arguments</string>
+    <!-- Crash Doctor cause label for an unrecognised crash -->
+    <string name="crash_doctor_cause_unknown_crash">Unknown crash</string>
     <!-- Crash Doctor action shown on the game crash screen -->
     <string name="crash_doctor_diagnose">Diagnose this crash</string>
     <!-- Title of the Crash Doctor toggle in settings -->

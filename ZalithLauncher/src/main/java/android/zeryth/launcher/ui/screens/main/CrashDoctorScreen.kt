@@ -366,4 +366,5 @@ private fun CrashCause.labelRes(): Int = when (this) {
     CrashCause.LOW_MEMORY_ALLOCATION -> R.string.crash_doctor_cause_low_memory_allocation
     CrashCause.RENDERER_FAILURE -> R.string.crash_doctor_cause_renderer_failure
     CrashCause.INVALID_JVM_ARGUMENTS -> R.string.crash_doctor_cause_invalid_jvm_arguments
+    CrashCause.UNKNOWN_CRASH -> R.string.crash_doctor_cause_unknown_crash
 }
