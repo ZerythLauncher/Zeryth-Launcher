@@ -36,7 +36,9 @@ import android.zeryth.launcher.game.account.microsoft.validateAccessToken
 import android.zeryth.launcher.game.account.refreshMicrosoft
 import android.zeryth.launcher.game.crashdoctor.CrashFinding
 import android.zeryth.launcher.game.crashdoctor.JavaLogAnalyser
-import android.zeryth.launcher.game.crashdoctor.toModSummaries
+import android.zeryth.launcher.game.crashdoctor.crashDoctorLoaderLabel
+import android.zeryth.launcher.game.crashdoctor.crashDoctorMinecraftVersion
+import android.zeryth.launcher.game.crashdoctor.toModSummariesWithMetadata
 import android.zeryth.launcher.game.download.game.GameLibDownloader
 import android.zeryth.launcher.game.renderer.RendererInterface
 import android.zeryth.launcher.game.renderer.Renderers
@@ -279,7 +281,11 @@ class GameLaunchFlow(scope: CoroutineScope) {
             ) { task ->
                 val (patchedManifest, mods) = checkMods(version)
                 // 崩溃医生预检仅基于模组清单（不读取可能陈旧的 latest_game.log）；Rust 引擎版本走上方 isRustEngine 分支，不经过此处
-                val findings = JavaLogAnalyser.analyseInventory(mods.toModSummaries())
+                val findings = JavaLogAnalyser.analyseInventory(
+                    mods.toModSummariesWithMetadata(),
+                    version.crashDoctorMinecraftVersion(),
+                    version.crashDoctorLoaderLabel()
+                )
                 if (findings.isNotEmpty() && !onCrashDoctorProblems(findings, version)) {
                     throw LaunchCrashDoctorDeclined()
                 }

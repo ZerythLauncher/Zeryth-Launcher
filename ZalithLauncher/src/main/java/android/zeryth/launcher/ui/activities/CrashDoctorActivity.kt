@@ -34,7 +34,9 @@ import android.zeryth.launcher.game.crashdoctor.DisableModOutcome
 import android.zeryth.launcher.game.crashdoctor.JavaLogAnalyser
 import android.zeryth.launcher.game.crashdoctor.LogTailReader
 import android.zeryth.launcher.game.crashdoctor.disableModByFinding
-import android.zeryth.launcher.game.crashdoctor.toModSummaries
+import android.zeryth.launcher.game.crashdoctor.crashDoctorLoaderLabel
+import android.zeryth.launcher.game.crashdoctor.crashDoctorMinecraftVersion
+import android.zeryth.launcher.game.crashdoctor.toModSummariesWithMetadata
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionFolders
 import android.zeryth.launcher.game.version.mod.AllModReader
@@ -100,9 +102,14 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                         val mods = payload.version?.let { version ->
                             AllModReader(VersionFolders.MOD.getDir(version.getGameDir()))
                                 .readAllLocals()
-                                .toModSummaries()
+                                .toModSummariesWithMetadata()
                         } ?: emptyList()
-                        val findings = JavaLogAnalyser.analyse(lines, mods)
+                        val findings = JavaLogAnalyser.analyse(
+                            lines,
+                            mods,
+                            payload.version?.crashDoctorMinecraftVersion(),
+                            payload.version?.crashDoctorLoaderLabel()
+                        )
                         state = if (findings.isEmpty()) {
                             CrashDoctorState.Clean
                         } else {
@@ -137,8 +144,13 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                                     if (outcome is DisableModOutcome.Disabled) {
                                         val newMods = AllModReader(
                                             VersionFolders.MOD.getDir(version.getGameDir())
-                                        ).readAllLocals().toModSummaries()
-                                        val newFindings = JavaLogAnalyser.analyse(loadedLines, newMods)
+                                        ).readAllLocals().toModSummariesWithMetadata()
+                                        val newFindings = JavaLogAnalyser.analyse(
+                                            loadedLines,
+                                            newMods,
+                                            version.crashDoctorMinecraftVersion(),
+                                            version.crashDoctorLoaderLabel()
+                                        )
                                         state = if (newFindings.isEmpty()) {
                                             CrashDoctorState.Clean
                                         } else {

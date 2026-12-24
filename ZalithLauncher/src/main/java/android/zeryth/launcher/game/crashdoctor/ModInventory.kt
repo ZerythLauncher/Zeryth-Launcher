@@ -7,10 +7,13 @@ import android.zeryth.launcher.game.version.mod.DISABLED_MOD_SUFFIX
 import android.zeryth.launcher.game.version.mod.LocalMod
 import android.zeryth.launcher.game.version.mod.isDisabled
 import android.zeryth.launcher.game.version.mod.isEnabled
+import com.google.gson.JsonParser
+import com.moandjiezana.toml.Toml
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.zip.ZipFile
 
 /**
  * 将本地模组映射为引擎无关的摘要
@@ -67,3 +70,187 @@ suspend fun disableModByFinding(version: Version, modId: String): DisableModOutc
             DisableModOutcome.Failed(e.message ?: e::class.java.simpleName)
         }
     }
+
+/**
+ * 提取实例的 Minecraft 版本号（仅接受纯版本号，如 1.20.1）
+ */
+fun Version.crashDoctorMinecraftVersion(): String? {
+    val candidate = getVersionInfo()?.minecraftVersion ?: getVersionName()
+    val trimmed = candidate.trim()
+    return trimmed.takeIf { Regex("""^\d+\.\d+(\.\d+)?$""").matches(it) }
+}
+
+/**
+ * 提取实例的主加载器显示名称
+ */
+fun Version.crashDoctorLoaderLabel(): String? =
+    getVersionInfo()?.primaryLoader?.loader?.displayName?.takeIf { it.isNotBlank() }
+
+/**
+ * 在 IO 线程将本地模组映射为摘要，并读取 jar 内的 Minecraft 依赖与支持加载器
+ */
+suspend fun List<LocalMod>.toModSummariesWithMetadata(): List<ModSummary> =
+    withContext(Dispatchers.IO) {
+        map { it.toModSummary().withJarMetadata() }
+    }
+
+/**
+ * 从模组 jar 的元数据文件中读取 Minecraft 依赖版本与支持的加载器
+ */
+private fun ModSummary.withJarMetadata(): ModSummary {
+    val file = File(filePath)
+    if (!file.isFile) return this
+    val loaders = mutableSetOf<String>()
+    var minecraftDepends: String? = null
+    runCatching {
+        ZipFile(file).use { zip ->
+            fun entryText(name: String): String? {
+                val entry = zip.getEntry(name) ?: return null
+                if (entry.size > 1_048_576) return null
+                return zip.getInputStream(entry).bufferedReader().use { it.readText() }
+            }
+
+            if (zip.getEntry("fabric.mod.json") != null) {
+                loaders += "Fabric"
+                if (minecraftDepends == null) {
+                    minecraftDepends = runCatching {
+                        entryText("fabric.mod.json")?.let { parseFabricMinecraft(it) }
+                    }.getOrNull()
+                }
+            }
+            if (zip.getEntry("quilt.mod.json") != null) {
+                loaders += "Quilt"
+                if (minecraftDepends == null) {
+                    minecraftDepends = runCatching {
+                        entryText("quilt.mod.json")?.let { parseQuiltMinecraft(it) }
+                    }.getOrNull()
+                }
+            }
+            if (zip.getEntry("META-INF/mods.toml") != null) {
+                loaders += "Forge"
+                if (minecraftDepends == null) {
+                    minecraftDepends = runCatching {
+                        entryText("META-INF/mods.toml")?.let { parseTomlMinecraft(it, id) }
+                    }.getOrNull()
+                }
+            }
+            if (zip.getEntry("META-INF/neoforge.mods.toml") != null) {
+                loaders += "NeoForge"
+                if (minecraftDepends == null) {
+                    minecraftDepends = runCatching {
+                        entryText("META-INF/neoforge.mods.toml")?.let { parseTomlMinecraft(it, id) }
+                    }.getOrNull()
+                }
+            }
+            if (zip.getEntry("mcmod.info") != null) {
+                loaders += "Forge"
+                if (minecraftDepends == null) {
+                    minecraftDepends = runCatching {
+                        entryText("mcmod.info")?.let { parseMcmodInfo(it) }
+                    }.getOrNull()
+                }
+            }
+            if (zip.getEntry("litemod.json") != null) {
+                loaders += "LiteLoader"
+                if (minecraftDepends == null) {
+                    minecraftDepends = runCatching {
+                        entryText("litemod.json")?.let { parseLitemod(it) }
+                    }.getOrNull()
+                }
+            }
+        }
+    }
+    return copy(
+        minecraftDepends = minecraftDepends,
+        supportedLoaders = loaders.toList(),
+    )
+}
+
+/** 解析 fabric.mod.json 的 depends.minecraft */
+private fun parseFabricMinecraft(text: String): String? = runCatching {
+    val root = JsonParser.parseString(text).asJsonObject
+    val depends = root.get("depends")?.takeIf { it.isJsonObject }?.asJsonObject
+        ?: return@runCatching null
+    val minecraft = depends.get("minecraft") ?: return@runCatching null
+    when {
+        minecraft.isJsonPrimitive -> minecraft.asString
+        minecraft.isJsonArray -> minecraft.asJsonArray
+            .firstOrNull { it.isJsonPrimitive }?.asString
+        else -> null
+    }
+}.getOrNull()
+
+/** 解析 quilt.mod.json 的 quilt_loader.depends 中的 minecraft 版本 */
+private fun parseQuiltMinecraft(text: String): String? = runCatching {
+    val root = JsonParser.parseString(text).asJsonObject
+    val depends = root.get("quilt_loader")?.takeIf { it.isJsonObject }?.asJsonObject
+        ?.get("depends") ?: return@runCatching null
+    if (depends.isJsonArray) {
+        val mc = depends.asJsonArray.firstOrNull { element ->
+            element.isJsonObject &&
+                element.asJsonObject.get("id")?.takeIf { it.isJsonPrimitive }?.asString == "minecraft"
+        }?.asJsonObject ?: return@runCatching null
+        val versions = mc.get("versions") ?: mc.get("value")
+        when {
+            versions == null -> null
+            versions.isJsonPrimitive -> versions.asString
+            versions.isJsonArray -> versions.asJsonArray
+                .firstOrNull { it.isJsonPrimitive }?.asString
+            else -> null
+        }
+    } else if (depends.isJsonObject) {
+        val minecraft = depends.asJsonObject.get("minecraft") ?: return@runCatching null
+        when {
+            minecraft.isJsonPrimitive -> minecraft.asString
+            minecraft.isJsonObject -> {
+                val versions = minecraft.asJsonObject.get("versions")
+                when {
+                    versions == null -> null
+                    versions.isJsonPrimitive -> versions.asString
+                    versions.isJsonArray -> versions.asJsonArray
+                        .firstOrNull { it.isJsonPrimitive }?.asString
+                    else -> null
+                }
+            }
+            else -> null
+        }
+    } else {
+        null
+    }
+}.getOrNull()
+
+/** 解析 mods.toml 的 dependencies 中 modId 为 minecraft 的 versionRange */
+private fun parseTomlMinecraft(text: String, modId: String): String? = runCatching {
+    val toml = Toml().read(text)
+    val flatDependencies = runCatching {
+        toml.getTables("dependencies")?.mapNotNull {
+            runCatching { it.toMap() }.getOrNull()
+        }.orEmpty()
+    }.getOrNull().orEmpty()
+    val nestedDependencies = runCatching {
+        toml.getTable("dependencies")?.getTables(modId)?.mapNotNull {
+            runCatching { it.toMap() }.getOrNull()
+        }.orEmpty()
+    }.getOrNull().orEmpty()
+    (flatDependencies + nestedDependencies)
+        .firstOrNull { it["modId"] == "minecraft" }
+        ?.get("versionRange") as? String
+}.getOrNull()
+
+/** 解析 mcmod.info 的 modList[0].mcversion */
+private fun parseMcmodInfo(text: String): String? = runCatching {
+    val root = JsonParser.parseString(text).asJsonObject
+    val modList = root.get("modList")?.takeIf { it.isJsonArray }?.asJsonArray
+        ?: return@runCatching null
+    val first = modList.firstOrNull { it.isJsonObject }?.asJsonObject
+        ?: return@runCatching null
+    first.get("mcversion")?.takeIf { it.isJsonPrimitive }?.asString
+        ?.takeIf { it.isNotBlank() }
+}.getOrNull()
+
+/** 解析 litemod.json 的 mcversion */
+private fun parseLitemod(text: String): String? = runCatching {
+    JsonParser.parseString(text).asJsonObject
+        .get("mcversion")?.takeIf { it.isJsonPrimitive }?.asString
+        ?.takeIf { it.isNotBlank() }
+}.getOrNull()

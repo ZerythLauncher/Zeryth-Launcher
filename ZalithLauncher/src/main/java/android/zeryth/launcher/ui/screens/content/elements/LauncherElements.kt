@@ -69,7 +69,9 @@ import android.zeryth.launcher.game.crashdoctor.CrashFinding
 import android.zeryth.launcher.game.crashdoctor.DisableModOutcome
 import android.zeryth.launcher.game.crashdoctor.JavaLogAnalyser
 import android.zeryth.launcher.game.crashdoctor.disableModByFinding
-import android.zeryth.launcher.game.crashdoctor.toModSummaries
+import android.zeryth.launcher.game.crashdoctor.crashDoctorLoaderLabel
+import android.zeryth.launcher.game.crashdoctor.crashDoctorMinecraftVersion
+import android.zeryth.launcher.game.crashdoctor.toModSummariesWithMetadata
 import android.zeryth.launcher.game.plugin.ApkPlugin
 import android.zeryth.launcher.game.plugin.natives.NativePluginManager
 import android.zeryth.launcher.game.plugin.renderer.RendererPluginManager
@@ -289,8 +291,12 @@ fun LaunchGameOperation(
                         if (outcome is DisableModOutcome.Disabled) {
                             val mods = AllModReader(
                                 VersionFolders.MOD.getDir(operation.version.getGameDir())
-                            ).readAllLocals().toModSummaries()
-                            currentFindings = JavaLogAnalyser.analyseInventory(mods)
+                            ).readAllLocals().toModSummariesWithMetadata()
+                            currentFindings = JavaLogAnalyser.analyseInventory(
+                                mods,
+                                operation.version.crashDoctorMinecraftVersion(),
+                                operation.version.crashDoctorLoaderLabel()
+                            )
                         }
                     }
                 },
