@@ -21,10 +21,12 @@ package android.zeryth.launcher.viewmodel
 import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.zeryth.launcher.game.crashdoctor.CrashFinding
 import android.zeryth.launcher.game.launch.GameLaunchFlow
 import android.zeryth.launcher.game.renderer.RendererInterface
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionsManager
+import android.zeryth.launcher.setting.MiscSettings
 import android.zeryth.launcher.ui.screens.content.elements.LaunchGameOperation
 import android.zeryth.launcher.ui.screens.content.elements.QuickPlay
 import android.zeryth.launcher.utils.device.VulkanCheckRequest
@@ -51,6 +53,9 @@ class LaunchGameViewModel : ViewModel() {
     /** 渲染器不兼容确认框的挂起续接 */
     private var rendererUnsupportedCont: Continuation<Boolean>? = null
 
+    /** 启动前崩溃医生预检的挂起续接 */
+    private var crashDoctorCont: Continuation<Boolean>? = null
+
     fun start(
         activity: Activity,
         version: Version,
@@ -69,6 +74,8 @@ class LaunchGameViewModel : ViewModel() {
                     ensureVulkanSupported = ensureVulkanSupported,
                     onRendererUnsupported = ::waitForRendererConfirmation,
                     onRendererDeclined = ::cancel,
+                    onCrashDoctorProblems = if (MiscSettings.crashDoctorEnabled.getValue()) ::waitForCrashDoctorConfirmation else { _, _ -> true },
+                    onCrashDoctorDeclined = ::cancel,
                     onError = { message ->
                         submitError(message)
                         cancel()
@@ -183,6 +190,22 @@ class LaunchGameViewModel : ViewModel() {
         }
     }
 
+    /**
+     * 挂起展示启动前崩溃医生预检结果，等待用户选择
+     * @return 用户选择继续启动时为 `true`
+     */
+    suspend fun waitForCrashDoctorConfirmation(findings: List<CrashFinding>, version: Version): Boolean {
+        return suspendCancellableCoroutine { continuation ->
+            crashDoctorCont = continuation
+            updateOperation(LaunchGameOperation.CrashDoctorProblems(findings, version))
+
+            continuation.invokeOnCancellation {
+                crashDoctorCont = null
+                updateOperation(LaunchGameOperation.None)
+            }
+        }
+    }
+
     /** 用户在渲染器不兼容确认框选择忽略风险，继续启动 */
     fun confirmUnsupportedRenderer() = resumeRendererUnsupported(true)
 
@@ -192,6 +215,18 @@ class LaunchGameViewModel : ViewModel() {
     private fun resumeRendererUnsupported(result: Boolean) {
         rendererUnsupportedCont?.resume(result)
         rendererUnsupportedCont = null
+        updateOperation(LaunchGameOperation.None)
+    }
+
+    /** 用户在崩溃医生预检中选择仍然启动 */
+    fun continueAnywayAfterCrashDoctor() = resumeCrashDoctor(true)
+
+    /** 用户在崩溃医生预检中选择取消，中止启动 */
+    fun dismissCrashDoctorProblems() = resumeCrashDoctor(false)
+
+    private fun resumeCrashDoctor(result: Boolean) {
+        crashDoctorCont?.resume(result)
+        crashDoctorCont = null
         updateOperation(LaunchGameOperation.None)
     }
 }

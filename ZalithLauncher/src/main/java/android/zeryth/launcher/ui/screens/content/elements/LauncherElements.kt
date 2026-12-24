@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -64,14 +65,21 @@ import android.zeryth.launcher.game.account.authServerName
 import android.zeryth.launcher.game.account.auth_server.AuthServerHelper
 import android.zeryth.launcher.game.account.isMicrosoftAccount
 import android.zeryth.launcher.game.account.microsoftLogin
+import android.zeryth.launcher.game.crashdoctor.CrashFinding
+import android.zeryth.launcher.game.crashdoctor.DisableModOutcome
+import android.zeryth.launcher.game.crashdoctor.JavaLogAnalyser
+import android.zeryth.launcher.game.crashdoctor.disableModByFinding
+import android.zeryth.launcher.game.crashdoctor.toModSummaries
 import android.zeryth.launcher.game.plugin.ApkPlugin
 import android.zeryth.launcher.game.plugin.natives.NativePluginManager
 import android.zeryth.launcher.game.plugin.renderer.RendererPluginManager
 import android.zeryth.launcher.game.renderer.RendererInterface
 import android.zeryth.launcher.game.renderer.Renderers
 import android.zeryth.launcher.game.version.installed.Version
+import android.zeryth.launcher.game.version.installed.VersionFolders
 import android.zeryth.launcher.game.version.installed.utils.isBiggerVer
 import android.zeryth.launcher.game.version.installed.utils.isLowerVer
+import android.zeryth.launcher.game.version.mod.AllModReader
 import android.zeryth.launcher.setting.LauncherSettings
 import android.zeryth.launcher.setting.enums.BackgroundBlur
 import android.zeryth.launcher.ui.AndroidStringText
@@ -87,6 +95,7 @@ import android.zeryth.launcher.ui.components.VideoPlayer
 import android.zeryth.launcher.ui.components.rememberDialogMaxHeight
 import android.zeryth.launcher.ui.components.rememberLocalImageModel
 import android.zeryth.launcher.ui.screens.content.FirstLoginMenu
+import android.zeryth.launcher.ui.screens.main.CrashDoctorPreflightDialog
 import android.zeryth.launcher.ui.theme.cardColor
 import android.zeryth.launcher.ui.theme.onCardColor
 import android.zeryth.launcher.utils.canHandlePermission
@@ -105,6 +114,7 @@ import android.zeryth.launcher.viewmodel.sendToast
 import android.zeryth.launcher.viewmodel.whiteOverlayAlpha
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
 import java.io.File
@@ -139,6 +149,12 @@ sealed interface LaunchGameOperation {
     /** 当前渲染器不支持选中版本，等待用户选择是否忽略风险继续启动 */
     data class UnsupportedRenderer(
         val renderer: RendererInterface,
+        val version: Version
+    ) : LaunchGameOperation
+
+    /** 启动前崩溃医生预检发现问题，等待用户选择修复或继续启动 */
+    data class CrashDoctorProblems(
+        val findings: List<CrashFinding>,
         val version: Version
     ) : LaunchGameOperation
 
@@ -256,6 +272,30 @@ fun LaunchGameOperation(
                 onDismiss = {
                     launchGameViewModel.dismissUnsupportedRenderer()
                 }
+            )
+        }
+        is LaunchGameOperation.CrashDoctorProblems -> {
+            var fixResults by remember(operation.version) { mutableStateOf(emptyMap<String, DisableModOutcome>()) }
+            var currentFindings by remember(operation.version) { mutableStateOf(operation.findings) }
+            val scope = rememberCoroutineScope()
+            CrashDoctorPreflightDialog(
+                findings = currentFindings,
+                fixResults = fixResults,
+                inventoryAvailable = true,
+                onDisableMod = { modId ->
+                    scope.launch {
+                        val outcome = disableModByFinding(operation.version, modId)
+                        fixResults = fixResults + (modId to outcome)
+                        if (outcome is DisableModOutcome.Disabled) {
+                            val mods = AllModReader(
+                                VersionFolders.MOD.getDir(operation.version.getGameDir())
+                            ).readAllLocals().toModSummaries()
+                            currentFindings = JavaLogAnalyser.analyseInventory(mods)
+                        }
+                    }
+                },
+                onLaunchAnyway = { launchGameViewModel.continueAnywayAfterCrashDoctor() },
+                onDismiss = { launchGameViewModel.dismissCrashDoctorProblems() }
             )
         }
         is LaunchGameOperation.UnsupportedPlugins -> {

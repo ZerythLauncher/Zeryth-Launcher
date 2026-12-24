@@ -49,6 +49,11 @@ object MiscSettings : SettingsRegistry() {
     val enableTerracotta = boolSetting("enableTerracotta", false)
 
     /**
+     * 是否启用启动前崩溃预检
+     */
+    val crashDoctorEnabled = boolSetting("crashDoctorEnabled", true)
+
+    /**
      * 是否使用自定义 EasyTier 服务器节点
      */
     val enableTerracottaNodes = boolSetting("enableTerracottaNodes", false)
