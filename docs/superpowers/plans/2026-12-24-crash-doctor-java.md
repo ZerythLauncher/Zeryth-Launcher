@@ -269,3 +269,11 @@ Shared names (used identically in every task):
 - Fix-1: `ModSummary` gains trailing `minecraftDepends` + `supportedLoaders` (filled by jar inspection in `ModInventory` — wired next in Fix-2); `JavaLogAnalyser` gains pure Minecraft version-range and loader-compatibility rules that take instance MC version and loader label as parameters.
 - The caller (Fix-2) derives the instance Minecraft version and loader label from `Version.getVersionInfo()`; hybrid jars are detected via their per-loader `supportedLoaders` set rather than the singleton `loaderLabel`.
 - New `CrashCause` values `WRONG_MINECRAFT_VERSION` and `WRONG_MOD_LOADER` (with `DisableMod` fixes and evidence), plus log markers (`Incompatible mod set detected` / `which is incompatible!` + `requires version ... minecraft`, and `missing mods.toml` / `missing fabric.mod.json` / `missing quilt.mod.json`) and their strings/label mappings.
+
+## Addendum 2 (2026-12-24): instance configuration in the doctor
+
+- The doctor now also receives renderer (+ supported Minecraft range), the resolved Java major version, and memory in MB via a new pure `InstanceConfig` data class in `CrashFinding.kt`.
+- Adapters resolve these values the same way launch does (`Version.getRenderer` / `Version.getRamAllocation`, `LoadedRenderer` supported-MC ranges, and a mirror of `GameLauncher.getRuntime` for the Java major).
+- New findings: `RENDERER_INCOMPATIBLE` (crash path only — pre-flight already has `checkRendererSupport`), `JAVA_VERSION_MISMATCH` (conservative Mojang brackets, needed because no MC→Java table exists in code), and `LOW_MEMORY_ALLOCATION` (<1024 MB on MC >= 1.17).
+- New log rules: `RENDERER_FAILURE` and `INVALID_JVM_ARGUMENTS` (no mod attachment; the log line is the evidence).
+- No live Vulkan probe: no offline boolean exists, so a cache miss simply shows the UI.
