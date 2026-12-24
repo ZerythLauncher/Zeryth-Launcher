@@ -41,6 +41,26 @@ object JavaLogAnalyser {
 
     private val OUT_OF_MEMORY_MARKERS = listOf("OutOfMemoryError")
 
+    private val RENDERER_FAILURE_MARKERS = listOf(
+        "GLFWError",
+        "Failed to create window",
+        "glfwInit failed",
+        "Failed to initialize GLFW",
+        "Could not create window",
+        "No GL context available",
+        "vkCreateInstance failed",
+        "Failed to create Vulkan instance",
+    )
+
+    private val INVALID_JVM_ARGUMENTS_MARKERS = listOf(
+        "Unrecognized option",
+        "Error occurred during initialization of VM",
+        "Could not create the Java Virtual Machine",
+        "Invalid initial heap size",
+        "Malformed option",
+        "Unrecognized VM option",
+    )
+
     private val SKIP_LABELS = setOf("OptiFine", "LiteLoader", "Pack")
 
     private val FABRIC_FAMILY = setOf("Fabric", "Legacy Fabric", "Babric")
@@ -72,6 +92,8 @@ object JavaLogAnalyser {
         Rule(CrashCause.MISSING_DEPENDENCY, MISSING_DEPENDENCY_MARKERS, attachMod = false),
         Rule(CrashCause.WRONG_JAVA_VERSION, WRONG_JAVA_VERSION_MARKERS, attachMod = false),
         Rule(CrashCause.OUT_OF_MEMORY, OUT_OF_MEMORY_MARKERS, attachMod = false),
+        Rule(CrashCause.RENDERER_FAILURE, RENDERER_FAILURE_MARKERS, attachMod = false),
+        Rule(CrashCause.INVALID_JVM_ARGUMENTS, INVALID_JVM_ARGUMENTS_MARKERS, attachMod = false),
     )
 
     private data class FindingBuilder(
@@ -88,6 +110,7 @@ object JavaLogAnalyser {
         mods: List<ModSummary>,
         instanceMinecraftVersion: String? = null,
         instanceLoaderLabel: String? = null,
+        instanceConfig: InstanceConfig? = null,
     ): List<CrashFinding> {
         val findings = LinkedHashMap<Key, FindingBuilder>()
 
@@ -126,13 +149,14 @@ object JavaLogAnalyser {
                 fix = builder.fix,
             )
         }
-        return result + analyseInventory(mods, instanceMinecraftVersion, instanceLoaderLabel)
+        return result + analyseInventory(mods, instanceMinecraftVersion, instanceLoaderLabel, instanceConfig)
     }
 
     fun analyseInventory(
         mods: List<ModSummary>,
         instanceMinecraftVersion: String? = null,
         instanceLoaderLabel: String? = null,
+        instanceConfig: InstanceConfig? = null,
     ): List<CrashFinding> {
         val enabledById = LinkedHashMap<String, MutableList<ModSummary>>()
         for (mod in mods) {
@@ -195,8 +219,107 @@ object JavaLogAnalyser {
             }
         }
 
-        return duplicates + mismatches
+        val configFindings = mutableListOf<CrashFinding>()
+        if (instanceConfig != null) {
+            if (instanceMinecraftVersion != null) {
+                val label = instanceConfig.rendererLabel?.takeIf { it.isNotBlank() }
+                val min = instanceConfig.rendererMinMinecraft
+                val max = instanceConfig.rendererMaxMinecraft
+                if (min != null || max != null) {
+                    val violated = mutableListOf<String>()
+                    if (min != null && compareVersions(instanceMinecraftVersion, min) < 0) {
+                        violated += "Supports Minecraft >= $min"
+                    }
+                    if (max != null && compareVersions(instanceMinecraftVersion, max) > 0) {
+                        violated += "Supports Minecraft <= $max"
+                    }
+                    if (violated.isNotEmpty()) {
+                        val evidence = mutableListOf<String>()
+                        if (label != null) evidence += "Renderer: $label"
+                        evidence += violated
+                        evidence += "Instance Minecraft: $instanceMinecraftVersion"
+                        configFindings += CrashFinding(
+                            cause = CrashCause.RENDERER_INCOMPATIBLE,
+                            subject = label ?: "renderer",
+                            evidence = evidence,
+                            fix = CrashFix.None,
+                        )
+                    }
+                }
+
+                val javaMajor = instanceConfig.javaMajorVersion
+                if (javaMajor != null && javaMajor > 0) {
+                    val requiredMin = requiredJavaMajor(instanceMinecraftVersion)
+                    if (requiredMin != null && javaMajor < requiredMin) {
+                        configFindings += CrashFinding(
+                            cause = CrashCause.JAVA_VERSION_MISMATCH,
+                            subject = "Java $javaMajor",
+                            evidence = listOf(
+                                "Instance Java: $javaMajor",
+                                "Minecraft $instanceMinecraftVersion needs Java $requiredMin",
+                            ),
+                            fix = CrashFix.None,
+                        )
+                    } else if (
+                        compareVersions(instanceMinecraftVersion, "1.13") < 0 &&
+                        javaMajor >= 11
+                    ) {
+                        configFindings += CrashFinding(
+                            cause = CrashCause.JAVA_VERSION_MISMATCH,
+                            subject = "Java $javaMajor",
+                            evidence = listOf(
+                                "Instance Java: $javaMajor",
+                                "Minecraft $instanceMinecraftVersion may not run on Java 11+",
+                            ),
+                            fix = CrashFix.None,
+                        )
+                    } else if (
+                        compareVersions(instanceMinecraftVersion, "1.17") < 0 &&
+                        javaMajor >= 17
+                    ) {
+                        configFindings += CrashFinding(
+                            cause = CrashCause.JAVA_VERSION_MISMATCH,
+                            subject = "Java $javaMajor",
+                            evidence = listOf(
+                                "Instance Java: $javaMajor",
+                                "Minecraft $instanceMinecraftVersion may not run on Java 17+",
+                            ),
+                            fix = CrashFix.None,
+                        )
+                    }
+                }
+            }
+
+            val mem = instanceConfig.memoryMb
+            if (
+                mem != null && mem < 1024 &&
+                (instanceMinecraftVersion == null || compareVersions(instanceMinecraftVersion, "1.17") >= 0)
+            ) {
+                configFindings += CrashFinding(
+                    cause = CrashCause.LOW_MEMORY_ALLOCATION,
+                    subject = "Memory $mem MB",
+                    evidence = listOf(
+                        "Instance memory: $mem MB",
+                        "Minecraft may need more memory",
+                    ),
+                    fix = CrashFix.None,
+                )
+            }
+        }
+
+        return duplicates + mismatches + configFindings
     }
+
+    fun requiredJavaMajor(minecraftVersion: String?): Int? =
+        minecraftVersion?.let {
+            when {
+                compareVersions(it, "1.20.5") >= 0 -> 21
+                compareVersions(it, "1.18") >= 0 -> 17
+                compareVersions(it, "1.17") >= 0 -> 16
+                compareVersions(it, "1.13") >= 0 -> 8
+                else -> 8
+            }
+        }
 
     private fun matchRule(rule: Rule, line: String): String? {
         for (marker in rule.markers) {

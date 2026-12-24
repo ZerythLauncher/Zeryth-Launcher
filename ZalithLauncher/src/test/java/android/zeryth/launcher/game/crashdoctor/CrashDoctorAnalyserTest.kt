@@ -432,4 +432,251 @@ class CrashDoctorAnalyserTest {
         assertEquals("somemod", finding.subject)
         assertEquals(CrashFix.DisableMod("somemod"), finding.fix)
     }
+
+    private fun config(
+        rendererLabel: String? = null,
+        rendererMinMinecraft: String? = null,
+        rendererMaxMinecraft: String? = null,
+        javaMajorVersion: Int? = null,
+        memoryMb: Int? = null,
+    ) = InstanceConfig(
+        rendererLabel = rendererLabel,
+        rendererMinMinecraft = rendererMinMinecraft,
+        rendererMaxMinecraft = rendererMaxMinecraft,
+        javaMajorVersion = javaMajorVersion,
+        memoryMb = memoryMb,
+    )
+
+    @Test
+    fun rendererAboveMaxMinecraftProducesRendererIncompatibleFinding() {
+        val finding = JavaLogAnalyser.analyseInventory(
+            mods = emptyList(),
+            instanceMinecraftVersion = "1.22",
+            instanceConfig = config(rendererLabel = "GL4ES", rendererMaxMinecraft = "1.21.4"),
+        ).single { it.cause == CrashCause.RENDERER_INCOMPATIBLE }
+        assertEquals("GL4ES", finding.subject)
+        assertEquals(CrashFix.None, finding.fix)
+        assertEquals(
+            listOf(
+                "Renderer: GL4ES",
+                "Supports Minecraft <= 1.21.4",
+                "Instance Minecraft: 1.22",
+            ),
+            finding.evidence,
+        )
+
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.21.1",
+                instanceConfig = config(rendererLabel = "GL4ES", rendererMaxMinecraft = "1.21.4"),
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun rendererBelowMinMinecraftProducesRendererIncompatibleFinding() {
+        val finding = JavaLogAnalyser.analyseInventory(
+            mods = emptyList(),
+            instanceMinecraftVersion = "1.16.5",
+            instanceConfig = config(rendererLabel = "Vulkan", rendererMinMinecraft = "1.18"),
+        ).single { it.cause == CrashCause.RENDERER_INCOMPATIBLE }
+        assertEquals("Vulkan", finding.subject)
+        assertEquals(
+            listOf(
+                "Renderer: Vulkan",
+                "Supports Minecraft >= 1.18",
+                "Instance Minecraft: 1.16.5",
+            ),
+            finding.evidence,
+        )
+
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.20.1",
+                instanceConfig = config(rendererLabel = "Vulkan", rendererMinMinecraft = "1.18"),
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun rendererWithoutBoundsOrConfigOrInstanceVersionProducesNoFinding() {
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.22",
+                instanceConfig = null,
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.22",
+                instanceConfig = config(rendererLabel = "GL4ES"),
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = null,
+                instanceConfig = config(rendererLabel = "GL4ES", rendererMaxMinecraft = "1.21.4"),
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun javaVersionMismatchOnNewerMinecraftRequiresMinimumJava() {
+        val finding = JavaLogAnalyser.analyseInventory(
+            mods = emptyList(),
+            instanceMinecraftVersion = "1.21.1",
+            instanceConfig = config(javaMajorVersion = 17),
+        ).single { it.cause == CrashCause.JAVA_VERSION_MISMATCH }
+        assertEquals("Java 17", finding.subject)
+        assertEquals(CrashFix.None, finding.fix)
+        assertEquals(
+            listOf("Instance Java: 17", "Minecraft 1.21.1 needs Java 21"),
+            finding.evidence,
+        )
+
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.21.1",
+                instanceConfig = config(javaMajorVersion = 21),
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.20.1",
+                instanceConfig = config(javaMajorVersion = 21),
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun javaVersionMismatchOnOlderMinecraftRejectsTooNewJava() {
+        val upper17 = JavaLogAnalyser.analyseInventory(
+            mods = emptyList(),
+            instanceMinecraftVersion = "1.16.5",
+            instanceConfig = config(javaMajorVersion = 21),
+        ).single { it.cause == CrashCause.JAVA_VERSION_MISMATCH }
+        assertEquals("Java 21", upper17.subject)
+        assertTrue(upper17.evidence.any { it.contains("Java 17+") })
+
+        val upper17On17 = JavaLogAnalyser.analyseInventory(
+            mods = emptyList(),
+            instanceMinecraftVersion = "1.16.5",
+            instanceConfig = config(javaMajorVersion = 17),
+        ).single { it.cause == CrashCause.JAVA_VERSION_MISMATCH }
+        assertEquals("Java 17", upper17On17.subject)
+
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.16.5",
+                instanceConfig = config(javaMajorVersion = 8),
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun javaVersionMismatchOnLegacyMinecraftUsesUpper13AndEmitsOneFinding() {
+        val findings = JavaLogAnalyser.analyseInventory(
+            mods = emptyList(),
+            instanceMinecraftVersion = "1.12.2",
+            instanceConfig = config(javaMajorVersion = 17),
+        )
+        val javaFindings = findings.filter { it.cause == CrashCause.JAVA_VERSION_MISMATCH }
+        assertEquals(1, javaFindings.size)
+        assertTrue(javaFindings.single().evidence.any { it.contains("Java 11+") })
+
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.12.2",
+                instanceConfig = config(javaMajorVersion = 8),
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = null,
+                instanceConfig = config(javaMajorVersion = 8),
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun requiredJavaMajorTableMatchesMojangBrackets() {
+        assertEquals(21, JavaLogAnalyser.requiredJavaMajor("1.21.1"))
+        assertEquals(17, JavaLogAnalyser.requiredJavaMajor("1.20.1"))
+        assertEquals(16, JavaLogAnalyser.requiredJavaMajor("1.17.1"))
+        assertEquals(8, JavaLogAnalyser.requiredJavaMajor("1.16.5"))
+        assertEquals(null, JavaLogAnalyser.requiredJavaMajor(null))
+    }
+
+    @Test
+    fun lowMemoryAllocationFlagsModernMinecraftButNotLegacy() {
+        val finding = JavaLogAnalyser.analyseInventory(
+            mods = emptyList(),
+            instanceMinecraftVersion = "1.21.1",
+            instanceConfig = config(memoryMb = 512),
+        ).single { it.cause == CrashCause.LOW_MEMORY_ALLOCATION }
+        assertEquals("Memory 512 MB", finding.subject)
+        assertEquals(CrashFix.None, finding.fix)
+        assertEquals(
+            listOf("Instance memory: 512 MB", "Minecraft may need more memory"),
+            finding.evidence,
+        )
+
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.12.2",
+                instanceConfig = config(memoryMb = 512),
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.21.1",
+                instanceConfig = config(memoryMb = 4096),
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyse(
+                lines = emptyList(),
+                mods = emptyList(),
+                instanceConfig = config(memoryMb = 512),
+            ).any { it.cause == CrashCause.LOW_MEMORY_ALLOCATION },
+        )
+    }
+
+    @Test
+    fun glfwErrorLogProducesRendererFailureFinding() {
+        val finding = JavaLogAnalyser.analyse(
+            lines = listOf("[Render thread/ERROR]: org.lwjgl.glfw.GLFWError: GLX: Failed to create window"),
+            mods = listOf(mod("sodium")),
+        ).single { it.cause == CrashCause.RENDERER_FAILURE }
+        assertTrue(finding.evidence.isNotEmpty())
+        assertEquals(CrashFix.None, finding.fix)
+    }
+
+    @Test
+    fun invalidJvmArgumentsLogProducesInvalidJvmArgumentsFinding() {
+        val unrecognized = JavaLogAnalyser.analyse(
+            lines = listOf("Unrecognized option: --illegal-access=permit"),
+            mods = emptyList(),
+        ).single { it.cause == CrashCause.INVALID_JVM_ARGUMENTS }
+        assertTrue(unrecognized.evidence.isNotEmpty())
+        assertEquals(CrashFix.None, unrecognized.fix)
+
+        val vmInit = JavaLogAnalyser.analyse(
+            lines = listOf("Error occurred during initialization of VM"),
+            mods = emptyList(),
+        ).single { it.cause == CrashCause.INVALID_JVM_ARGUMENTS }
+        assertTrue(vmInit.evidence.isNotEmpty())
+    }
 }

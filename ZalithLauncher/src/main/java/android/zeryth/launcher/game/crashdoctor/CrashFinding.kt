@@ -10,6 +10,11 @@ enum class CrashCause {
     DUPLICATE_MOD_ID,
     WRONG_MINECRAFT_VERSION,
     WRONG_MOD_LOADER,
+    RENDERER_INCOMPATIBLE,
+    JAVA_VERSION_MISMATCH,
+    LOW_MEMORY_ALLOCATION,
+    RENDERER_FAILURE,
+    INVALID_JVM_ARGUMENTS,
 }
 
 sealed interface CrashFix {
@@ -35,6 +40,14 @@ data class ModSummary(
     val enabled: Boolean,
     val minecraftDepends: String? = null,
     val supportedLoaders: List<String> = emptyList(),
+)
+
+data class InstanceConfig(
+    val rendererLabel: String? = null,
+    val rendererMinMinecraft: String? = null,
+    val rendererMaxMinecraft: String? = null,
+    val javaMajorVersion: Int? = null,
+    val memoryMb: Int? = null,
 )
 
 sealed interface DisableModOutcome {

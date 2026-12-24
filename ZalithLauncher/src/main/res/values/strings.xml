@@ -229,6 +229,16 @@
     <string name="crash_doctor_cause_wrong_minecraft_version">Wrong Minecraft version</string>
     <!-- Crash Doctor cause label for a mod built for a different mod loader -->
     <string name="crash_doctor_cause_wrong_mod_loader">Wrong mod loader</string>
+    <!-- Crash Doctor cause label for a renderer that does not support this Minecraft version -->
+    <string name="crash_doctor_cause_renderer_incompatible">Incompatible renderer</string>
+    <!-- Crash Doctor cause label for the instance Java version being wrong for Minecraft -->
+    <string name="crash_doctor_cause_java_version_mismatch">Wrong Java version</string>
+    <!-- Crash Doctor cause label for a low memory allocation -->
+    <string name="crash_doctor_cause_low_memory_allocation">Low memory allocation</string>
+    <!-- Crash Doctor cause label for the renderer failing to start -->
+    <string name="crash_doctor_cause_renderer_failure">Renderer failed to start</string>
+    <!-- Crash Doctor cause label for invalid JVM arguments -->
+    <string name="crash_doctor_cause_invalid_jvm_arguments">Invalid JVM arguments</string>
     <!-- Crash Doctor action shown on the game crash screen -->
     <string name="crash_doctor_diagnose">Diagnose this crash</string>
     <!-- Title of the Crash Doctor toggle in settings -->
