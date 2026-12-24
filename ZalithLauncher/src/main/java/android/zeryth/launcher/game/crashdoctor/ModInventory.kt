@@ -18,6 +18,8 @@ import android.zeryth.launcher.game.version.mod.isEnabled
 import android.zeryth.launcher.game.versioninfo.models.GameManifest
 import android.zeryth.launcher.setting.GameSettings
 import android.zeryth.launcher.utils.GSON
+import android.zeryth.launcher.utils.device.normalizeMcVersion
+import android.zeryth.launcher.viewmodel.VulkanCheckCache
 import com.google.gson.JsonParser
 import com.moandjiezana.toml.Toml
 import kotlinx.coroutines.CancellationException
@@ -339,10 +341,13 @@ private fun parseLitemod(text: String): String? = runCatching {
  * 解析崩溃诊断所需的实例配置（渲染器名称及 Minecraft 版本范围、Java 大版本、内存分配）。
  * @param includeRendererRange 为 false 时完全跳过渲染器解析：
  * 启动流程的 checkRendererSupport 已在启动前负责渲染器校验，诊断流程不应重复执行或重复弹窗。
+ * @param includeVulkan 为 true 时读取缓存的 Vulkan 检测记录，用于提示“需要 Vulkan 但设备不支持”；
+ * 绝不实时探测（缓存缺失时 VulkanCheckerViewModel.ensureSupported 会拉起检测 UI）。
  */
 suspend fun Version.crashDoctorInstanceConfig(
     context: Context,
     includeRendererRange: Boolean,
+    includeVulkan: Boolean = false,
 ): InstanceConfig = withContext(Dispatchers.IO) {
     var rendererLabel: String? = null
     var minMc: String? = null
@@ -370,12 +375,32 @@ suspend fun Version.crashDoctorInstanceConfig(
     val javaMajor = resolveCrashDoctorJavaMajor()
     val memoryMb = runCatching { getRamAllocation(context) }.getOrNull()
 
+    var vulkanSupported: Boolean? = null
+    var needsVulkan = false
+    if (includeVulkan) {
+        // 仅读取缓存的 Vulkan 检测记录，绝不实时探测（实时探测会弹出检测 UI）。
+        // 驱动变更/失效校验由 VulkanCheckerViewModel 负责；诊断只给出保守提示。
+        val record = runCatching { VulkanCheckCache.read() }.getOrNull()
+        if (record != null) {
+            needsVulkan = runCatching { hasVulkanBackend() }.getOrDefault(false)
+            if (needsVulkan) {
+                // 镜像 VulkanCheckerViewModel.ensureSupported：先用 normalizeMcVersion 归一化
+                val mcForVulkan = normalizeMcVersion(
+                    crashDoctorMinecraftVersion() ?: getVersionName()
+                )
+                vulkanSupported = runCatching { record.isSupported(mcForVulkan) }.getOrNull()
+            }
+        }
+    }
+
     InstanceConfig(
         rendererLabel = rendererLabel,
         rendererMinMinecraft = minMc,
         rendererMaxMinecraft = maxMc,
         javaMajorVersion = javaMajor,
         memoryMb = memoryMb,
+        vulkanSupported = vulkanSupported,
+        needsVulkan = needsVulkan,
     )
 }
 

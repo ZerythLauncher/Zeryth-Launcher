@@ -334,6 +334,20 @@ object JavaLogAnalyser {
                     fix = CrashFix.None,
                 )
             }
+
+            if (instanceConfig.needsVulkan && instanceConfig.vulkanSupported == false) {
+                val label = instanceConfig.rendererLabel?.takeIf { it.isNotBlank() }
+                configFindings += CrashFinding(
+                    cause = CrashCause.VULKAN_UNSUPPORTED,
+                    subject = label ?: "Vulkan",
+                    evidence = listOfNotNull(
+                        label?.let { "Renderer: $it" },
+                        "Instance requires a Vulkan backend",
+                        "Device Vulkan check: unsupported",
+                    ),
+                    fix = CrashFix.None,
+                )
+            }
         }
 
         return duplicates + mismatches + configFindings

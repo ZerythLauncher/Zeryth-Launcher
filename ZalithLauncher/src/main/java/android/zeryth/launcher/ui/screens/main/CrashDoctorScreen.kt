@@ -423,6 +423,7 @@ private fun CrashCause.labelRes(): Int = when (this) {
     CrashCause.RENDERER_INCOMPATIBLE -> R.string.crash_doctor_cause_renderer_incompatible
     CrashCause.JAVA_VERSION_MISMATCH -> R.string.crash_doctor_cause_java_version_mismatch
     CrashCause.LOW_MEMORY_ALLOCATION -> R.string.crash_doctor_cause_low_memory_allocation
+    CrashCause.VULKAN_UNSUPPORTED -> R.string.crash_doctor_cause_vulkan_unsupported
     CrashCause.RENDERER_FAILURE -> R.string.crash_doctor_cause_renderer_failure
     CrashCause.INVALID_JVM_ARGUMENTS -> R.string.crash_doctor_cause_invalid_jvm_arguments
     CrashCause.UNKNOWN_CRASH -> R.string.crash_doctor_cause_unknown_crash

@@ -124,7 +124,11 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                             payload.version?.crashDoctorMinecraftVersion(),
                             payload.version?.crashDoctorLoaderLabel(),
                             instanceConfig = payload.version?.let {
-                                it.crashDoctorInstanceConfig(this@CrashDoctorActivity, includeRendererRange = true)
+                                it.crashDoctorInstanceConfig(
+                                    this@CrashDoctorActivity,
+                                    includeRendererRange = true,
+                                    includeVulkan = true
+                                )
                             }
                         )
                         state = if (findings.isEmpty()) {
@@ -154,7 +158,8 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                         version.crashDoctorLoaderLabel(),
                         instanceConfig = version.crashDoctorInstanceConfig(
                             this@CrashDoctorActivity,
-                            includeRendererRange = true
+                            includeRendererRange = true,
+                            includeVulkan = true
                         )
                     )
                     state = if (newFindings.isEmpty()) {
@@ -195,7 +200,8 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                                             version.crashDoctorLoaderLabel(),
                                             instanceConfig = version.crashDoctorInstanceConfig(
                                                 this@CrashDoctorActivity,
-                                                includeRendererRange = true
+                                                includeRendererRange = true,
+                                                includeVulkan = true
                                             )
                                         )
                                         state = if (newFindings.isEmpty()) {

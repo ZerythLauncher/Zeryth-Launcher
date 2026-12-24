@@ -16,6 +16,7 @@ enum class CrashCause {
     RENDERER_FAILURE,
     INVALID_JVM_ARGUMENTS,
     UNKNOWN_CRASH,
+    VULKAN_UNSUPPORTED,
 }
 
 sealed interface CrashFix {
@@ -49,6 +50,8 @@ data class InstanceConfig(
     val rendererMaxMinecraft: String? = null,
     val javaMajorVersion: Int? = null,
     val memoryMb: Int? = null,
+    val vulkanSupported: Boolean? = null,
+    val needsVulkan: Boolean = false,
 )
 
 sealed interface DisableModOutcome {

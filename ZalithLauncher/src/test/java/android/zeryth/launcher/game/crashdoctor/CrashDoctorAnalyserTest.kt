@@ -439,12 +439,16 @@ class CrashDoctorAnalyserTest {
         rendererMaxMinecraft: String? = null,
         javaMajorVersion: Int? = null,
         memoryMb: Int? = null,
+        vulkanSupported: Boolean? = null,
+        needsVulkan: Boolean = false,
     ) = InstanceConfig(
         rendererLabel = rendererLabel,
         rendererMinMinecraft = rendererMinMinecraft,
         rendererMaxMinecraft = rendererMaxMinecraft,
         javaMajorVersion = javaMajorVersion,
         memoryMb = memoryMb,
+        vulkanSupported = vulkanSupported,
+        needsVulkan = needsVulkan,
     )
 
     @Test
@@ -651,6 +655,51 @@ class CrashDoctorAnalyserTest {
                 mods = emptyList(),
                 instanceConfig = config(memoryMb = 512),
             ).any { it.cause == CrashCause.LOW_MEMORY_ALLOCATION },
+        )
+    }
+
+    @Test
+    fun vulkanInstanceOnUnsupportedDeviceProducesVulkanUnsupportedFinding() {
+        val finding = JavaLogAnalyser.analyseInventory(
+            mods = emptyList(),
+            instanceMinecraftVersion = "1.21.1",
+            instanceConfig = config(
+                rendererLabel = "LTW",
+                needsVulkan = true,
+                vulkanSupported = false,
+            ),
+        ).single { it.cause == CrashCause.VULKAN_UNSUPPORTED }
+        assertEquals("LTW", finding.subject)
+        assertEquals(CrashFix.None, finding.fix)
+        assertEquals(
+            listOf(
+                "Renderer: LTW",
+                "Instance requires a Vulkan backend",
+                "Device Vulkan check: unsupported",
+            ),
+            finding.evidence,
+        )
+
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.21.1",
+                instanceConfig = config(needsVulkan = true, vulkanSupported = true),
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.21.1",
+                instanceConfig = config(needsVulkan = false, vulkanSupported = false),
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = emptyList(),
+                instanceMinecraftVersion = "1.21.1",
+                instanceConfig = config(needsVulkan = true, vulkanSupported = null),
+            ).isEmpty(),
         )
     }
 

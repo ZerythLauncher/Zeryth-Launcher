@@ -243,6 +243,8 @@
     <string name="crash_doctor_cause_java_version_mismatch">Wrong Java version</string>
     <!-- Crash Doctor cause label for a low memory allocation -->
     <string name="crash_doctor_cause_low_memory_allocation">Low memory allocation</string>
+    <!-- Crash Doctor cause label for a Vulkan instance on a device without Vulkan support -->
+    <string name="crash_doctor_cause_vulkan_unsupported">Vulkan unsupported on this device</string>
     <!-- Crash Doctor cause label for the renderer failing to start -->
     <string name="crash_doctor_cause_renderer_failure">Renderer failed to start</string>
     <!-- Crash Doctor cause label for invalid JVM arguments -->
