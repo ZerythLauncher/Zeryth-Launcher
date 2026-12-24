@@ -1374,6 +1374,55 @@ if "zeryth-launcher-settings" not in _mod_text:
     )
     print(f"patch: {_mod_rs.relative_to(ROOT)}: launcher settings applied at game start")
 
+# Compat (mod-builds 0001): pre-rename EntityRef velocity names for native mods
+# written before the movement-writes change renamed them to delta_movement.
+# Additive inherent delegators only. Mods compiled against the compat base
+# (e.g. spelunkery, mythicupgrades) resolve these symbols in the shipped libs.
+_move_write_rs = CRATES / "sunrise-mod-vocab/src/entity/move_write_error.rs"
+_move_write_text = _move_write_rs.read_text(encoding="utf-8")
+if "Compatibility names for native mods written before" not in _move_write_text:
+    _velocity_anchor = (
+        "    }\n"
+        "}\n"
+        "\n"
+        "#[cfg(test)]\n"
+        "#[test]\n"
+        "fn movement_writes_dispatch_to_active_side_and_report_unavailable_without_backend() {\n"
+    )
+    if _move_write_text.count(_velocity_anchor) != 1:
+        raise SystemExit(f"patch: EntityRef velocity compat anchor not unique/found in {_move_write_rs} (pin drift?)")
+    _velocity_block = (
+        "    }\n"
+        "}\n"
+        "\n"
+        "/// Compatibility names for native mods written before the movement-writes change renamed\n"
+        "/// `velocity` to `delta_movement` and `set_velocity` to `set_delta_movement`.\n"
+        "impl EntityRef {\n"
+        "    /// The entity's velocity in blocks a tick, as `EntityRef::delta_movement` reads it.\n"
+        "    pub fn velocity(self, host: &dyn Host) -> Option<[f64; 3]> {\n"
+        "        backend_of(host)?.entity_delta_movement(self)\n"
+        "    }\n"
+        "\n"
+        "    /// Replaces the entity's velocity, as [`EntityRef::set_delta_movement`] writes it.\n"
+        "    pub fn set_velocity(\n"
+        "        self,\n"
+        "        host: &mut (impl HostSideMut + ?Sized),\n"
+        "        velocity: [f64; 3],\n"
+        "    ) -> Result<(), MoveWriteError> {\n"
+        "        self.set_delta_movement(host, velocity)\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "#[cfg(test)]\n"
+        "#[test]\n"
+        "fn movement_writes_dispatch_to_active_side_and_report_unavailable_without_backend() {\n"
+    )
+    _move_write_rs.write_text(
+        _move_write_text.replace(_velocity_anchor, _velocity_block, 1),
+        encoding="utf-8",
+    )
+    print(f"patch: {_move_write_rs.relative_to(ROOT)}: EntityRef velocity compat names inserted")
+
 # Language files: values only, keys untouched, credits keep attribution.
 lang_roots = [CRATES / "starling-platform/assets/lang"]
 for base in lang_roots:
