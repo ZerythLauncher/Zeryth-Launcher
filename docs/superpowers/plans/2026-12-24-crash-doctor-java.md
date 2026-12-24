@@ -277,3 +277,12 @@ Shared names (used identically in every task):
 - New findings: `RENDERER_INCOMPATIBLE` (crash path only — pre-flight already has `checkRendererSupport`), `JAVA_VERSION_MISMATCH` (conservative Mojang brackets, needed because no MC→Java table exists in code), and `LOW_MEMORY_ALLOCATION` (<1024 MB on MC >= 1.17).
 - New log rules: `RENDERER_FAILURE` and `INVALID_JVM_ARGUMENTS` (no mod attachment; the log line is the evidence).
 - No live Vulkan probe: no offline boolean exists, so a cache miss simply shows the UI.
+
+## Addendum 3 (2026-12-24): never-dead-end fallback, crash reports, safe mode, Vulkan cache, CI tests
+
+Improvement-list items mapped to batch order:
+- Batch 1 — item #1: pure `UNKNOWN_CRASH` fallback in `JavaLogAnalyser.analyse()` when no known rule or inventory finding applies (last exception-like line becomes the finding; never dead-ends on a clean-looking log or an unrecognised crash).
+- Batch 2 — item #3: UI subtitle + extra log sources (crash reports and additional log files fed into the analyser).
+- Batch 3 — item #4: disable-all/enable-all batch mod actions safe mode.
+- Batch 4 — item #5: cached Vulkan availability probe (replace the "no live probe" gap in Addendum 2 with a cached check).
+- Batch 5 — item #6: CI test step so unit tests (including these) compile and run in GitHub Actions.
