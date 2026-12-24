@@ -308,6 +308,9 @@ jobs:
           chmod +x gradlew
           ./gradlew ZalithLauncher:assemble${{ inputs.variant }} -Darch=${{ matrix.arch }}
 
+      - name: Run Crash Doctor unit tests
+        run: ./gradlew ZalithLauncher:testDebugUnitTest --tests "android.zeryth.launcher.game.crashdoctor.*"
+
       - name: Upload Release APK for ${{ matrix.arch }}
         if: inputs.variant == 'Release'
         continue-on-error: true
