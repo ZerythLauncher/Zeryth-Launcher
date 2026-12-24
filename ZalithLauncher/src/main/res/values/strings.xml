@@ -209,6 +209,14 @@
     <string name="crash_doctor_launch_anyway">Launch Anyway</string>
     <!-- Button to share the crash log -->
     <string name="crash_doctor_share_logs">Share Logs</string>
+    <!-- Button to disable every enabled mod in the instance -->
+    <string name="crash_doctor_disable_all_mods">Disable all mods</string>
+    <!-- Button to re-enable every disabled mod in the instance -->
+    <string name="crash_doctor_enable_all_mods">Re-enable all mods</string>
+    <!-- Outcome shown after a bulk disable; %1$d is the count disabled, %2$d the count failed -->
+    <string name="crash_doctor_bulk_disabled_count">Disabled %1$d mods (%2$d failed)</string>
+    <!-- Outcome shown after a bulk re-enable; %1$d is the count re-enabled, %2$d the count failed -->
+    <string name="crash_doctor_bulk_enabled_count">Re-enabled %1$d mods (%2$d failed)</string>
     <!-- Note shown when the mod list was unavailable and mod checks were skipped -->
     <string name="crash_doctor_log_only_note">The mod list was not available, so mod-related checks were skipped.</string>
     <!-- Crash Doctor cause label for a mod mixin failure -->

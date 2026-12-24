@@ -69,6 +69,11 @@ import android.zeryth.launcher.ui.theme.onBackgroundColor
  * @param onBack 返回
  * @param showLaunchAnyway 是否在底部展示“仍然启动”按钮
  * @param subtitle 标题下方的副标题（如退出码说明），为 null 时不显示
+ * @param showDisableAllMods 是否展示“禁用所有模组”按钮
+ * @param showEnableAllMods 是否展示“重新启用所有模组”按钮
+ * @param onDisableAllMods 禁用全部模组
+ * @param onEnableAllMods 重新启用全部模组
+ * @param bulkMessage 批量操作后的结果提示，为 null 时不显示
  */
 @Composable
 fun CrashDoctorScreen(
@@ -79,7 +84,12 @@ fun CrashDoctorScreen(
     onBack: () -> Unit = {},
     showLaunchAnyway: Boolean = false,
     modifier: Modifier = Modifier,
-    subtitle: String? = null
+    subtitle: String? = null,
+    showDisableAllMods: Boolean = false,
+    showEnableAllMods: Boolean = false,
+    onDisableAllMods: () -> Unit = {},
+    onEnableAllMods: () -> Unit = {},
+    bulkMessage: String? = null
 ) {
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -127,6 +137,11 @@ fun CrashDoctorScreen(
                 onShareLogs = onShareLogs,
                 showLaunchAnyway = showLaunchAnyway,
                 showShareLogs = true,
+                showDisableAllMods = showDisableAllMods,
+                showEnableAllMods = showEnableAllMods,
+                onDisableAllMods = onDisableAllMods,
+                onEnableAllMods = onEnableAllMods,
+                bulkMessage = bulkMessage,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -200,6 +215,11 @@ private fun CrashDoctorBody(
     onShareLogs: () -> Unit,
     showLaunchAnyway: Boolean,
     showShareLogs: Boolean,
+    showDisableAllMods: Boolean = false,
+    showEnableAllMods: Boolean = false,
+    onDisableAllMods: () -> Unit = {},
+    onEnableAllMods: () -> Unit = {},
+    bulkMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
     when (state) {
@@ -234,6 +254,20 @@ private fun CrashDoctorBody(
                     text = stringResource(R.string.crash_doctor_clean_message),
                     style = MaterialTheme.typography.bodyMedium
                 )
+                if (bulkMessage != null) {
+                    Text(
+                        text = bulkMessage,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                if (showEnableAllMods) {
+                    ScalingActionButton(
+                        onClick = onEnableAllMods,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        MarqueeText(text = stringResource(R.string.crash_doctor_enable_all_mods))
+                    }
+                }
             }
         }
 
@@ -251,6 +285,22 @@ private fun CrashDoctorBody(
                         fixResults = state.fixResults,
                         onDisableMod = onDisableMod
                     )
+                }
+
+                if (bulkMessage != null) {
+                    Text(
+                        text = bulkMessage,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                if (showDisableAllMods) {
+                    ScalingActionButton(
+                        onClick = onDisableAllMods,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        MarqueeText(text = stringResource(R.string.crash_doctor_disable_all_mods))
+                    }
                 }
 
                 if (showShareLogs) {

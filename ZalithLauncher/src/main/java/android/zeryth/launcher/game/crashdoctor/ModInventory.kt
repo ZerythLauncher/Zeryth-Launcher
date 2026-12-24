@@ -12,6 +12,7 @@ import android.zeryth.launcher.game.version.installed.VersionInfoParser
 import android.zeryth.launcher.game.version.mod.AllModReader
 import android.zeryth.launcher.game.version.mod.DISABLED_MOD_SUFFIX
 import android.zeryth.launcher.game.version.mod.LocalMod
+import android.zeryth.launcher.game.version.mod.enabledMod
 import android.zeryth.launcher.game.version.mod.isDisabled
 import android.zeryth.launcher.game.version.mod.isEnabled
 import android.zeryth.launcher.game.versioninfo.models.GameManifest
@@ -50,35 +51,104 @@ suspend fun disableModByFinding(version: Version, modId: String): DisableModOutc
             val mod = mods.firstOrNull { it.id == modId && it.file.isEnabled() }
                 ?: return@withContext DisableModOutcome.NoChange
 
-            val wasEnabled = mod.file.isEnabled()
-            val returned = mod.disable()
-            val current = mod.file
-
-            when {
-                current.isDisabled() && current.exists() ->
-                    DisableModOutcome.Disabled(current.absolutePath)
-
-                returned != null && !returned.exists() -> {
-                    // 同内容合并：当前文件被删除，已存在的 .disabled 副本保留
-                    val twin = File("${returned.absolutePath}$DISABLED_MOD_SUFFIX")
-                    if (twin.exists()) {
-                        DisableModOutcome.Disabled(twin.absolutePath)
-                    } else {
-                        DisableModOutcome.Failed("merged file missing")
-                    }
-                }
-
-                current.isEnabled() ->
-                    if (!wasEnabled) DisableModOutcome.NoChange
-                    else DisableModOutcome.Failed("rename failed")
-
-                else -> DisableModOutcome.Failed("disable did not change mod file")
-            }
+            disableLocalMod(mod)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             DisableModOutcome.Failed(e.message ?: e::class.java.simpleName)
         }
+    }
+
+/**
+ * 按禁用后的实际文件状态判定结果（调用方需保证已处于 IO 线程）
+ * （LocalMod.disable() 的返回值不足以区分成功改名、失败与同内容合并）
+ */
+private suspend fun disableLocalMod(mod: LocalMod): DisableModOutcome {
+    return try {
+        val wasEnabled = mod.file.isEnabled()
+        val returned = mod.disable()
+        val current = mod.file
+
+        when {
+            current.isDisabled() && current.exists() ->
+                DisableModOutcome.Disabled(current.absolutePath)
+
+            returned != null && !returned.exists() -> {
+                // 同内容合并：当前文件被删除，已存在的 .disabled 副本保留
+                val twin = File("${returned.absolutePath}$DISABLED_MOD_SUFFIX")
+                if (twin.exists()) {
+                    DisableModOutcome.Disabled(twin.absolutePath)
+                } else {
+                    DisableModOutcome.Failed("merged file missing")
+                }
+            }
+
+            current.isEnabled() ->
+                if (!wasEnabled) DisableModOutcome.NoChange
+                else DisableModOutcome.Failed("rename failed")
+
+            else -> DisableModOutcome.Failed("disable did not change mod file")
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        DisableModOutcome.Failed(e.message ?: e::class.java.simpleName)
+    }
+}
+
+/**
+ * 按启用后的实际文件状态判定是否成功（调用方需保证已处于 IO 线程）
+ */
+private suspend fun enableLocalMod(mod: LocalMod): Boolean {
+    return try {
+        val returned = mod.enable()
+        when {
+            mod.file.isEnabled() && mod.file.exists() -> true
+
+            returned != null && !returned.exists() -> {
+                // 同内容合并：当前（禁用）文件被删除，已存在的启用副本保留
+                enabledMod(returned).exists()
+            }
+
+            else -> false
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        false
+    }
+}
+
+/**
+ * 禁用实例中所有已启用的本地模组
+ */
+suspend fun disableAllMods(version: Version): BulkModToggleResult =
+    withContext(Dispatchers.IO) {
+        val mods = AllModReader(VersionFolders.MOD.getDir(version.getGameDir())).readAllLocals()
+        var succeeded = 0
+        var failed = 0
+        for (mod in mods.filter { it.file.isEnabled() }) {
+            when (disableLocalMod(mod)) {
+                is DisableModOutcome.Disabled -> succeeded++
+                is DisableModOutcome.Failed -> failed++
+                DisableModOutcome.NoChange -> Unit
+            }
+        }
+        BulkModToggleResult(succeeded, failed)
+    }
+
+/**
+ * 重新启用实例中所有已禁用的本地模组
+ */
+suspend fun enableAllMods(version: Version): BulkModToggleResult =
+    withContext(Dispatchers.IO) {
+        val mods = AllModReader(VersionFolders.MOD.getDir(version.getGameDir())).readAllLocals()
+        var succeeded = 0
+        var failed = 0
+        for (mod in mods.filter { it.file.isDisabled() }) {
+            if (enableLocalMod(mod)) succeeded++ else failed++
+        }
+        BulkModToggleResult(succeeded, failed)
     }
 
 /**

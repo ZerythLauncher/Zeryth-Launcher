@@ -57,6 +57,14 @@ sealed interface DisableModOutcome {
     data class Failed(val reason: String) : DisableModOutcome
 }
 
+/**
+ * 批量禁用/启用模组的结果计数
+ */
+data class BulkModToggleResult(
+    val succeeded: Int,
+    val failed: Int,
+)
+
 sealed interface CrashDoctorState {
     data object Loading : CrashDoctorState
     data object Clean : CrashDoctorState

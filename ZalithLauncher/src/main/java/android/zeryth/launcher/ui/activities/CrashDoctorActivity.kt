@@ -35,7 +35,9 @@ import android.zeryth.launcher.game.crashdoctor.CrashDoctorState
 import android.zeryth.launcher.game.crashdoctor.DisableModOutcome
 import android.zeryth.launcher.game.crashdoctor.JavaLogAnalyser
 import android.zeryth.launcher.game.crashdoctor.LogTailReader
+import android.zeryth.launcher.game.crashdoctor.disableAllMods
 import android.zeryth.launcher.game.crashdoctor.disableModByFinding
+import android.zeryth.launcher.game.crashdoctor.enableAllMods
 import android.zeryth.launcher.game.crashdoctor.crashDoctorInstanceConfig
 import android.zeryth.launcher.game.crashdoctor.crashDoctorLoaderLabel
 import android.zeryth.launcher.game.crashdoctor.crashDoctorMinecraftVersion
@@ -97,6 +99,8 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
             ZalithLauncherTheme {
                 var state by remember { mutableStateOf<CrashDoctorState>(CrashDoctorState.Loading) }
                 var loadedLines by remember { mutableStateOf<List<String>>(emptyList()) }
+                var doctorDisabledAll by remember { mutableStateOf(false) }
+                var bulkMessage by remember { mutableStateOf<String?>(null) }
                 val scope = rememberCoroutineScope()
                 val subtitle = if (payload.isSignal) {
                     stringResource(R.string.crash_singnal_message, payload.code)
@@ -135,6 +139,32 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                         throw e
                     } catch (e: Exception) {
                         state = CrashDoctorState.Error(e.message ?: e::class.java.simpleName)
+                    }
+                }
+
+                suspend fun recomputeState(version: Version) {
+                    val cur = state as? CrashDoctorState.Findings
+                    val newMods = AllModReader(
+                        VersionFolders.MOD.getDir(version.getGameDir())
+                    ).readAllLocals().toModSummariesWithMetadata()
+                    val newFindings = JavaLogAnalyser.analyse(
+                        loadedLines,
+                        newMods,
+                        version.crashDoctorMinecraftVersion(),
+                        version.crashDoctorLoaderLabel(),
+                        instanceConfig = version.crashDoctorInstanceConfig(
+                            this@CrashDoctorActivity,
+                            includeRendererRange = true
+                        )
+                    )
+                    state = if (newFindings.isEmpty()) {
+                        CrashDoctorState.Clean
+                    } else {
+                        CrashDoctorState.Findings(
+                            findings = newFindings,
+                            inventoryAvailable = true,
+                            fixResults = cur?.fixResults ?: emptyMap()
+                        )
                     }
                 }
 
@@ -190,9 +220,38 @@ class CrashDoctorActivity : BaseAppCompatActivity() {
                             shareFile(this@CrashDoctorActivity, file)
                         }
                     },
+                    onDisableAllMods = {
+                        scope.launch {
+                            val version = payload.version ?: return@launch
+                            val result = disableAllMods(version)
+                            if (result.succeeded > 0) doctorDisabledAll = true
+                            bulkMessage = this@CrashDoctorActivity.getString(
+                                R.string.crash_doctor_bulk_disabled_count,
+                                result.succeeded,
+                                result.failed
+                            )
+                            recomputeState(version)
+                        }
+                    },
+                    onEnableAllMods = {
+                        scope.launch {
+                            val version = payload.version ?: return@launch
+                            val result = enableAllMods(version)
+                            if (result.succeeded > 0) doctorDisabledAll = false
+                            bulkMessage = this@CrashDoctorActivity.getString(
+                                R.string.crash_doctor_bulk_enabled_count,
+                                result.succeeded,
+                                result.failed
+                            )
+                            recomputeState(version)
+                        }
+                    },
                     onBack = { finish() },
                     showLaunchAnyway = false,
-                    subtitle = subtitle
+                    subtitle = subtitle,
+                    showDisableAllMods = true,
+                    showEnableAllMods = doctorDisabledAll,
+                    bulkMessage = bulkMessage
                 )
             }
         }
