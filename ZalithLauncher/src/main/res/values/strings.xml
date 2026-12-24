@@ -225,6 +225,10 @@
     <string name="crash_doctor_cause_out_of_memory">Out of memory</string>
     <!-- Crash Doctor cause label for duplicate enabled mod IDs -->
     <string name="crash_doctor_cause_duplicate_mod_id">Duplicate mod ID</string>
+    <!-- Crash Doctor cause label for a mod built for a different Minecraft version -->
+    <string name="crash_doctor_cause_wrong_minecraft_version">Wrong Minecraft version</string>
+    <!-- Crash Doctor cause label for a mod built for a different mod loader -->
+    <string name="crash_doctor_cause_wrong_mod_loader">Wrong mod loader</string>
     <!-- Crash Doctor action shown on the game crash screen -->
     <string name="crash_doctor_diagnose">Diagnose this crash</string>
     <!-- Title of the Crash Doctor toggle in settings -->

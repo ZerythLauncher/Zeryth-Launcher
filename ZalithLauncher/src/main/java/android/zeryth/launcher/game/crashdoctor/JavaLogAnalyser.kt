@@ -13,6 +13,22 @@ object JavaLogAnalyser {
 
     private val NO_CLASS_DEF_FOUND_MARKERS = listOf("NoClassDefFoundError")
 
+    private val WRONG_MINECRAFT_VERSION_MARKERS = listOf(
+        "Incompatible mod set detected",
+        "which is incompatible!",
+    )
+
+    private val WRONG_MINECRAFT_VERSION_LOWERCASE_ALL = listOf(
+        "requires version",
+        "minecraft",
+    )
+
+    private val WRONG_MOD_LOADER_LOWERCASE_ANY = listOf(
+        "missing mods.toml",
+        "missing fabric.mod.json",
+        "missing quilt.mod.json",
+    )
+
     private val MISSING_DEPENDENCY_MARKERS = listOf(
         "requires mod",
         "Missing or unsupported mandatory dependencies",
@@ -25,16 +41,34 @@ object JavaLogAnalyser {
 
     private val OUT_OF_MEMORY_MARKERS = listOf("OutOfMemoryError")
 
+    private val SKIP_LABELS = setOf("OptiFine", "LiteLoader", "Pack")
+
+    private val FABRIC_FAMILY = setOf("Fabric", "Legacy Fabric", "Babric")
+
     private class Rule(
         val cause: CrashCause,
         val markers: List<String>,
         val attachMod: Boolean,
+        val lowercaseAll: List<String> = emptyList(),
+        val lowercaseAny: List<String> = emptyList(),
     )
 
     private val RULES = listOf(
         Rule(CrashCause.MIXIN_FAILURE, MIXIN_MARKERS, attachMod = true),
         Rule(CrashCause.NO_SUCH_METHOD, NO_SUCH_METHOD_MARKERS, attachMod = true),
         Rule(CrashCause.NO_CLASS_DEF_FOUND, NO_CLASS_DEF_FOUND_MARKERS, attachMod = true),
+        Rule(
+            CrashCause.WRONG_MINECRAFT_VERSION,
+            WRONG_MINECRAFT_VERSION_MARKERS,
+            attachMod = true,
+            lowercaseAll = WRONG_MINECRAFT_VERSION_LOWERCASE_ALL,
+        ),
+        Rule(
+            CrashCause.WRONG_MOD_LOADER,
+            emptyList(),
+            attachMod = true,
+            lowercaseAny = WRONG_MOD_LOADER_LOWERCASE_ANY,
+        ),
         Rule(CrashCause.MISSING_DEPENDENCY, MISSING_DEPENDENCY_MARKERS, attachMod = false),
         Rule(CrashCause.WRONG_JAVA_VERSION, WRONG_JAVA_VERSION_MARKERS, attachMod = false),
         Rule(CrashCause.OUT_OF_MEMORY, OUT_OF_MEMORY_MARKERS, attachMod = false),
@@ -49,12 +83,17 @@ object JavaLogAnalyser {
 
     private data class Key(val cause: CrashCause, val subject: String)
 
-    fun analyse(lines: List<String>, mods: List<ModSummary>): List<CrashFinding> {
+    fun analyse(
+        lines: List<String>,
+        mods: List<ModSummary>,
+        instanceMinecraftVersion: String? = null,
+        instanceLoaderLabel: String? = null,
+    ): List<CrashFinding> {
         val findings = LinkedHashMap<Key, FindingBuilder>()
 
         for (line in lines) {
             for (rule in RULES) {
-                val marker = rule.markers.firstOrNull { line.contains(it) } ?: continue
+                val marker = matchRule(rule, line) ?: continue
                 val matchedMod = if (rule.attachMod) findModInLine(line, mods) else null
                 val subject = matchedMod?.id ?: marker
                 val fix = if (matchedMod != null) CrashFix.DisableMod(matchedMod.id) else CrashFix.None
@@ -87,17 +126,21 @@ object JavaLogAnalyser {
                 fix = builder.fix,
             )
         }
-        return result + analyseInventory(mods)
+        return result + analyseInventory(mods, instanceMinecraftVersion, instanceLoaderLabel)
     }
 
-    fun analyseInventory(mods: List<ModSummary>): List<CrashFinding> {
+    fun analyseInventory(
+        mods: List<ModSummary>,
+        instanceMinecraftVersion: String? = null,
+        instanceLoaderLabel: String? = null,
+    ): List<CrashFinding> {
         val enabledById = LinkedHashMap<String, MutableList<ModSummary>>()
         for (mod in mods) {
             if (!mod.enabled) continue
             if (mod.id.isBlank()) continue
             enabledById.getOrPut(mod.id) { mutableListOf() }.add(mod)
         }
-        return enabledById
+        val duplicates = enabledById
             .filterValues { it.size >= 2 }
             .map { (id, copies) ->
                 CrashFinding(
@@ -107,6 +150,174 @@ object JavaLogAnalyser {
                     fix = CrashFix.DisableMod(id),
                 )
             }
+
+        val mismatches = mutableListOf<CrashFinding>()
+        for (mod in mods) {
+            if (!mod.enabled) continue
+            if (mod.id.isBlank()) continue
+
+            if (instanceMinecraftVersion != null) {
+                val depends = mod.minecraftDepends
+                if (!depends.isNullOrBlank() && !satisfies(depends, instanceMinecraftVersion)) {
+                    mismatches += CrashFinding(
+                        cause = CrashCause.WRONG_MINECRAFT_VERSION,
+                        subject = mod.id,
+                        evidence = listOf(
+                            mod.filePath,
+                            "Requires Minecraft: $depends",
+                            "Instance Minecraft: $instanceMinecraftVersion",
+                        ),
+                        fix = CrashFix.DisableMod(mod.id),
+                    )
+                }
+            }
+
+            if (!instanceLoaderLabel.isNullOrBlank() && instanceLoaderLabel !in SKIP_LABELS) {
+                val supported = mod.supportedLoaders
+                    .ifEmpty { listOf(mod.loaderLabel) }
+                    .filter { it.isNotBlank() }
+                if (
+                    supported.isNotEmpty() &&
+                    supported.none { it in SKIP_LABELS } &&
+                    !compatibleLoader(instanceLoaderLabel, supported)
+                ) {
+                    mismatches += CrashFinding(
+                        cause = CrashCause.WRONG_MOD_LOADER,
+                        subject = mod.id,
+                        evidence = listOf(
+                            mod.filePath,
+                            "Built for loader: ${supported.joinToString(", ")}",
+                            "Instance loader: $instanceLoaderLabel",
+                        ),
+                        fix = CrashFix.DisableMod(mod.id),
+                    )
+                }
+            }
+        }
+
+        return duplicates + mismatches
+    }
+
+    private fun matchRule(rule: Rule, line: String): String? {
+        for (marker in rule.markers) {
+            if (line.contains(marker)) return marker
+        }
+        val lower = line.lowercase()
+        if (rule.lowercaseAll.isNotEmpty()) {
+            if (rule.lowercaseAll.all { it in lower } &&
+                (rule.lowercaseAny.isEmpty() || rule.lowercaseAny.any { it in lower })
+            ) {
+                return rule.lowercaseAll.first()
+            }
+            return null
+        }
+        if (rule.lowercaseAny.isNotEmpty()) {
+            return rule.lowercaseAny.firstOrNull { it in lower }
+        }
+        return null
+    }
+
+    private fun compatibleLoader(instance: String, supported: List<String>): Boolean {
+        if (supported.any { it == instance }) return true
+        if (instance in FABRIC_FAMILY && supported.any { it in FABRIC_FAMILY }) return true
+        if (instance == "Quilt" && "Fabric" in supported) return true
+        if (instance == "NeoForge" && "Forge" in supported) return true
+        return false
+    }
+
+    private fun satisfies(spec: String, version: String): Boolean {
+        val trimmed = spec.trim()
+        if (trimmed.isEmpty() || trimmed == "*") return true
+        return trimmed.split("||").any { satisfiesAlternative(it.trim(), version) }
+    }
+
+    private fun satisfiesAlternative(alt: String, version: String): Boolean {
+        if (alt.isEmpty() || alt == "*") return true
+        if ((alt.startsWith("[") || alt.startsWith("(")) && alt.contains(",")) {
+            val lowerInclusive = alt.startsWith("[")
+            val lowerBound = alt.substring(1).substringBefore(",").trim()
+            val upperRest = alt.substringAfter(",").trim()
+            val upperInclusive = upperRest.endsWith("]")
+            val upperBound = upperRest.removeSuffix("]").removeSuffix(")").trim()
+            if (lowerBound.isNotEmpty()) {
+                val cmp = compareVersions(version, lowerBound)
+                if (lowerInclusive && cmp < 0) return false
+                if (!lowerInclusive && cmp <= 0) return false
+            }
+            if (upperBound.isNotEmpty()) {
+                val cmp = compareVersions(version, upperBound)
+                if (upperInclusive && cmp > 0) return false
+                if (!upperInclusive && cmp >= 0) return false
+            }
+            return true
+        }
+        val tokens = alt.split(Regex("[\\s,]+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return true
+        return tokens.all { satisfiesToken(it, version) }
+    }
+
+    private fun satisfiesToken(token: String, version: String): Boolean {
+        if (token == "*") return true
+        if (token.startsWith("~")) {
+            val base = token.substring(1).trim()
+            if (!isVersionLike(base)) return true
+            if (compareVersions(version, base) < 0) return false
+            return compareVersions(version, bumpMinor(base)) < 0
+        }
+        if (token.startsWith("^")) {
+            val base = token.substring(1).trim()
+            if (!isVersionLike(base)) return true
+            val major = parseSegments(base).firstOrNull() ?: 0
+            if (compareVersions(version, base) < 0) return false
+            return compareVersions(version, "${major + 1}.0.0") < 0
+        }
+        val operators = listOf(">=", "<=", "==", ">", "<", "=")
+        for (op in operators) {
+            if (!token.startsWith(op)) continue
+            val target = token.removePrefix(op).trim()
+            if (!isVersionLike(target)) return true
+            val cmp = compareVersions(version, target)
+            return when (op) {
+                ">=" -> cmp >= 0
+                "<=" -> cmp <= 0
+                "==", "=" -> cmp == 0
+                ">" -> cmp > 0
+                "<" -> cmp < 0
+                else -> true
+            }
+        }
+        if (!isVersionLike(token)) return true
+        return compareVersions(version, token) >= 0
+    }
+
+    private fun isVersionLike(value: String): Boolean =
+        value.isNotEmpty() && value[0].isDigit()
+
+    private fun parseSegments(version: String): List<Int> =
+        version.trim().split(".").map { seg ->
+            val digits = seg.takeWhile { it.isDigit() }
+            digits.toIntOrNull() ?: 0
+        }
+
+    private fun compareVersions(a: String, b: String): Int {
+        val sa = parseSegments(a)
+        val sb = parseSegments(b)
+        val count = maxOf(sa.size, sb.size)
+        for (i in 0 until count) {
+            val x = sa.getOrElse(i) { 0 }
+            val y = sb.getOrElse(i) { 0 }
+            if (x != y) return x.compareTo(y)
+        }
+        return 0
+    }
+
+    private fun bumpMinor(base: String): String {
+        val segs = parseSegments(base)
+        return when {
+            segs.isEmpty() -> "0.0.0"
+            segs.size == 1 -> "${segs[0] + 1}.0.0"
+            else -> "${segs[0]}.${segs[1] + 1}.0"
+        }
     }
 
     private fun findModInLine(line: String, mods: List<ModSummary>): ModSummary? =

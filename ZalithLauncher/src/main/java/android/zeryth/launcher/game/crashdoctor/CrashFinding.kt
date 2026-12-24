@@ -8,6 +8,8 @@ enum class CrashCause {
     WRONG_JAVA_VERSION,
     OUT_OF_MEMORY,
     DUPLICATE_MOD_ID,
+    WRONG_MINECRAFT_VERSION,
+    WRONG_MOD_LOADER,
 }
 
 sealed interface CrashFix {
@@ -31,6 +33,8 @@ data class ModSummary(
     val loaderLabel: String,
     val filePath: String,
     val enabled: Boolean,
+    val minecraftDepends: String? = null,
+    val supportedLoaders: List<String> = emptyList(),
 )
 
 sealed interface DisableModOutcome {

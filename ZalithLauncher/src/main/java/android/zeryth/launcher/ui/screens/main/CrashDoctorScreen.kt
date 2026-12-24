@@ -359,4 +359,6 @@ private fun CrashCause.labelRes(): Int = when (this) {
     CrashCause.WRONG_JAVA_VERSION -> R.string.crash_doctor_cause_wrong_java_version
     CrashCause.OUT_OF_MEMORY -> R.string.crash_doctor_cause_out_of_memory
     CrashCause.DUPLICATE_MOD_ID -> R.string.crash_doctor_cause_duplicate_mod_id
+    CrashCause.WRONG_MINECRAFT_VERSION -> R.string.crash_doctor_cause_wrong_minecraft_version
+    CrashCause.WRONG_MOD_LOADER -> R.string.crash_doctor_cause_wrong_mod_loader
 }

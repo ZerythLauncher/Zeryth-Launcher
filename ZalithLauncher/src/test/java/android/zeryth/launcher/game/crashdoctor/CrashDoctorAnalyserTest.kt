@@ -183,4 +183,253 @@ class CrashDoctorAnalyserTest {
         assertEquals(3, mixinFindings.single().evidence.size)
         assertEquals(CrashFix.DisableMod("flywheel"), mixinFindings.single().fix)
     }
+
+    private fun modWith(
+        id: String = "somemod",
+        loaderLabel: String = "Fabric",
+        minecraftDepends: String? = null,
+        supportedLoaders: List<String> = emptyList(),
+        enabled: Boolean = true,
+    ) = ModSummary(
+        id = id,
+        name = id,
+        version = "1.0.0",
+        loaderLabel = loaderLabel,
+        filePath = "/mods/$id.jar",
+        enabled = enabled,
+        minecraftDepends = minecraftDepends,
+        supportedLoaders = supportedLoaders,
+    )
+
+    @Test
+    fun tildeMinecraftDependsBelowRangeProducesWrongMinecraftVersionFinding() {
+        val findings = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(minecraftDepends = "~1.21")),
+            instanceMinecraftVersion = "1.20.1",
+        )
+
+        val finding = findings.single { it.cause == CrashCause.WRONG_MINECRAFT_VERSION }
+        assertEquals("somemod", finding.subject)
+        assertEquals(CrashFix.DisableMod("somemod"), finding.fix)
+        assertEquals(
+            listOf("/mods/somemod.jar", "Requires Minecraft: ~1.21", "Instance Minecraft: 1.20.1"),
+            finding.evidence,
+        )
+    }
+
+    @Test
+    fun tildeMinecraftDependsWithinRangeProducesNoFinding() {
+        val findings = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(minecraftDepends = "~1.21")),
+            instanceMinecraftVersion = "1.21.3",
+        )
+
+        assertTrue(findings.isEmpty())
+    }
+
+    @Test
+    fun bracketRangeMinecraftDependsBlocksUpperBoundExclusive() {
+        val finding = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(minecraftDepends = "[1.20.1,1.21)")),
+            instanceMinecraftVersion = "1.21",
+        ).single { it.cause == CrashCause.WRONG_MINECRAFT_VERSION }
+
+        assertEquals("somemod", finding.subject)
+
+        val ok = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(minecraftDepends = "[1.20.1,1.21)")),
+            instanceMinecraftVersion = "1.20.4",
+        )
+        assertTrue(ok.isEmpty())
+    }
+
+    @Test
+    fun greaterOrEqualMinecraftDependsRejectsOlderInstanceAndAcceptsNewer() {
+        val finding = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(minecraftDepends = ">=1.21")),
+            instanceMinecraftVersion = "1.20.1",
+        ).single { it.cause == CrashCause.WRONG_MINECRAFT_VERSION }
+        assertEquals(CrashFix.DisableMod("somemod"), finding.fix)
+
+        val ok = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(minecraftDepends = ">=1.21")),
+            instanceMinecraftVersion = "1.21.1",
+        )
+        assertTrue(ok.isEmpty())
+    }
+
+    @Test
+    fun wildcardMinecraftDependsNeverFlags() {
+        val findings = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(minecraftDepends = "*")),
+            instanceMinecraftVersion = "1.20.1",
+        )
+        assertTrue(findings.isEmpty())
+    }
+
+    @Test
+    fun bareMinecraftDependsActsAsMinimumVersion() {
+        val finding = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(minecraftDepends = "1.21")),
+            instanceMinecraftVersion = "1.20.1",
+        ).single { it.cause == CrashCause.WRONG_MINECRAFT_VERSION }
+        assertEquals("somemod", finding.subject)
+
+        val ok = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(minecraftDepends = "1.21")),
+            instanceMinecraftVersion = "1.21.1",
+        )
+        assertTrue(ok.isEmpty())
+    }
+
+    @Test
+    fun caretMinecraftDependsHasMajorUpperBound() {
+        val finding = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(minecraftDepends = "^1.21")),
+            instanceMinecraftVersion = "1.20.5",
+        ).single { it.cause == CrashCause.WRONG_MINECRAFT_VERSION }
+        assertEquals("somemod", finding.subject)
+
+        val ok = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(minecraftDepends = "^1.21")),
+            instanceMinecraftVersion = "1.22.1",
+        )
+        assertTrue(ok.isEmpty())
+    }
+
+    @Test
+    fun minecraftMismatchSkippedWithoutInstanceVersionNullDependsOrWhenDisabled() {
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = listOf(modWith(minecraftDepends = "~1.21")),
+                instanceMinecraftVersion = null,
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = listOf(modWith(minecraftDepends = null)),
+                instanceMinecraftVersion = "1.20.1",
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = listOf(modWith(minecraftDepends = "~1.21", enabled = false)),
+                instanceMinecraftVersion = "1.20.1",
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun fabricModOnForgeProducesWrongModLoaderFinding() {
+        val finding = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(supportedLoaders = listOf("Fabric"))),
+            instanceLoaderLabel = "Forge",
+        ).single { it.cause == CrashCause.WRONG_MOD_LOADER }
+        assertEquals("somemod", finding.subject)
+        assertEquals(CrashFix.DisableMod("somemod"), finding.fix)
+        assertEquals(
+            listOf("/mods/somemod.jar", "Built for loader: Fabric", "Instance loader: Forge"),
+            finding.evidence,
+        )
+
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = listOf(modWith(supportedLoaders = listOf("Fabric"))),
+                instanceLoaderLabel = "Fabric",
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = listOf(modWith(supportedLoaders = listOf("Fabric"))),
+                instanceLoaderLabel = "Quilt",
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun quiltOnlyModOnFabricProducesWrongModLoaderFinding() {
+        val finding = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(loaderLabel = "Quilt", supportedLoaders = emptyList())),
+            instanceLoaderLabel = "Fabric",
+        ).single { it.cause == CrashCause.WRONG_MOD_LOADER }
+        assertEquals("somemod", finding.subject)
+    }
+
+    @Test
+    fun neoForgeAndForgeCompatibilityIsOneWay() {
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = listOf(modWith(loaderLabel = "Forge")),
+                instanceLoaderLabel = "NeoForge",
+            ).isEmpty(),
+        )
+
+        val finding = JavaLogAnalyser.analyseInventory(
+            mods = listOf(modWith(loaderLabel = "NeoForge")),
+            instanceLoaderLabel = "Forge",
+        ).single { it.cause == CrashCause.WRONG_MOD_LOADER }
+        assertEquals("somemod", finding.subject)
+    }
+
+    @Test
+    fun hybridSupportedLoadersOverridesSingleLoaderLabel() {
+        val findings = JavaLogAnalyser.analyseInventory(
+            mods = listOf(
+                modWith(
+                    loaderLabel = "Fabric",
+                    supportedLoaders = listOf("Fabric", "Forge"),
+                ),
+            ),
+            instanceLoaderLabel = "Forge",
+        )
+        assertTrue(findings.isEmpty())
+    }
+
+    @Test
+    fun loaderMismatchSkippedForBlankLabelNullInstanceOrOptiFineMod() {
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = listOf(modWith(loaderLabel = "")),
+                instanceLoaderLabel = "Fabric",
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = listOf(modWith(loaderLabel = "Fabric")),
+                instanceLoaderLabel = null,
+            ).isEmpty(),
+        )
+        assertTrue(
+            JavaLogAnalyser.analyseInventory(
+                mods = listOf(modWith(loaderLabel = "OptiFine")),
+                instanceLoaderLabel = "Forge",
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun incompatibleMinecraftLogNamingInstalledModYieldsDisableModFix() {
+        val findings = JavaLogAnalyser.analyse(
+            lines = listOf(
+                "- Mod 'somemod' (Some Mod) requires version 1.21+ of minecraft which is incompatible!",
+            ),
+            mods = listOf(mod("somemod")),
+        )
+
+        val finding = findings.single { it.cause == CrashCause.WRONG_MINECRAFT_VERSION }
+        assertEquals("somemod", finding.subject)
+        assertEquals(CrashFix.DisableMod("somemod"), finding.fix)
+    }
+
+    @Test
+    fun missingModsTomlLogNamingInstalledModYieldsDisableModFix() {
+        val findings = JavaLogAnalyser.analyse(
+            lines = listOf("Mod file /x/somemod-1.0-fabric.jar is missing mods.toml in META-INF"),
+            mods = listOf(mod("somemod")),
+        )
+
+        val finding = findings.single { it.cause == CrashCause.WRONG_MOD_LOADER }
+        assertEquals("somemod", finding.subject)
+        assertEquals(CrashFix.DisableMod("somemod"), finding.fix)
+    }
 }
