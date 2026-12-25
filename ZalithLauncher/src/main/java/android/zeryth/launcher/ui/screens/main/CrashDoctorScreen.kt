@@ -32,11 +32,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContent
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -68,6 +67,7 @@ import android.zeryth.launcher.game.crashdoctor.DisableModOutcome
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.ui.components.AppDialog
 import android.zeryth.launcher.ui.components.BackgroundCard
+import android.zeryth.launcher.ui.components.CardTitleLayout
 import android.zeryth.launcher.ui.components.MarqueeText
 import android.zeryth.launcher.ui.components.ScalingActionButton
 import android.zeryth.launcher.ui.components.fadeEdge
@@ -75,10 +75,13 @@ import android.zeryth.launcher.ui.components.rememberDialogMaxHeight
 import android.zeryth.launcher.ui.components.verticalScrollWithBar
 import android.zeryth.launcher.ui.theme.backgroundColor
 import android.zeryth.launcher.ui.theme.cardColor
+import android.zeryth.launcher.ui.theme.itemColor
 import android.zeryth.launcher.ui.theme.onBackgroundColor
 import android.zeryth.launcher.ui.theme.onCardColor
+import android.zeryth.launcher.ui.theme.onItemColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * Java Crash Doctor 独立页面
@@ -175,24 +178,19 @@ fun CrashDoctorScreen(
  * Crash Analyzer 弹窗
  *
  * 崩溃页诊断与启动前预检共用的唯一弹窗实现。
- * 点击单张卡片上的“Disable Mod”只在弹窗内切换待处理选择，不会立即修改文件；
- * 点击“Fix Issues”后由 [onApplyFixes] 按顺序应用全部待处理禁用，随后关闭弹窗。
+ * 点击“Fix Issues”后由 [onApplyFixes] 按顺序应用全部可禁用模组，随后关闭弹窗。
  *
  * @param state 当前诊断状态
- * @param pendingDisableIds 已选中待处理的模组 ID 集合
- * @param onTogglePendingDisable 切换某个模组 ID 的待处理选择
  * @param onLaunchAnyway 忽略问题并继续启动/关闭
- * @param onDismiss 关闭弹窗（放弃待处理选择并取消）
- * @param onApplyFixes 顺序应用全部待处理的禁用操作
+ * @param onDismiss 关闭弹窗（放弃并取消）
+ * @param onApplyFixes 顺序应用全部待禁用的模组 ID
  */
 @Composable
 fun CrashAnalyzerDialog(
     state: CrashDoctorState,
-    pendingDisableIds: Set<String>,
-    onTogglePendingDisable: (String) -> Unit,
     onLaunchAnyway: () -> Unit,
     onDismiss: () -> Unit,
-    onApplyFixes: suspend () -> Unit
+    onApplyFixes: suspend (List<String>) -> Unit
 ) {
     val configuration = LocalConfiguration.current
     val widthFraction = if (configuration.screenWidthDp >= 600) 0.6f else 0.92f
@@ -227,25 +225,31 @@ fun CrashAnalyzerDialog(
                 Column(
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, top = 8.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            modifier = Modifier.weight(1f),
-                            text = stringResource(R.string.crash_analyzer_title),
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        IconButton(
-                            onClick = dismiss
+                    CardTitleLayout(influencedByBackground = false) {
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp)
+                                .padding(top = 4.dp)
                         ) {
-                            Icon(
-                                modifier = Modifier.size(24.dp),
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = stringResource(R.string.generic_close)
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(start = 4.dp),
+                                    text = stringResource(R.string.crash_analyzer_title),
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                IconButton(
+                                    onClick = dismiss
+                                ) {
+                                    Icon(
+                                        modifier = Modifier.size(24.dp),
+                                        painter = painterResource(R.drawable.ic_close),
+                                        contentDescription = stringResource(R.string.generic_close)
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -256,8 +260,7 @@ fun CrashAnalyzerDialog(
                         onShareLogs = {},
                         showLaunchAnyway = false,
                         showShareLogs = false,
-                        pendingDisableIds = pendingDisableIds,
-                        onTogglePendingDisable = if (applyingFixes) null else onTogglePendingDisable,
+                        popupMode = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
@@ -285,13 +288,16 @@ fun CrashAnalyzerDialog(
                                 modifier = Modifier.weight(0.5f),
                                 enabled = !applyingFixes,
                                 onClick = {
-                                    if (pendingDisableIds.isEmpty()) {
-                                        onDismiss()
-                                    } else {
+                                    if (!applyingFixes) {
+                                        val ids = (state as? CrashDoctorState.Findings)
+                                            ?.findings
+                                            ?.mapNotNull { (it.fix as? CrashFix.DisableMod)?.modId }
+                                            ?.distinct()
+                                            .orEmpty()
                                         applyingFixes = true
                                         scope.launch {
                                             try {
-                                                onApplyFixes()
+                                                onApplyFixes(ids)
                                                 onDismiss()
                                             } catch (e: CancellationException) {
                                                 throw e
@@ -338,32 +344,15 @@ fun CrashAnalyzerCrashDialog(
             logPath = logPath
         )
     }
-    var pendingDisableIds by remember(controller) { mutableStateOf(emptySet<String>()) }
-
     LaunchedEffect(controller) {
         controller.load()
     }
 
     CrashAnalyzerDialog(
         state = controller.state,
-        pendingDisableIds = pendingDisableIds,
-        onTogglePendingDisable = { modId ->
-            pendingDisableIds = if (modId in pendingDisableIds) {
-                pendingDisableIds - modId
-            } else {
-                pendingDisableIds + modId
-            }
-        },
-        onLaunchAnyway = {
-            pendingDisableIds = emptySet()
-            onDismiss()
-        },
-        onDismiss = {
-            pendingDisableIds = emptySet()
-            onDismiss()
-        },
-        onApplyFixes = {
-            val ids = pendingDisableIds.toList()
+        onLaunchAnyway = onDismiss,
+        onDismiss = onDismiss,
+        onApplyFixes = { ids ->
             for (id in ids) {
                 controller.disableMod(id)
             }
@@ -387,8 +376,7 @@ private fun CrashDoctorBody(
     onDisableAllMods: () -> Unit = {},
     onEnableAllMods: () -> Unit = {},
     bulkMessage: String? = null,
-    pendingDisableIds: Set<String> = emptySet(),
-    onTogglePendingDisable: ((String) -> Unit)? = null,
+    popupMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     when (state) {
@@ -453,8 +441,7 @@ private fun CrashDoctorBody(
                         finding = finding,
                         fixResults = state.fixResults,
                         onDisableMod = onDisableMod,
-                        pendingDisableIds = pendingDisableIds,
-                        onTogglePendingDisable = onTogglePendingDisable
+                        popupMode = popupMode
                     )
                 }
 
@@ -527,12 +514,15 @@ private fun CrashFindingItem(
     finding: CrashFinding,
     fixResults: Map<String, DisableModOutcome>,
     onDisableMod: (String) -> Unit,
-    pendingDisableIds: Set<String> = emptySet(),
-    onTogglePendingDisable: ((String) -> Unit)? = null
+    popupMode: Boolean = false
 ) {
     BackgroundCard(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = itemColor(),
+            contentColor = onItemColor()
+        ),
         influencedByBackground = false
     ) {
         Column(
@@ -549,7 +539,8 @@ private fun CrashFindingItem(
                 text = finding.subject,
                 style = MaterialTheme.typography.bodyMedium
             )
-            for (line in finding.evidence) {
+            val evidence = if (popupMode) condenseEvidence(finding) else finding.evidence
+            for (line in evidence) {
                 Text(
                     text = line,
                     style = MaterialTheme.typography.bodySmall
@@ -558,35 +549,13 @@ private fun CrashFindingItem(
 
             val fix = finding.fix
             if (fix is CrashFix.DisableMod) {
-                val pending = fix.modId in pendingDisableIds
-                ScalingActionButton(
-                    onClick = {
-                        val toggle = onTogglePendingDisable
-                        if (toggle != null) {
-                            toggle(fix.modId)
-                        } else {
-                            onDisableMod(fix.modId)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = if (pending) {
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    } else {
-                        ButtonDefaults.buttonColors()
+                if (!popupMode) {
+                    ScalingActionButton(
+                        onClick = { onDisableMod(fix.modId) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        MarqueeText(text = stringResource(R.string.crash_doctor_fix_disable_mod))
                     }
-                ) {
-                    if (pending) {
-                        Icon(
-                            modifier = Modifier.size(18.dp),
-                            painter = painterResource(R.drawable.ic_check),
-                            contentDescription = null
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    MarqueeText(text = stringResource(R.string.crash_doctor_fix_disable_mod))
                 }
 
                 when (val outcome = fixResults[fix.modId]) {
@@ -613,6 +582,92 @@ private fun CrashFindingItem(
             }
         }
     }
+}
+
+private const val MAX_CONDENSED_EVIDENCE_LINES = 3
+private const val MAX_JOINED_EVIDENCE_CHARS = 56
+
+private fun isPathEvidence(line: String): Boolean =
+    line.startsWith("/") && (line.endsWith(".jar") || line.endsWith(".jar.disabled"))
+
+private fun basenameEvidence(line: String): String =
+    if (isPathEvidence(line)) File(line).name else line
+
+private fun isInventoryEvidenceLine(line: String): Boolean =
+    isPathEvidence(line) ||
+        line.startsWith("Requires Minecraft: ") ||
+        line.startsWith("Built for loader: ") ||
+        line.startsWith("Instance Java: ") ||
+        line.startsWith("Instance loader: ") ||
+        line.startsWith("Instance Minecraft: ") ||
+        line.startsWith("Supports Minecraft ") ||
+        line.startsWith("Renderer: ") ||
+        line.startsWith("Instance memory: ") ||
+        line.startsWith("Instance requires a Vulkan backend") ||
+        line.startsWith("Device Vulkan check: ")
+
+private fun shouldJoinEvidence(current: String, next: String): Boolean {
+    if (current.startsWith("Requires Minecraft: ")) {
+        return next.startsWith("Instance Minecraft: ")
+    }
+    if (current.startsWith("Built for loader: ")) {
+        return next.startsWith("Instance loader: ")
+    }
+    if (current.startsWith("Instance Java: ")) {
+        return next.contains("needs Java ") || next.contains("may not run on Java ")
+    }
+    if (current.startsWith("Supports Minecraft ")) {
+        return next.startsWith("Instance Minecraft: ")
+    }
+    if (current.startsWith("Renderer: ")) {
+        return next.isNotBlank()
+    }
+    return false
+}
+
+/**
+ * 弹窗模式下的证据精简：仅压缩清单类证据，不改写版本/加载器/内存字面量；
+ * 日志行与 UNKNOWN_CRASH 保持原样。
+ */
+private fun condenseEvidence(finding: CrashFinding): List<String> {
+    val evidence = finding.evidence
+    if (evidence.isEmpty()) return evidence
+    if (finding.cause == CrashCause.UNKNOWN_CRASH) return evidence
+
+    if (finding.cause == CrashCause.DUPLICATE_MOD_ID) {
+        val names = evidence.map(::basenameEvidence)
+        return if (names.size <= 2) {
+            names
+        } else {
+            listOf(names[0], names[1], "+${names.size - 2} more")
+        }
+    }
+
+    // 日志衍生的问题保持原始文本，不进行合并或截断
+    if (evidence.none(::isInventoryEvidenceLine)) return evidence
+
+    val normalized = evidence.map(::basenameEvidence)
+    val condensed = mutableListOf<String>()
+    var index = 0
+    while (index < normalized.size) {
+        val current = normalized[index]
+        val next = normalized.getOrNull(index + 1)
+        val joined = if (next != null && shouldJoinEvidence(current, next)) {
+            "$current · $next"
+        } else {
+            null
+        }
+        if (joined != null && joined.length <= MAX_JOINED_EVIDENCE_CHARS) {
+            condensed += joined
+            index += 2
+        } else {
+            condensed += current
+            index += 1
+        }
+    }
+
+    if (condensed.size <= MAX_CONDENSED_EVIDENCE_LINES) return condensed
+    return listOf(condensed.first()) + condensed.drop(1).take(MAX_CONDENSED_EVIDENCE_LINES - 1)
 }
 
 private fun CrashCause.labelRes(): Int = when (this) {

@@ -279,27 +279,15 @@ fun LaunchGameOperation(
                     initialFindings = operation.findings
                 )
             }
-            var pendingDisableIds by remember(operation.version) { mutableStateOf(emptySet<String>()) }
             CrashAnalyzerDialog(
                 state = controller.state,
-                pendingDisableIds = pendingDisableIds,
-                onTogglePendingDisable = { modId ->
-                    pendingDisableIds = if (modId in pendingDisableIds) {
-                        pendingDisableIds - modId
-                    } else {
-                        pendingDisableIds + modId
-                    }
-                },
                 onLaunchAnyway = {
-                    pendingDisableIds = emptySet()
                     launchGameViewModel.continueAnywayAfterCrashDoctor()
                 },
                 onDismiss = {
-                    pendingDisableIds = emptySet()
                     launchGameViewModel.dismissCrashDoctorProblems()
                 },
-                onApplyFixes = {
-                    val ids = pendingDisableIds.toList()
+                onApplyFixes = { ids ->
                     for (id in ids) {
                         controller.disableMod(id)
                     }
