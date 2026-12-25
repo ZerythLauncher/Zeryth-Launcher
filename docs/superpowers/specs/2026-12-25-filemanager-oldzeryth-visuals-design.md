@@ -425,7 +425,7 @@ Files touched:
 - new `filemanager/ui/components/FmBreadcrumb.kt` — horizontal scroll Row with root label
   button, `›` separators, intermediate ancestor `TextButton`s → `vm.navigateTo(path)`,
   last segment bold (non-clickable), animated back-up icon button when
-  `!uiState.canBack.not()` (i.e. current != root), `LaunchedEffect(currentDir)` scroll to
+  `uiState.canBack` (i.e. current != root), `LaunchedEffect(currentDir)` scroll to
   end. Data from `rawList.ancestors` + `rawList.currentDir` (no IO). Optional pure helper
   `buildBreadcrumb(root, ancestors, current)` for unit testing.
 - `filemanager/ui/components/FmAppBar.kt` — replace `currentPath` title text with folder
@@ -570,3 +570,45 @@ Device-verify checklist (all Phase 1 batches):
 - [ ] Pull-to-refresh still works with sidebar open/closed and refreshes footer.
 - [ ] Edge back-swipe gesture, locate-highlight scroll, search dialog flow regressions
       pass.
+
+## Builder-check settlements (2026-12-25)
+
+Rulings recorded during plan review; these are binding for implementation and
+supersede any looser wording above.
+
+- **Toggle ownership.** `FmMainPage` computes portrait (it already has
+  `isLandscape`, `FmMainPage.kt:152`) and passes a nullable `sidebarVisible: Boolean?`
+  to `FmAppBar`; `null` = no toggle rendered (landscape). `FmAppBar` does NOT
+  re-check orientation for the toggle.
+- **Sidebar default.** Plain `rememberSaveable` (no changing inputs), initial value
+  `!smallPhone` where `smallPhone = LocalWindowInfo.current.containerDpSize.width < 600.dp`.
+  The user's toggle persists across rotation / resize / process recreation; width
+  changes never re-derive it. In landscape the sidebar is simply not hosted (flag
+  ignored), and returning to portrait restores the saved toggle.
+- **Sidebar sections.** The Game-root section ALWAYS renders (root item). Shortcut
+  sub-sections hide individually when their dir (`rootDir.resolve(name)`) does not
+  exist; existence is checked on `Dispatchers.IO`. The sidebar body is never hidden
+  because shortcuts are missing.
+- **Breadcrumb back-step button.** Action = `vm.goParent()`; shown when
+  `uiState.canBack` is true (`currentDir != rootDir`). NOT `vm.back()` history
+  semantics (bottom bar / nav rail keep history back unchanged).
+- **App-bar title fallback.** `currentDir?.fileName ?: rootDir?.fileName ?: <localized root label string>`;
+  never crash or blank during first load (`rawList`/`currentDir` null). `FmJumpDialog`
+  prefill remains `uiState.currentDir?.toString() ?: ""` unchanged; title click still
+  opens it.
+- **Checkbox.** Material3 `Checkbox(checked = selected, onCheckedChange = null)` as a
+  read-only visual indicator inside the row; the row's existing `combinedClickable`
+  remains the single toggle path (exactly one toggle per tap, no double-fire).
+  Existing row tint retained (swipe-drag feedback).
+- **Bare icon tint.** Explicitly `fmOnItemColor()` passed to the icon; `FmEntryItem`
+  `Surface` sets `contentColor = fmOnItemColor()`. Not "or LocalContentColor".
+- **Minor settlements.**
+  - `fm_empty_dir_hint` = `"Import files or create a folder to get started"` (en only).
+  - Storage footer shows partition used/total + progress only (no game-data tree
+    walk); `runCatching` defaults `total = 1L`, `free = 0L`.
+  - Clipboard chip label reuses `generic_copied` / `fm_cut` strings; no new count string.
+  - `VersionChunkBackground` wraps only the list area; dropped if it conflicts with
+    `PullToRefreshLayout` content metrics.
+  - Breadcrumb root label = `rootDir.fileName` else localized root label.
+  - Sidebar width `180.dp` (Old fidelity, labels ellipsize) — overrides the builder's
+    200dp suggestion.
