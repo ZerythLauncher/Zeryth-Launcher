@@ -99,31 +99,13 @@ fun FmBreadcrumb(
             verticalAlignment = Alignment.CenterVertically
         ) {
             // 固定 36dp 返回上级槽位：根目录时仅隐藏按钮，不参与宽度动画，保持根/非根对齐一致
-            Box(
+            BreadcrumbBackSlot(
+                canBack = canBack,
+                onGoParent = onGoParent,
                 modifier = Modifier
                     .padding(start = 4.dp)
-                    .size(36.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                AnimatedVisibility(
-                    visible = canBack,
-                    enter = fadeIn(tween(180)),
-                    exit = fadeOut(tween(140))
-                ) {
-                    IconButton(
-                        onClick = onGoParent,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_arrow_back),
-                            contentDescription = stringResource(R.string.fm_nav_parent),
-                            modifier = Modifier
-                                .size(18.dp)
-                                .graphicsLayer { rotationZ = 90f }
-                        )
-                    }
-                }
-            }
+                    .size(36.dp)
+            )
 
             Row(
                 modifier = Modifier
@@ -187,6 +169,37 @@ fun FmBreadcrumb(
                     color = fmSecondaryTextColor(),
                     maxLines = 1,
                     modifier = Modifier.padding(end = 12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BreadcrumbBackSlot(
+    canBack: Boolean,
+    onGoParent: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedVisibility(
+            visible = canBack,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140))
+        ) {
+            IconButton(
+                onClick = onGoParent,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_arrow_back),
+                    contentDescription = stringResource(R.string.fm_nav_parent),
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer { rotationZ = 90f }
                 )
             }
         }
