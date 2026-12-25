@@ -2921,6 +2921,8 @@
     <string name="fm_init_failed">Failed to initialize: %s</string>
     <!-- Placeholder shown in the file list when the current directory is empty -->
     <string name="fm_empty_dir">Empty directory</string>
+    <!-- Hint shown under the empty-directory placeholder -->
+    <string name="fm_empty_dir_hint">Import files or create a folder to get started</string>
     <!-- Placeholder shown in the trash screen when there are no deleted items -->
     <string name="fm_trash_empty">Trash is empty</string>
     <!-- Title of the dialog confirming restoration of trash items -->
@@ -3041,6 +3043,58 @@
     <string name="fm_nav_forward">Forward</string>
     <!-- Button in the file manager navigation bar to open the parent folder of the current directory -->
     <string name="fm_nav_parent">Parent</string>
+    <!-- Content description of the app bar button that shows the file manager sidebar -->
+    <string name="fm_sidebar_show">Show sidebar</string>
+    <!-- Content description of the app bar button that hides the file manager sidebar -->
+    <string name="fm_sidebar_hide">Hide sidebar</string>
+    <!-- Fallback label for the root folder in the file manager breadcrumb and title -->
+    <string name="fm_sidebar_root_folder">Root folder</string>
+    <!-- Title of the sidebar chip card when no clipboard is active -->
+    <string name="fm_sidebar_current_folder">Current folder</string>
+    <!-- Title of the sidebar chip card when the clipboard holds entries -->
+    <string name="fm_sidebar_clipboard">Clipboard</string>
+    <!-- Section header for the root directory entry in the file manager sidebar -->
+    <string name="fm_sidebar_section_game">GAME</string>
+    <!-- Section header for mods and resource packs shortcuts in the file manager sidebar -->
+    <string name="fm_sidebar_section_content">CONTENT</string>
+    <!-- Section header for media shortcuts in the file manager sidebar -->
+    <string name="fm_sidebar_section_media">MEDIA</string>
+    <!-- Sidebar shortcut label that opens the mods folder of the current root -->
+    <string name="fm_shortcut_mods">Mods</string>
+    <!-- Sidebar shortcut label that opens the resource packs folder of the current root -->
+    <string name="fm_shortcut_resourcepacks">Resource packs</string>
+    <!-- Sidebar shortcut label that opens the screenshots folder of the current root -->
+    <string name="fm_shortcut_screenshots">Screenshots</string>
+    <!-- Label of the partition usage row in the file manager sidebar footer -->
+    <string name="fm_sidebar_storage">Storage</string>
+    <!-- Content description of the sort button in the file manager dense bar -->
+    <string name="fm_sort">Sort</string>
+    <!-- Content description of the orientation toggle button in the file manager dense bar -->
+    <string name="fm_toggle_orientation">Switch orientation</string>
+    <!-- Content description of the button that enters multi-select mode -->
+    <string name="fm_selection_mode">Select items</string>
+    <!-- Content description of the button that exits multi-select mode -->
+    <string name="fm_close_selection">Exit selection</string>
+    <!-- Action label in the file manager dense bar to create a new folder -->
+    <string name="fm_new_folder">New Folder</string>
+    <!-- Action label in the file manager dense bar to create a new file -->
+    <string name="fm_new_file_action">New File</string>
+    <!-- Action label in the file manager dense bar to import files -->
+    <string name="fm_import">Import</string>
+    <!-- Hint of the inline filter field in the file manager dense bar -->
+    <string name="fm_filter_hint">Search files</string>
+    <!-- Title of the clipboard preview dialog when entries are queued to be moved -->
+    <string name="fm_clipboard_title_cut">Cut clipboard</string>
+    <!-- Title of the clipboard preview dialog when entries are queued to be copied -->
+    <string name="fm_clipboard_title_copy">Copied clipboard</string>
+    <!-- Overflow line in the clipboard preview dialog when more than five entries are queued -->
+    <string name="fm_clipboard_more">…and %d more</string>
+    <!-- Destination directory line in the clipboard preview dialog; %s is the folder name -->
+    <string name="fm_clipboard_destination">Destination: %s</string>
+    <!-- Button in the clipboard preview dialog that clears the clipboard -->
+    <string name="fm_clipboard_clear">Clear clipboard</string>
+    <!-- Confirm button in the clipboard preview dialog that pastes the queued entries -->
+    <string name="fm_clipboard_paste_here">Paste here</string>
     <!-- Option in the file manager create dialog to create a file; also shown as the type for files in properties -->
     <string name="fm_new_file">File</string>
     <!-- Label of the name input in the file manager create and compress dialogs; also the Name row in properties -->
