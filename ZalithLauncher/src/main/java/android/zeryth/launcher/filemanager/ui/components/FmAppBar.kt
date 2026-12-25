@@ -58,13 +58,15 @@ import android.zeryth.launcher.ui.components.marquee
 /** 文件管理器顶部应用栏 */
 @Composable
 fun FmAppBar(
-    currentPath: String,
+    title: String,
     folderCount: Int,
     fileCount: Int,
     selectedCount: Int,
     multiSelect: Boolean,
     clipboardPresent: Boolean,
     showHidden: Boolean,
+    sidebarVisible: Boolean? = null,
+    onToggleSidebar: () -> Unit = {},
     onJump: () -> Unit,
     onPaste: () -> Unit,
     onRefresh: () -> Unit,
@@ -92,7 +94,7 @@ fun FmAppBar(
                     .clickable { onJump() }
             ) {
                 Text(
-                    text = currentPath,
+                    text = title,
                     maxLines = 1,
                     overflow = TextOverflow.StartEllipsis,
                     style = MaterialTheme.typography.titleMedium,
@@ -112,6 +114,19 @@ fun FmAppBar(
             }
         },
         actions = {
+            val sidebarOpen = sidebarVisible
+            if (sidebarOpen != null) {
+                IconButton(onClick = onToggleSidebar) {
+                    Icon(
+                        painter = painterResource(
+                            if (sidebarOpen) R.drawable.ic_menu_open else R.drawable.ic_menu
+                        ),
+                        contentDescription = stringResource(
+                            if (sidebarOpen) R.string.fm_sidebar_hide else R.string.fm_sidebar_show
+                        )
+                    )
+                }
+            }
             if (clipboardPresent) {
                 IconButton(onClick = onPaste) {
                     Icon(

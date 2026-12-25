@@ -3043,6 +3043,12 @@
     <string name="fm_nav_forward">Forward</string>
     <!-- Button in the file manager navigation bar to open the parent folder of the current directory -->
     <string name="fm_nav_parent">Parent</string>
+    <!-- Content description of the app bar button that shows the file manager sidebar -->
+    <string name="fm_sidebar_show">Show sidebar</string>
+    <!-- Content description of the app bar button that hides the file manager sidebar -->
+    <string name="fm_sidebar_hide">Hide sidebar</string>
+    <!-- Fallback label for the root folder in the file manager breadcrumb and title -->
+    <string name="fm_sidebar_root_folder">Root folder</string>
     <!-- Option in the file manager create dialog to create a file; also shown as the type for files in properties -->
     <string name="fm_new_file">File</string>
     <!-- Label of the name input in the file manager create and compress dialogs; also the Name row in properties -->

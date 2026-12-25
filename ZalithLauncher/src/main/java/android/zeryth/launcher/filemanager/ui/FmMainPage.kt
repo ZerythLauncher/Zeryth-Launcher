@@ -82,6 +82,7 @@ import android.zeryth.launcher.filemanager.logic.ops.ConflictResolution
 import android.zeryth.launcher.filemanager.os.FmLog
 import android.zeryth.launcher.filemanager.ui.components.FmAppBar
 import android.zeryth.launcher.filemanager.ui.components.FmBottomBar
+import android.zeryth.launcher.filemanager.ui.components.FmBreadcrumb
 import android.zeryth.launcher.filemanager.ui.components.FmCardPosition
 import android.zeryth.launcher.filemanager.ui.components.FmEntryItem
 import android.zeryth.launcher.filemanager.ui.components.FmNavRail
@@ -160,17 +161,22 @@ fun FmMainPage(
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
 
+    val rootLabel = stringResource(R.string.fm_sidebar_root_folder)
+    val appBarTitle = fmAppBarTitle(uiState.currentDir, uiState.rawList?.rootDir, rootLabel)
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             FmAppBar(
-                currentPath = uiState.currentDir?.toString() ?: "",
+                title = appBarTitle,
                 folderCount = uiState.folderCount,
                 fileCount = uiState.fileCount,
                 selectedCount = uiState.selection.size,
                 multiSelect = uiState.multiSelect,
                 clipboardPresent = uiState.clipboard != null,
                 showHidden = uiState.showHidden,
+                sidebarVisible = null,
+                onToggleSidebar = {},
                 onJump = { updateOperation(FmOperation.Jump(uiState.currentDir?.toString() ?: "")) },
                 onPaste = { vm.requestPaste() },
                 onRefresh = { vm.refresh() },
@@ -229,11 +235,51 @@ fun FmMainPage(
                     canBack = uiState.canNavigateBack,
                     canForward = uiState.canNavigateForward
                 )
-                // 文件项列表
-                Box(
+                // 面包屑 + 文件项列表
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                ) {
+                    FmBreadcrumb(
+                        rawList = uiState.rawList,
+                        canBack = uiState.canBack,
+                        onNavigate = { vm.navigateTo(it) },
+                        onGoParent = { vm.goParent() }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        MainContent(
+                            uiState = uiState,
+                            vm = vm,
+                            updateOperation = updateOperation,
+                            onOpenEditor = onOpenEditor,
+                            listState = listState,
+                            gridState = gridState,
+                            contentAlpha = contentAlpha
+                        )
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(inner)
+            ) {
+                FmBreadcrumb(
+                    rawList = uiState.rawList,
+                    canBack = uiState.canBack,
+                    onNavigate = { vm.navigateTo(it) },
+                    onGoParent = { vm.goParent() }
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 ) {
                     MainContent(
                         uiState = uiState,
@@ -245,22 +291,6 @@ fun FmMainPage(
                         contentAlpha = contentAlpha
                     )
                 }
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(inner)
-            ) {
-                MainContent(
-                    uiState = uiState,
-                    vm = vm,
-                    updateOperation = updateOperation,
-                    onOpenEditor = onOpenEditor,
-                    listState = listState,
-                    gridState = gridState,
-                    contentAlpha = contentAlpha
-                )
             }
         }
     }
