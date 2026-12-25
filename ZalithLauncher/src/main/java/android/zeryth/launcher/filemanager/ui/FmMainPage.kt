@@ -86,14 +86,11 @@ import android.zeryth.launcher.filemanager.logic.editor.isKnownTextFile
 import android.zeryth.launcher.filemanager.logic.entry.FmEntry
 import android.zeryth.launcher.filemanager.logic.ops.ConflictResolution
 import android.zeryth.launcher.filemanager.os.FmLog
-import android.zeryth.launcher.filemanager.ui.components.FmAppBar
-import android.zeryth.launcher.filemanager.ui.components.FmBottomBar
 import android.zeryth.launcher.filemanager.ui.components.FmBreadcrumb
 import android.zeryth.launcher.filemanager.ui.components.FmCardPosition
+import android.zeryth.launcher.filemanager.ui.components.FmDenseBar
 import android.zeryth.launcher.filemanager.ui.components.FmEntryItem
-import android.zeryth.launcher.filemanager.ui.components.FmNavRail
 import android.zeryth.launcher.filemanager.ui.components.FmSidebar
-import android.zeryth.launcher.filemanager.ui.dialogs.FmBulkActionsDialog
 import android.zeryth.launcher.filemanager.ui.dialogs.FmCompressDialog
 import android.zeryth.launcher.filemanager.ui.dialogs.FmCompressOutputChoiceDialog
 import android.zeryth.launcher.filemanager.ui.dialogs.FmConflictDialog
@@ -116,6 +113,7 @@ import android.zeryth.launcher.filemanager.viewmodel.FileManagerUiState
 import android.zeryth.launcher.filemanager.viewmodel.FileManagerViewModel
 import android.zeryth.launcher.filemanager.viewmodel.SearchUiState
 import android.zeryth.launcher.filemanager.viewmodel.applyVisibility
+import android.zeryth.launcher.filemanager.viewmodel.entryPathKey
 import android.zeryth.launcher.ui.components.PullToRefreshLayout
 import android.zeryth.launcher.ui.components.SimpleAlertDialog
 import android.zeryth.launcher.ui.screens.content.versions.layouts.VersionChunkBackground
@@ -135,7 +133,6 @@ private sealed interface FmOperation {
     data class DeleteConfirm(val count: Int) : FmOperation
     /** 未知格式文件点击编辑时的确认 */
     data class EditConfirm(val entry: FmEntry) : FmOperation
-    data object BulkActions : FmOperation
     data object RangeSelectHelp : FmOperation
 }
 
@@ -163,166 +160,131 @@ fun FmMainPage(
     val searchUi by vm.searchUi.collectAsStateWithLifecycle()
     var operation by remember { mutableStateOf<FmOperation>(FmOperation.None) }
     val updateOperation: (FmOperation) -> Unit = { operation = it }
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-
     val smallPhone = LocalWindowInfo.current.containerDpSize.width < 600.dp
     var sidebarVisible by rememberSaveable { mutableStateOf(!smallPhone) }
+    var filterQuery by rememberSaveable { mutableStateOf("") }
+    var localSelectionMode by rememberSaveable { mutableStateOf(false) }
+    val effectiveMultiSelect = uiState.multiSelect || localSelectionMode
+
+    LaunchedEffect(uiState.currentDir) {
+        filterQuery = ""
+    }
 
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
 
-    val rootLabel = stringResource(R.string.fm_sidebar_root_folder)
-    val appBarTitle = fmAppBarTitle(uiState.currentDir, uiState.rawList?.rootDir, rootLabel)
+    val countsText = listOfNotNull(
+        stringResource(R.string.fm_count_folders, uiState.folderCount),
+        stringResource(R.string.fm_count_files, uiState.fileCount),
+        if (effectiveMultiSelect && uiState.selection.isNotEmpty()) {
+            stringResource(R.string.fm_count_selected, uiState.selection.size)
+        } else null
+    ).joinToString("  ")
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        topBar = {
-            FmAppBar(
-                title = appBarTitle,
-                folderCount = uiState.folderCount,
-                fileCount = uiState.fileCount,
-                selectedCount = uiState.selection.size,
-                multiSelect = uiState.multiSelect,
-                clipboardPresent = uiState.clipboard != null,
-                showHidden = uiState.showHidden,
-                sidebarVisible = if (isLandscape) null else sidebarVisible,
-                onToggleSidebar = { sidebarVisible = !sidebarVisible },
-                onJump = { updateOperation(FmOperation.Jump(uiState.currentDir?.toString() ?: "")) },
-                onPaste = { vm.requestPaste() },
-                onRefresh = { vm.refresh() },
-                onImportFile = { vm.showImportFilesDialog() },
-                onImportDir = { vm.showImportDirDialog() },
-                onBrowseExternal = { vm.browseInExternalManager() },
-                onSearch = { vm.showSearchDialog() },
-                searchEnabled = !searchUi.running,
-                onSortChange = { vm.setSortConfig(it) },
-                sortConfig = uiState.sortConfig,
-                onToggleHidden = { vm.toggleHidden() },
-                onOpenTrash = onOpenTrash,
-                onExit = onExit,
-                onToggleOrientation = onToggleOrientation
-            )
-        },
-        bottomBar = {
-            if (!isLandscape) {
-                FmBottomBar(
-                    multiSelect = uiState.multiSelect,
-                    canParent = uiState.canBack,
-                    onBack = { vm.back() },
-                    onForward = { vm.forward() },
-                    onNew = { updateOperation(FmOperation.Create) },
-                    onParent = { vm.goParent() },
-                    onSelectAll = { vm.selectAll() },
-                    onClearSelection = { vm.clearSelection() },
-                    onRangeSelectHelp = { updateOperation(FmOperation.RangeSelectHelp) },
-                    canBack = uiState.canNavigateBack,
-                    canForward = uiState.canNavigateForward,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
         snackbarHost = { SnackbarHost(snackHost) },
         containerColor = fmBackgroundColor(),
         contentColor = fmOnBackgroundColor(),
     ) { inner ->
-        if (isLandscape) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(inner)
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(inner)
+        ) {
+            AnimatedVisibility(
+                visible = sidebarVisible,
+                enter = slideInHorizontally(
+                    animationSpec = tween(320, easing = FastOutSlowInEasing)
+                ) { -it } + fadeIn(tween(260, delayMillis = 80)),
+                exit = fadeOut(tween(160)) + slideOutHorizontally(
+                    animationSpec = tween(280, easing = FastOutSlowInEasing)
+                ) { -it }
             ) {
-                // 侧边操作栏
-                FmNavRail(
-                    multiSelect = uiState.multiSelect,
-                    canParent = uiState.canBack,
+                FmSidebar(
+                    uiState = uiState,
+                    onNavigate = { vm.navigateTo(it) },
+                    onJump = { updateOperation(FmOperation.Jump(uiState.currentDir?.toString() ?: "")) },
+                    onPaste = { vm.requestPaste() },
+                    modifier = Modifier.fillMaxHeight()
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            ) {
+                FmDenseBar(
+                    uiState = uiState,
+                    searchEnabled = !searchUi.running,
+                    filterQuery = filterQuery,
+                    onFilterQueryChange = { filterQuery = it },
+                    selectionMode = effectiveMultiSelect,
+                    sidebarVisible = sidebarVisible,
+                    onToggleSidebar = { sidebarVisible = !sidebarVisible },
                     onBack = { vm.back() },
                     onForward = { vm.forward() },
-                    onNew = { updateOperation(FmOperation.Create) },
-                    onParent = { vm.goParent() },
+                    onSortChange = { vm.setSortConfig(it) },
+                    onToggleSelectionMode = { localSelectionMode = true },
+                    onCloseSelectionMode = {
+                        localSelectionMode = false
+                        vm.clearSelection()
+                    },
+                    onPaste = { vm.requestPaste() },
+                    onNewFolder = { updateOperation(FmOperation.Create) },
+                    onNewFile = { updateOperation(FmOperation.Create) },
+                    onImport = { vm.showImportFilesDialog() },
+                    onImportDir = { vm.showImportDirDialog() },
+                    onRefresh = { vm.refresh() },
+                    onToggleOrientation = onToggleOrientation,
+                    onJump = { updateOperation(FmOperation.Jump(uiState.currentDir?.toString() ?: "")) },
+                    onSearch = { vm.showSearchDialog() },
+                    onToggleHidden = { vm.toggleHidden() },
+                    onOpenTrash = onOpenTrash,
+                    onBrowseExternal = { vm.browseInExternalManager() },
+                    onExit = onExit,
+                    onCut = { vm.bulkCut() },
+                    onCopy = { vm.bulkCopy() },
+                    onDelete = { updateOperation(FmOperation.DeleteConfirm(uiState.selection.size)) },
                     onSelectAll = { vm.selectAll() },
-                    onClearSelection = { vm.clearSelection() },
+                    onDeselect = {
+                        vm.clearSelection()
+                        localSelectionMode = false
+                    },
+                    onCompress = { vm.bulkCompress() },
                     onRangeSelectHelp = { updateOperation(FmOperation.RangeSelectHelp) },
-                    canBack = uiState.canNavigateBack,
-                    canForward = uiState.canNavigateForward
+                    onRenameSelected = {
+                        val selected = uiState.rawList?.entries?.firstOrNull { entryPathKey(it) in uiState.selection }
+                        if (selected != null) updateOperation(FmOperation.Rename(selected))
+                    },
+                    onPropertySelected = {
+                        val selected = uiState.rawList?.entries?.firstOrNull { entryPathKey(it) in uiState.selection }
+                        if (selected != null) updateOperation(FmOperation.Property(selected))
+                    }
                 )
-                // 面包屑 + 文件项列表
-                Column(
+                FmBreadcrumb(
+                    rawList = uiState.rawList,
+                    canBack = uiState.canBack,
+                    onNavigate = { vm.navigateTo(it) },
+                    onGoParent = { vm.goParent() },
+                    trailingCounts = countsText
+                )
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
+                        .fillMaxWidth()
                 ) {
-                    FmBreadcrumb(
-                        rawList = uiState.rawList,
-                        canBack = uiState.canBack,
-                        onNavigate = { vm.navigateTo(it) },
-                        onGoParent = { vm.goParent() }
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    ) {
-                        MainContent(
-                            uiState = uiState,
-                            vm = vm,
-                            updateOperation = updateOperation,
-                            onOpenEditor = onOpenEditor,
-                            listState = listState,
-                            gridState = gridState,
-                            contentAlpha = contentAlpha
-                        )
-                    }
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(inner)
-            ) {
-                AnimatedVisibility(
-                    visible = sidebarVisible,
-                    enter = slideInHorizontally(
-                        animationSpec = tween(320, easing = FastOutSlowInEasing)
-                    ) { -it } + fadeIn(tween(260, delayMillis = 80)),
-                    exit = fadeOut(tween(160)) + slideOutHorizontally(
-                        animationSpec = tween(280, easing = FastOutSlowInEasing)
-                    ) { -it }
-                ) {
-                    FmSidebar(
+                    MainContent(
                         uiState = uiState,
-                        onNavigate = { vm.navigateTo(it) },
-                        onJump = { updateOperation(FmOperation.Jump(uiState.currentDir?.toString() ?: "")) },
-                        onPaste = { vm.requestPaste() },
-                        modifier = Modifier.fillMaxHeight()
+                        vm = vm,
+                        updateOperation = updateOperation,
+                        onOpenEditor = onOpenEditor,
+                        listState = listState,
+                        gridState = gridState,
+                        contentAlpha = contentAlpha,
+                        filterQuery = filterQuery,
+                        effectiveMultiSelect = effectiveMultiSelect
                     )
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                ) {
-                    FmBreadcrumb(
-                        rawList = uiState.rawList,
-                        canBack = uiState.canBack,
-                        onNavigate = { vm.navigateTo(it) },
-                        onGoParent = { vm.goParent() }
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    ) {
-                        MainContent(
-                            uiState = uiState,
-                            vm = vm,
-                            updateOperation = updateOperation,
-                            onOpenEditor = onOpenEditor,
-                            listState = listState,
-                            gridState = gridState,
-                            contentAlpha = contentAlpha
-                        )
-                    }
                 }
             }
         }
@@ -347,7 +309,9 @@ private fun MainContent(
     onOpenEditor: (Path) -> Unit,
     listState: LazyListState,
     gridState: LazyGridState,
-    contentAlpha: Animatable<Float, AnimationVector1D>
+    contentAlpha: Animatable<Float, AnimationVector1D>,
+    filterQuery: String,
+    effectiveMultiSelect: Boolean
 ) {
     val rawList = uiState.rawList
     val contentState = if (uiState.refreshing &&
@@ -385,18 +349,28 @@ private fun MainContent(
                 }
                 else -> {
                     // 按各帧自己的内容渲染
-                    val visible = remember(state, uiState.sortConfig, uiState.showHidden) {
-                        applyVisibility(state.entries, uiState.sortConfig, uiState.showHidden)
+                    val visible = remember(state, uiState.sortConfig, uiState.showHidden, filterQuery) {
+                        applyVisibility(state.entries, uiState.sortConfig, uiState.showHidden).let { list ->
+                            if (filterQuery.isBlank()) list
+                            else list.filter { it.name.contains(filterQuery, ignoreCase = true) }
+                        }
                     }
                     VersionChunkBackground(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             if (visible.isEmpty()) {
-                                EmptyBox(
-                                    title = stringResource(R.string.fm_empty_dir),
-                                    hint = stringResource(R.string.fm_empty_dir_hint)
-                                )
+                                if (filterQuery.isNotBlank()) {
+                                    EmptyBox(
+                                        title = stringResource(R.string.generic_no_matching_items),
+                                        hint = stringResource(R.string.fm_filter_hint)
+                                    )
+                                } else {
+                                    EmptyBox(
+                                        title = stringResource(R.string.fm_empty_dir),
+                                        hint = stringResource(R.string.fm_empty_dir_hint)
+                                    )
+                                }
                             } else {
                                 EntryList(
                                     entries = visible,
@@ -405,7 +379,9 @@ private fun MainContent(
                                     updateOperation = updateOperation,
                                     onOpenEditor = onOpenEditor,
                                     listState = listState,
-                                    gridState = gridState
+                                    gridState = gridState,
+                                    filterQuery = filterQuery,
+                                    effectiveMultiSelect = effectiveMultiSelect
                                 )
                             }
                         }
@@ -439,7 +415,9 @@ private fun EntryList(
     updateOperation: (FmOperation) -> Unit,
     onOpenEditor: (Path) -> Unit,
     listState: LazyListState,
-    gridState: LazyGridState
+    gridState: LazyGridState,
+    filterQuery: String,
+    effectiveMultiSelect: Boolean
 ) {
     val cutPaths by remember(uiState.clipboard) {
         derivedStateOf { uiState.clipboard?.sources?.map { it.normalize().toAbsolutePath().toString() }?.toSet() ?: emptySet() }
@@ -466,17 +444,14 @@ private fun EntryList(
     }
 
     val onClick: (FmEntry) -> Unit = { entry ->
-        if (uiState.multiSelect) {
+        if (effectiveMultiSelect) {
             vm.toggleSelection(entry)
         } else if (entry.isDirectory) {
             vm.enterDirectory(entry)
         }
     }
-    val onLongClick: (FmEntry) -> Unit = { entry ->
-        if (uiState.multiSelect) {
-            updateOperation(FmOperation.BulkActions)
-        }
-    }
+    // 多选模式下长按不执行额外操作，批量功能已迁移到顶部工具栏
+    val onLongClick: (FmEntry) -> Unit = { }
     val onSwipeTrigger: (FmEntry) -> Unit = { vm.swipeRangeSelect(it) }
     val onEntryDelete: (FmEntry) -> Unit = { entry ->
         // 单条目删除：临时加入选中集合后进入删除确认
@@ -498,7 +473,7 @@ private fun EntryList(
             entry = entry,
             position = position,
             showTrailingActions = showTrailingActions,
-            multiSelect = uiState.multiSelect,
+            multiSelect = effectiveMultiSelect,
             selected = key in uiState.selection,
             cutMarked = key in cutPaths && (uiState.clipboard?.isCut == true),
             highlighted = highlightKey == key,
@@ -823,27 +798,6 @@ private fun FmMainDialogs(
             },
             onConfirm = { toTrash ->
                 vm.deleteSelected(toTrash)
-                updateOperation(FmOperation.None)
-            }
-        )
-
-        FmOperation.BulkActions -> FmBulkActionsDialog(
-            selectedCount = uiState.selection.size,
-            onDismiss = { updateOperation(FmOperation.None) },
-            onCopy = {
-                vm.bulkCopy()
-                updateOperation(FmOperation.None)
-            },
-            onCut = {
-                vm.bulkCut()
-                updateOperation(FmOperation.None)
-            },
-            onDelete = {
-                // 批量对话框先关闭，再弹删除确认
-                updateOperation(FmOperation.DeleteConfirm(uiState.selection.size))
-            },
-            onCompress = {
-                vm.bulkCompress()
                 updateOperation(FmOperation.None)
             }
         )

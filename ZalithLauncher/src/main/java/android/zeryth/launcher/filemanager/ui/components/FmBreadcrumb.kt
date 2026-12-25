@@ -49,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
+import android.zeryth.launcher.filemanager.ui.theme.fmSecondaryTextColor
 import android.zeryth.launcher.filemanager.viewmodel.RawList
 import java.nio.file.Path
 
@@ -83,7 +84,8 @@ fun FmBreadcrumb(
     canBack: Boolean,
     onNavigate: (Path) -> Unit,
     onGoParent: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    trailingCounts: String? = null
 ) {
     if (rawList == null) {
         Spacer(modifier = modifier.height(0.dp))
@@ -178,6 +180,16 @@ fun FmBreadcrumb(
                         }
                     }
                 }
+            }
+
+            if (trailingCounts != null) {
+                Text(
+                    text = trailingCounts,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fmSecondaryTextColor(),
+                    maxLines = 1,
+                    modifier = Modifier.padding(end = 12.dp)
+                )
             }
         }
     }
