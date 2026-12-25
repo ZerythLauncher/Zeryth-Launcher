@@ -3083,6 +3083,18 @@
     <string name="fm_import">Import</string>
     <!-- Hint of the inline filter field in the file manager dense bar -->
     <string name="fm_filter_hint">Search files</string>
+    <!-- Title of the clipboard preview dialog when entries are queued to be moved -->
+    <string name="fm_clipboard_title_cut">Cut clipboard</string>
+    <!-- Title of the clipboard preview dialog when entries are queued to be copied -->
+    <string name="fm_clipboard_title_copy">Copied clipboard</string>
+    <!-- Overflow line in the clipboard preview dialog when more than five entries are queued -->
+    <string name="fm_clipboard_more">…and %d more</string>
+    <!-- Destination directory line in the clipboard preview dialog; %s is the folder name -->
+    <string name="fm_clipboard_destination">Destination: %s</string>
+    <!-- Button in the clipboard preview dialog that clears the clipboard -->
+    <string name="fm_clipboard_clear">Clear clipboard</string>
+    <!-- Confirm button in the clipboard preview dialog that pastes the queued entries -->
+    <string name="fm_clipboard_paste_here">Paste here</string>
     <!-- Option in the file manager create dialog to create a file; also shown as the type for files in properties -->
     <string name="fm_new_file">File</string>
     <!-- Label of the name input in the file manager create and compress dialogs; also the Name row in properties -->

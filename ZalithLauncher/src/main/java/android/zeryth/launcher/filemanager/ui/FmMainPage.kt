@@ -91,6 +91,7 @@ import android.zeryth.launcher.filemanager.ui.components.FmCardPosition
 import android.zeryth.launcher.filemanager.ui.components.FmDenseBar
 import android.zeryth.launcher.filemanager.ui.components.FmEntryItem
 import android.zeryth.launcher.filemanager.ui.components.FmSidebar
+import android.zeryth.launcher.filemanager.ui.dialogs.FmClipboardPreviewDialog
 import android.zeryth.launcher.filemanager.ui.dialogs.FmCompressDialog
 import android.zeryth.launcher.filemanager.ui.dialogs.FmCompressOutputChoiceDialog
 import android.zeryth.launcher.filemanager.ui.dialogs.FmConflictDialog
@@ -134,6 +135,7 @@ private sealed interface FmOperation {
     /** 未知格式文件点击编辑时的确认 */
     data class EditConfirm(val entry: FmEntry) : FmOperation
     data object RangeSelectHelp : FmOperation
+    data object ClipboardPreview : FmOperation
 }
 
 /**
@@ -205,7 +207,7 @@ fun FmMainPage(
                     uiState = uiState,
                     onNavigate = { vm.navigateTo(it) },
                     onJump = { updateOperation(FmOperation.Jump(uiState.currentDir?.toString() ?: "")) },
-                    onPaste = { vm.requestPaste() },
+                    onPaste = { updateOperation(FmOperation.ClipboardPreview) },
                     modifier = Modifier.fillMaxHeight()
                 )
             }
@@ -817,6 +819,30 @@ private fun FmMainDialogs(
             },
             onDismiss = { updateOperation(FmOperation.None) }
         )
+
+        FmOperation.ClipboardPreview -> {
+            val cb = uiState.clipboard
+            if (cb != null) {
+                val rootLabel = stringResource(R.string.fm_sidebar_root_folder)
+                FmClipboardPreviewDialog(
+                    clipboard = cb,
+                    destinationName = uiState.currentDir?.fileName?.toString() ?: rootLabel,
+                    onPaste = {
+                        updateOperation(FmOperation.None)
+                        vm.requestPaste()
+                    },
+                    onClear = {
+                        vm.clearClipboard()
+                        updateOperation(FmOperation.None)
+                    },
+                    onDismiss = { updateOperation(FmOperation.None) }
+                )
+            } else {
+                LaunchedEffect(Unit) {
+                    updateOperation(FmOperation.None)
+                }
+            }
+        }
     }
 }
 
