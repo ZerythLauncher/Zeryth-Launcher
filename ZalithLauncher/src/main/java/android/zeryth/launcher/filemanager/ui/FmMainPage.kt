@@ -445,6 +445,7 @@ private fun EntryList(
         derivedStateOf { uiState.clipboard?.sources?.map { it.normalize().toAbsolutePath().toString() }?.toSet() ?: emptySet() }
     }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val showTrailingActions = !isLandscape
 
     fun selectionKey(entry: FmEntry): String =
         entry.path.normalize().toAbsolutePath().toString()
@@ -496,6 +497,7 @@ private fun EntryList(
         FmEntryItem(
             entry = entry,
             position = position,
+            showTrailingActions = showTrailingActions,
             multiSelect = uiState.multiSelect,
             selected = key in uiState.selection,
             cutMarked = key in cutPaths && (uiState.clipboard?.isCut == true),
