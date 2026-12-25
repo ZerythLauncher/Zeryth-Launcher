@@ -221,14 +221,11 @@ fun FmMainPage(
                 Column(modifier = Modifier.fillMaxSize()) {
                     FmDenseBar(
                         uiState = uiState,
-                        searchEnabled = !searchUi.running,
                         filterQuery = filterQuery,
                         onFilterQueryChange = { filterQuery = it },
                         selectionMode = effectiveMultiSelect,
                         sidebarVisible = sidebarVisible,
                         onToggleSidebar = { sidebarVisible = !sidebarVisible },
-                        onBack = { vm.back() },
-                        onForward = { vm.forward() },
                         onSortChange = { vm.setSortConfig(it) },
                         onToggleSelectionMode = { localSelectionMode = true },
                         onCloseSelectionMode = {
@@ -240,10 +237,6 @@ fun FmMainPage(
                         onNewFile = { updateOperation(FmOperation.Create) },
                         onImport = { vm.showImportFilesDialog() },
                         onImportDir = { vm.showImportDirDialog() },
-                        onRefresh = { vm.refresh() },
-                        onToggleOrientation = onToggleOrientation,
-                        onJump = { updateOperation(FmOperation.Jump(uiState.currentDir?.toString() ?: "")) },
-                        onSearch = { vm.showSearchDialog() },
                         onToggleHidden = { vm.toggleHidden() },
                         onOpenTrash = onOpenTrash,
                         onBrowseExternal = { vm.browseInExternalManager() },

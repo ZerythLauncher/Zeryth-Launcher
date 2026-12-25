@@ -19,13 +19,11 @@
 package android.zeryth.launcher.filemanager.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -95,35 +93,35 @@ fun FmBreadcrumb(
             scrollState.animateScrollTo(Int.MAX_VALUE)
         }
         Row(
-            modifier = modifier.fillMaxWidth(),
+            modifier = modifier
+                .fillMaxWidth()
+                .height(36.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AnimatedVisibility(
-                visible = canBack,
-                enter = fadeIn(tween(180)) +
-                    expandHorizontally(
-                        animationSpec = tween(200, easing = FastOutSlowInEasing),
-                        expandFrom = Alignment.Start
-                    ),
-                exit = fadeOut(tween(140)) +
-                    shrinkHorizontally(
-                        animationSpec = tween(180, easing = FastOutSlowInEasing),
-                        shrinkTowards = Alignment.Start
-                    )
+            // 固定 36dp 返回上级槽位：根目录时仅隐藏按钮，不参与宽度动画，保持根/非根对齐一致
+            Box(
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .size(36.dp),
+                contentAlignment = Alignment.Center
             ) {
-                IconButton(
-                    onClick = onGoParent,
-                    modifier = Modifier
-                        .padding(start = 4.dp)
-                        .size(36.dp)
+                AnimatedVisibility(
+                    visible = canBack,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(140))
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_arrow_back),
-                        contentDescription = stringResource(R.string.fm_nav_parent),
-                        modifier = Modifier
-                            .size(18.dp)
-                            .graphicsLayer { rotationZ = 90f }
-                    )
+                    IconButton(
+                        onClick = onGoParent,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_arrow_back),
+                            contentDescription = stringResource(R.string.fm_nav_parent),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer { rotationZ = 90f }
+                        )
+                    }
                 }
             }
 

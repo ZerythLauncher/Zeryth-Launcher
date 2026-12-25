@@ -18,7 +18,6 @@
 
 package android.zeryth.launcher.filemanager.ui.components
 
-import android.content.res.Configuration
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,7 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -60,10 +58,17 @@ import android.zeryth.launcher.ui.components.CardTitleLayout
 import android.zeryth.launcher.ui.components.IconTextButton
 import android.zeryth.launcher.ui.components.SimpleTextInputField
 
-/** 侧边栏宽度低于该阈值时，工具栏进入紧凑模式（次要操作收进更多菜单） */
-private val FM_DENSE_COMPACT_WIDTH = 640.dp
-/** 面板宽度达到该阈值时才显示带文字的操作按钮 */
+// 普通模式宽度分档（单位 dp，按 48dp 最坏触摸目标 + 120dp 最小可用搜索宽度计算）：
+// 带文字标注（New Folder / New File / Import）：sidebar48 + sort48 + selection48 + paste48
+//   + 三个文字按钮约 300 + overflow48 = 540，加行内边距/间距 24 与最小搜索 120 → 684；
+//   但用户要求标注档保持 ≥800dp（中等宽度让搜索框吃掉释放出的宽度），故取 800dp。
+// 仅图标（上述三按钮各 48）：48*9（sidebar/sort/selection/paste/三按钮/overflow）= 432，
+//   加行内边距 16 + 搜索起始 4 + 搜索后间距 4 = 456，加最小搜索 120 → 576dp；
+//   低于 576dp 时进入紧凑模式，次要操作收进更多菜单。
+// 紧凑模式：sidebar48*4（sidebar/sort/selection/overflow）= 192，加紧凑行内边距 8 + 4 + 4
+//   = 208，加最小搜索 120 → 328dp，恰好适配 360dp 屏幕（360-16*2=328dp 面板）。
 private val FM_DENSE_LABEL_WIDTH = 800.dp
+private val FM_DENSE_COMPACT_WIDTH = 576.dp
 /** 多选工具栏进入紧凑模式的阈值 */
 private val FM_SELECTION_COMPACT_WIDTH = 480.dp
 
@@ -73,14 +78,11 @@ private val FM_SELECTION_COMPACT_WIDTH = 480.dp
 @Composable
 fun FmDenseBar(
     uiState: FileManagerUiState,
-    searchEnabled: Boolean,
     filterQuery: String,
     onFilterQueryChange: (String) -> Unit,
     selectionMode: Boolean,
     sidebarVisible: Boolean,
     onToggleSidebar: () -> Unit,
-    onBack: () -> Unit,
-    onForward: () -> Unit,
     onSortChange: (SortConfig) -> Unit,
     onToggleSelectionMode: () -> Unit,
     onCloseSelectionMode: () -> Unit,
@@ -89,10 +91,6 @@ fun FmDenseBar(
     onNewFile: () -> Unit,
     onImport: () -> Unit,
     onImportDir: () -> Unit,
-    onRefresh: () -> Unit,
-    onToggleOrientation: () -> Unit,
-    onJump: () -> Unit,
-    onSearch: () -> Unit,
     onToggleHidden: () -> Unit,
     onOpenTrash: () -> Unit,
     onBrowseExternal: () -> Unit,
@@ -131,13 +129,10 @@ fun FmDenseBar(
         } else {
             NormalRow(
                 uiState = uiState,
-                searchEnabled = searchEnabled,
                 filterQuery = filterQuery,
                 onFilterQueryChange = onFilterQueryChange,
                 sidebarVisible = sidebarVisible,
                 onToggleSidebar = onToggleSidebar,
-                onBack = onBack,
-                onForward = onForward,
                 onSortChange = onSortChange,
                 onToggleSelectionMode = onToggleSelectionMode,
                 onPaste = onPaste,
@@ -145,10 +140,6 @@ fun FmDenseBar(
                 onNewFile = onNewFile,
                 onImport = onImport,
                 onImportDir = onImportDir,
-                onRefresh = onRefresh,
-                onToggleOrientation = onToggleOrientation,
-                onJump = onJump,
-                onSearch = onSearch,
                 onToggleHidden = onToggleHidden,
                 onOpenTrash = onOpenTrash,
                 onBrowseExternal = onBrowseExternal,
@@ -200,13 +191,10 @@ private fun CompactIconButton(
 @Composable
 private fun NormalRow(
     uiState: FileManagerUiState,
-    searchEnabled: Boolean,
     filterQuery: String,
     onFilterQueryChange: (String) -> Unit,
     sidebarVisible: Boolean,
     onToggleSidebar: () -> Unit,
-    onBack: () -> Unit,
-    onForward: () -> Unit,
     onSortChange: (SortConfig) -> Unit,
     onToggleSelectionMode: () -> Unit,
     onPaste: () -> Unit,
@@ -214,10 +202,6 @@ private fun NormalRow(
     onNewFile: () -> Unit,
     onImport: () -> Unit,
     onImportDir: () -> Unit,
-    onRefresh: () -> Unit,
-    onToggleOrientation: () -> Unit,
-    onJump: () -> Unit,
-    onSearch: () -> Unit,
     onToggleHidden: () -> Unit,
     onOpenTrash: () -> Unit,
     onBrowseExternal: () -> Unit,
@@ -225,7 +209,6 @@ private fun NormalRow(
 ) {
     var sortExpanded by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val compactRow = maxWidth < FM_DENSE_COMPACT_WIDTH
@@ -234,24 +217,11 @@ private fun NormalRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = if (compactRow) 4.dp else 8.dp)
                 .padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SidebarToggleButton(sidebarVisible = sidebarVisible, onToggleSidebar = onToggleSidebar)
-
-            CompactIconButton(
-                icon = R.drawable.ic_keyboard_arrow_left,
-                contentDescription = stringResource(R.string.fm_nav_back),
-                onClick = onBack,
-                enabled = uiState.canNavigateBack
-            )
-            CompactIconButton(
-                icon = R.drawable.ic_keyboard_arrow_right,
-                contentDescription = stringResource(R.string.fm_nav_forward),
-                onClick = onForward,
-                enabled = uiState.canNavigateForward
-            )
 
             Box {
                 IconButton(onClick = { sortExpanded = true }) {
@@ -383,16 +353,6 @@ private fun NormalRow(
                     )
                 }
 
-                CompactIconButton(
-                    icon = R.drawable.ic_refresh,
-                    contentDescription = stringResource(R.string.generic_refresh),
-                    onClick = onRefresh
-                )
-                CompactIconButton(
-                    icon = if (isLandscape) R.drawable.ic_fullscreen_exit else R.drawable.ic_mobile_rotate_filled,
-                    contentDescription = stringResource(R.string.fm_toggle_orientation),
-                    onClick = onToggleOrientation
-                )
             }
 
             Box {
@@ -448,19 +408,6 @@ private fun NormalRow(
                                 onImport()
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.generic_refresh)) },
-                            leadingIcon = {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_refresh),
-                                    contentDescription = null
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onRefresh()
-                            }
-                        )
                         if (uiState.clipboard != null) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.generic_paste)) },
@@ -476,36 +423,7 @@ private fun NormalRow(
                                 }
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.fm_toggle_orientation)) },
-                            leadingIcon = {
-                                Icon(
-                                    painter = painterResource(
-                                        if (isLandscape) R.drawable.ic_fullscreen_exit
-                                        else R.drawable.ic_mobile_rotate_filled
-                                    ),
-                                    contentDescription = null
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onToggleOrientation()
-                            }
-                        )
                     }
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.fm_jump_to)) },
-                        leadingIcon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_folder_outlined),
-                                contentDescription = null
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onJump()
-                        }
-                    )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.fm_import_dir)) },
                         leadingIcon = {
@@ -530,20 +448,6 @@ private fun NormalRow(
                         onClick = {
                             menuExpanded = false
                             onBrowseExternal()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.generic_search)) },
-                        enabled = searchEnabled,
-                        leadingIcon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_search),
-                                contentDescription = null
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onSearch()
                         }
                     )
                     DropdownMenuItem(
