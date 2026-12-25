@@ -59,6 +59,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.crashdoctor.ConfigFix
 import android.zeryth.launcher.game.crashdoctor.CrashCause
 import android.zeryth.launcher.game.crashdoctor.CrashDoctorState
 import android.zeryth.launcher.game.crashdoctor.CrashFinding
@@ -70,6 +71,7 @@ import android.zeryth.launcher.ui.components.BackgroundCard
 import android.zeryth.launcher.ui.components.CardTitleLayout
 import android.zeryth.launcher.ui.components.MarqueeText
 import android.zeryth.launcher.ui.components.ScalingActionButton
+import android.zeryth.launcher.ui.components.SimpleAlertDialog
 import android.zeryth.launcher.ui.components.fadeEdge
 import android.zeryth.launcher.ui.components.rememberDialogMaxHeight
 import android.zeryth.launcher.ui.components.verticalScrollWithBar
@@ -178,24 +180,29 @@ fun CrashDoctorScreen(
  * Crash Analyzer 弹窗
  *
  * 崩溃页诊断与启动前预检共用的唯一弹窗实现。
- * 点击“Fix Issues”后由 [onApplyFixes] 按顺序应用全部可禁用模组，随后关闭弹窗。
+ * 点击“Fix Issues”后先规划实例配置修正；存在配置修正时展示确认弹窗（列明变更前后值），
+ * 确认后由 [onApplyFixes] 依次应用配置修正与全部待禁用模组，随后关闭弹窗；
+ * 无配置修正时直接应用模组禁用并关闭。
  *
  * @param state 当前诊断状态
  * @param onLaunchAnyway 忽略问题并继续启动/关闭
  * @param onDismiss 关闭弹窗（放弃并取消）
- * @param onApplyFixes 顺序应用全部待禁用的模组 ID
+ * @param onPlanConfigFixes 根据当前问题规划可应用的实例配置修正
+ * @param onApplyFixes 应用配置修正与全部待禁用的模组 ID
  */
 @Composable
 fun CrashAnalyzerDialog(
     state: CrashDoctorState,
     onLaunchAnyway: () -> Unit,
     onDismiss: () -> Unit,
-    onApplyFixes: suspend (List<String>) -> Unit
+    onPlanConfigFixes: suspend () -> List<ConfigFix>,
+    onApplyFixes: suspend (List<String>, List<ConfigFix>) -> Unit
 ) {
     val configuration = LocalConfiguration.current
     val widthFraction = if (configuration.screenWidthDp >= 600) 0.6f else 0.92f
     val scope = rememberCoroutineScope()
     var applyingFixes by remember { mutableStateOf(false) }
+    var pendingConfirm by remember { mutableStateOf<PendingFixApply?>(null) }
 
     val canClose = !applyingFixes
     val dismiss = { if (canClose) onDismiss() }
@@ -294,17 +301,29 @@ fun CrashAnalyzerDialog(
                                             ?.mapNotNull { (it.fix as? CrashFix.DisableMod)?.modId }
                                             ?.distinct()
                                             .orEmpty()
+                                        val hasFindings = state is CrashDoctorState.Findings
                                         applyingFixes = true
                                         scope.launch {
+                                            var keepGuard = false
                                             try {
-                                                onApplyFixes(ids)
-                                                onDismiss()
+                                                val configFixes = if (hasFindings) {
+                                                    onPlanConfigFixes()
+                                                } else {
+                                                    emptyList()
+                                                }
+                                                if (configFixes.isNotEmpty()) {
+                                                    pendingConfirm = PendingFixApply(ids, configFixes)
+                                                    keepGuard = true
+                                                } else {
+                                                    onApplyFixes(ids, emptyList())
+                                                    onDismiss()
+                                                }
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (_: Exception) {
                                                 onDismiss()
                                             } finally {
-                                                applyingFixes = false
+                                                if (!keepGuard) applyingFixes = false
                                             }
                                         }
                                     }
@@ -316,6 +335,106 @@ fun CrashAnalyzerDialog(
                     }
                 }
             }
+        }
+    }
+
+    pendingConfirm?.let { pending ->
+        val lines = pending.configFixes.map { describeConfigFix(it) }
+        SimpleAlertDialog(
+            title = stringResource(R.string.crash_doctor_config_fix_title),
+            text = lines.joinToString("\n"),
+            confirmText = stringResource(R.string.crash_doctor_fix_issues),
+            onConfirm = {
+                pendingConfirm = null
+                if (!applyingFixes) {
+                    applyingFixes = true
+                }
+                scope.launch {
+                    try {
+                        onApplyFixes(pending.modIds, pending.configFixes)
+                        onDismiss()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        onDismiss()
+                    } finally {
+                        applyingFixes = false
+                    }
+                }
+            },
+            onDismiss = {
+                pendingConfirm = null
+                applyingFixes = false
+            }
+        )
+    }
+}
+
+private data class PendingFixApply(
+    val modIds: List<String>,
+    val configFixes: List<ConfigFix>,
+)
+
+@Composable
+private fun describeConfigFix(fix: ConfigFix): String {
+    val followGlobal = stringResource(R.string.generic_follow_global)
+    return when (fix) {
+        is ConfigFix.SetJavaRuntime -> {
+            val previous = if (fix.previousConfigValue.isEmpty()) {
+                stringResource(
+                    R.string.crash_doctor_config_fix_follow_global,
+                    followGlobal,
+                    fix.previousEffectiveName
+                )
+            } else {
+                fix.previousEffectiveName
+            }
+            stringResource(
+                R.string.crash_doctor_config_fix_java,
+                previous,
+                fix.runtimeName
+            )
+        }
+
+        is ConfigFix.RaiseMemory -> {
+            val previous = if (fix.previousRamAllocation < 0) {
+                stringResource(
+                    R.string.crash_doctor_config_fix_follow_global,
+                    followGlobal,
+                    stringResource(
+                        R.string.crash_doctor_config_fix_memory_value,
+                        fix.previousEffectiveMb
+                    )
+                )
+            } else {
+                stringResource(
+                    R.string.crash_doctor_config_fix_memory_value,
+                    fix.previousRamAllocation
+                )
+            }
+            stringResource(
+                R.string.crash_doctor_config_fix_memory,
+                previous,
+                fix.memoryMb
+            )
+        }
+
+        is ConfigFix.ChangeRenderer -> {
+            val previousLabel = fix.previousEffectiveLabel ?: fix.previousConfigValue
+            val previous = if (fix.previousConfigValue.isEmpty()) {
+                stringResource(
+                    R.string.crash_doctor_config_fix_follow_global,
+                    followGlobal,
+                    previousLabel
+                )
+            } else {
+                previousLabel
+            }
+            stringResource(
+                R.string.crash_doctor_config_fix_renderer,
+                previous,
+                fix.targetLabel
+            )
         }
     }
 }
@@ -352,7 +471,11 @@ fun CrashAnalyzerCrashDialog(
         state = controller.state,
         onLaunchAnyway = onDismiss,
         onDismiss = onDismiss,
-        onApplyFixes = { ids ->
+        onPlanConfigFixes = { controller.planConfigFixes() },
+        onApplyFixes = { ids, configFixes ->
+            if (configFixes.isNotEmpty()) {
+                controller.applyConfigFixes(configFixes)
+            }
             for (id in ids) {
                 controller.disableMod(id)
             }

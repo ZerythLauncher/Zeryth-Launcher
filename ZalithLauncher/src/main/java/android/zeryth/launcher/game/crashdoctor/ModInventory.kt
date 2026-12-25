@@ -18,8 +18,13 @@ import android.zeryth.launcher.game.version.mod.isDisabled
 import android.zeryth.launcher.game.version.mod.isEnabled
 import android.zeryth.launcher.game.versioninfo.models.GameManifest
 import android.zeryth.launcher.setting.GameSettings
+import android.zeryth.launcher.setting.RendererSettings
+import android.zeryth.launcher.setting.unit.getOrMin
+import android.zeryth.launcher.ui.screens.content.versions.elements.StatefulVersionConfig
 import android.zeryth.launcher.utils.GSON
 import android.zeryth.launcher.utils.device.normalizeMcVersion
+import android.zeryth.launcher.utils.logging.Logger
+import android.zeryth.launcher.utils.platform.getMaxMemoryForSettings
 import android.zeryth.launcher.viewmodel.VulkanCheckCache
 import com.google.gson.JsonParser
 import com.moandjiezana.toml.Toml
@@ -450,6 +455,151 @@ private fun Version.manifestMajorVersion(): Int? = runCatching {
     } ?: VersionInfoParser(this).setInheriting().build()
     manifest.javaVersion?.majorVersion
 }.getOrNull()
+
+/**
+ * 规划指定问题列表对应的实例配置修正：
+ * 在 IO 线程从运行环境、渲染器注册表与全局设置解析快照，再交给纯规划器计算。
+ * Rust 引擎实例不产生配置修正。
+ */
+suspend fun Version.planCrashDoctorConfigFixes(
+    context: Context,
+    findings: List<CrashFinding>,
+): List<ConfigFix> = withContext(Dispatchers.IO) {
+    if (isRustEngine()) return@withContext emptyList()
+    if (findings.isEmpty()) return@withContext emptyList()
+
+    val causes = findings.map { it.cause }.toSet()
+    val needsJava = CrashCause.JAVA_VERSION_MISMATCH in causes
+    val needsMemory = CrashCause.LOW_MEMORY_ALLOCATION in causes
+    val needsRenderer = CrashCause.RENDERER_INCOMPATIBLE in causes
+    if (!needsJava && !needsMemory && !needsRenderer) return@withContext emptyList()
+
+    val mcVersion = crashDoctorMinecraftVersion()
+    val config = getVersionConfig()
+
+    val globalJavaRuntime = runCatching { GameSettings.javaRuntime.getValue() }.getOrDefault("")
+    val globalMemoryMb = runCatching { GameSettings.ramAllocation.getOrMin() }.getOrDefault(0)
+    val globalRendererId = runCatching { RendererSettings.renderer.getValue() }.getOrDefault("")
+
+    val runtimes = if (needsJava) {
+        runCatching {
+            RuntimesManager.getRuntimes().map { runtime ->
+                RuntimeSnapshot(
+                    name = runtime.name,
+                    javaVersion = runtime.javaVersion,
+                    isCompatible = runtime.isCompatible(),
+                )
+            }
+        }.getOrDefault(emptyList())
+    } else {
+        emptyList()
+    }
+
+    val renderers = if (needsRenderer) {
+        Renderers.getRenderers().mapNotNull { renderer ->
+            runCatching {
+                val loaded = loadRenderer(renderer, this@planCrashDoctorConfigFixes)
+                RendererSnapshot(
+                    id = renderer.getUniqueIdentifier(),
+                    label = renderer.getRendererName(),
+                    minMcVersion = if (loaded.sfpewLayerEnabled == true) {
+                        null
+                    } else {
+                        loaded.getMinMCVersion()
+                    },
+                    maxMcVersion = loaded.getMaxMCVersion(),
+                )
+            }.getOrNull()
+        }
+    } else {
+        emptyList()
+    }
+
+    val deviceCapMb = if (needsMemory) {
+        runCatching { getMaxMemoryForSettings(context) }.getOrDefault(0)
+    } else {
+        0
+    }
+
+    val instanceConfig = runCatching {
+        crashDoctorInstanceConfig(
+            context = context,
+            includeRendererRange = needsRenderer,
+            includeVulkan = false,
+        )
+    }.getOrNull() ?: InstanceConfig()
+
+    val globalRendererLabel = renderers.firstOrNull { it.id == globalRendererId }?.label
+    val effectiveRendererId = getRenderer()
+
+    CrashDoctorFixPlanner.plan(
+        findings = findings,
+        instanceConfig = instanceConfig,
+        mcVersion = mcVersion,
+        config = ConfigSnapshot(
+            javaRuntime = config.javaRuntime,
+            renderer = config.renderer,
+            ramAllocation = config.ramAllocation,
+        ),
+        effectiveJavaRuntimeName = config.javaRuntime.ifEmpty { globalJavaRuntime },
+        effectiveRendererId = effectiveRendererId,
+        runtimes = runtimes,
+        renderers = renderers,
+        globals = ConfigGlobals(
+            javaRuntimeName = globalJavaRuntime,
+            memoryMb = globalMemoryMb,
+            rendererId = globalRendererId,
+            rendererLabel = globalRendererLabel,
+        ),
+        deviceCapMb = deviceCapMb,
+    )
+}
+
+/**
+ * 在 IO 线程将配置修正写入实例的 version.config：
+ * 通过 [StatefulVersionConfig] 修改字段、packInto 回原对象后 saveWithThrowable；
+ * 保存失败时恢复原值并返回每条修正的失败原因。
+ */
+suspend fun applyCrashDoctorConfigFixes(
+    version: Version,
+    fixes: List<ConfigFix>,
+): List<Pair<ConfigFix, ConfigFixOutcome>> = withContext(Dispatchers.IO) {
+    if (fixes.isEmpty()) return@withContext emptyList()
+    try {
+        val config = version.getVersionConfig()
+        val previousJavaRuntime = config.javaRuntime
+        val previousRenderer = config.renderer
+        val previousRamAllocation = config.ramAllocation
+
+        val stateful = StatefulVersionConfig(config)
+        for (fix in fixes) {
+            when (fix) {
+                is ConfigFix.SetJavaRuntime -> stateful.javaRuntime = fix.runtimeName
+                is ConfigFix.RaiseMemory -> stateful.ramAllocation = fix.memoryMb
+                is ConfigFix.ChangeRenderer -> stateful.renderer = fix.rendererId
+            }
+        }
+        stateful.packInto(config)
+
+        try {
+            config.saveWithThrowable()
+        } catch (e: Throwable) {
+            config.javaRuntime = previousJavaRuntime
+            config.renderer = previousRenderer
+            config.ramAllocation = previousRamAllocation
+            throw e
+        }
+
+        fixes.map { it to ConfigFixOutcome.Applied }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Logger.error(TAG_CONFIG_FIX, "Failed to apply Crash Doctor config fixes", e)
+        fixes.map { it to ConfigFixOutcome.Failed(e.message ?: e::class.java.simpleName) }
+    }
+}
+
+private const val TAG_CONFIG_FIX = "CrashDoctorConfigFix"
 
 /**
  * 读取最新原版崩溃报告（crash-reports 目录下最新的 .txt 文件）与游戏日志（logs/latest.log）的尾部内容，

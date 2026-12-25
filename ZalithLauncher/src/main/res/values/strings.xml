@@ -209,6 +209,18 @@
     <string name="crash_doctor_disable_no_change">No change was made; the mod is already disabled or missing.</string>
     <!-- Outcome shown when disabling a mod failed; %1$s is the failure reason -->
     <string name="crash_doctor_disable_failed">Could not disable the mod: %1$s</string>
+    <!-- Title of the confirmation dialog listing Crash Doctor configuration corrections -->
+    <string name="crash_doctor_config_fix_title">Apply configuration fixes?</string>
+    <!-- Confirmation line for a Java runtime change; %1$s is the previous runtime, %2$s the new runtime -->
+    <string name="crash_doctor_config_fix_java">Java: %1$s → %2$s</string>
+    <!-- Confirmation line for a memory allocation change; %1$s is the previous value, %2$d the new MB value -->
+    <string name="crash_doctor_config_fix_memory">Memory: %1$s → %2$d MB</string>
+    <!-- Confirmation line for a renderer change; %1$s is the previous renderer, %2$s the new renderer -->
+    <string name="crash_doctor_config_fix_renderer">Renderer: %1$s → %2$s</string>
+    <!-- Previous value shown when an instance setting follows the global setting; %1$s is the follow-global label, %2$s the effective value -->
+    <string name="crash_doctor_config_fix_follow_global">%1$s (%2$s)</string>
+    <!-- Memory value with MB unit; %1$d is the value in MB -->
+    <string name="crash_doctor_config_fix_memory_value">%1$d MB</string>
     <!-- Button to continue launching despite detected problems -->
     <string name="crash_doctor_launch_anyway">Launch Anyway</string>
     <!-- Button to share the crash log -->

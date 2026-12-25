@@ -287,7 +287,11 @@ fun LaunchGameOperation(
                 onDismiss = {
                     launchGameViewModel.dismissCrashDoctorProblems()
                 },
-                onApplyFixes = { ids ->
+                onPlanConfigFixes = { controller.planConfigFixes() },
+                onApplyFixes = { ids, configFixes ->
+                    if (configFixes.isNotEmpty()) {
+                        controller.applyConfigFixes(configFixes)
+                    }
                     for (id in ids) {
                         controller.disableMod(id)
                     }

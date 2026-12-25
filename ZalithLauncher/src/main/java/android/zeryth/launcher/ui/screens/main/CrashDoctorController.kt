@@ -22,15 +22,19 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import android.zeryth.launcher.game.crashdoctor.ConfigFix
+import android.zeryth.launcher.game.crashdoctor.ConfigFixOutcome
 import android.zeryth.launcher.game.crashdoctor.CrashDoctorState
 import android.zeryth.launcher.game.crashdoctor.CrashFinding
 import android.zeryth.launcher.game.crashdoctor.DisableModOutcome
 import android.zeryth.launcher.game.crashdoctor.JavaLogAnalyser
 import android.zeryth.launcher.game.crashdoctor.LogTailReader
+import android.zeryth.launcher.game.crashdoctor.applyCrashDoctorConfigFixes
 import android.zeryth.launcher.game.crashdoctor.crashDoctorInstanceConfig
 import android.zeryth.launcher.game.crashdoctor.crashDoctorLoaderLabel
 import android.zeryth.launcher.game.crashdoctor.crashDoctorMinecraftVersion
 import android.zeryth.launcher.game.crashdoctor.disableModByFinding
+import android.zeryth.launcher.game.crashdoctor.planCrashDoctorConfigFixes
 import android.zeryth.launcher.game.crashdoctor.readExtraCrashLogLines
 import android.zeryth.launcher.game.crashdoctor.toModSummariesWithMetadata
 import android.zeryth.launcher.game.version.installed.Version
@@ -164,8 +168,46 @@ class CrashDoctorController(
     }
 
     /**
+     * 根据当前问题列表规划可应用的实例配置修正（不写入设置）
+     */
+    suspend fun planConfigFixes(): List<ConfigFix> {
+        val v = version ?: return emptyList()
+        if (v.isRustEngine()) return emptyList()
+        val cur = state as? CrashDoctorState.Findings ?: return emptyList()
+        if (cur.findings.isEmpty()) return emptyList()
+        return v.planCrashDoctorConfigFixes(context, cur.findings)
+    }
+
+    /**
+     * 应用配置修正并在有修正写入后重算诊断状态
+     */
+    suspend fun applyConfigFixes(
+        fixes: List<ConfigFix>
+    ): List<Pair<ConfigFix, ConfigFixOutcome>> {
+        val v = version ?: return emptyList()
+        if (v.isRustEngine()) return emptyList()
+        if (fixes.isEmpty()) return emptyList()
+        val outcomes = applyCrashDoctorConfigFixes(v, fixes)
+        if (outcomes.any { it.second is ConfigFixOutcome.Applied }) {
+            val cur = state as? CrashDoctorState.Findings
+            val newFindings = analyseAfterModChange(v)
+            state = if (newFindings.isEmpty()) {
+                CrashDoctorState.Clean
+            } else {
+                CrashDoctorState.Findings(
+                    findings = newFindings,
+                    inventoryAvailable = true,
+                    fixResults = cur?.fixResults ?: emptyMap()
+                )
+            }
+        }
+        return outcomes
+    }
+
+    /**
      * 模组文件被批量修改后重新计算诊断状态
      */
+
     suspend fun recompute() {
         val v = version ?: return
         val cur = state as? CrashDoctorState.Findings

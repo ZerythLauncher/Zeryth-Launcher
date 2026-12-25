@@ -60,6 +60,11 @@ sealed interface DisableModOutcome {
     data class Failed(val reason: String) : DisableModOutcome
 }
 
+sealed interface ConfigFixOutcome {
+    data object Applied : ConfigFixOutcome
+    data class Failed(val reason: String) : ConfigFixOutcome
+}
+
 /**
  * 批量禁用/启用模组的结果计数
  */
