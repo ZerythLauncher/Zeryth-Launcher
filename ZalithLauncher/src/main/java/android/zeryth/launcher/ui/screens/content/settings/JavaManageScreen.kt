@@ -93,7 +93,9 @@ import android.zeryth.launcher.ui.theme.onCardColor
 import android.zeryth.launcher.ui.theme.onItemColor
 import android.zeryth.launcher.utils.animation.getAnimateTween
 import android.zeryth.launcher.utils.device.Architecture
+import android.zeryth.launcher.utils.file.InvalidFilenameException
 import android.zeryth.launcher.utils.file.checkExtensionOrThrow
+import android.zeryth.launcher.utils.file.checkFilenameValidity
 import android.zeryth.launcher.utils.string.getMessageOrToString
 import android.zeryth.launcher.utils.string.throwableToString
 import android.zeryth.launcher.viewmodel.ErrorViewModel
@@ -318,6 +320,12 @@ private fun progressRuntimeUri(
 
     val name = context.getFileName(uri) ?: run {
         showError(message = androidText(R.string.multirt_runtime_import_failed_file_name))
+        return
+    }
+    try {
+        checkFilenameValidity(name)
+    } catch (e: InvalidFilenameException) {
+        showError(message = androidText(e.getMessageOrToString()))
         return
     }
     TaskSystem.submitTask(

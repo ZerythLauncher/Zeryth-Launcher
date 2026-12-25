@@ -41,13 +41,10 @@ import android.zeryth.launcher.utils.file.ensureDirectory
 import android.zeryth.launcher.utils.file.extractEntryToFile
 import android.zeryth.launcher.utils.file.extractFromZip
 import android.zeryth.launcher.utils.file.readText
+import android.zeryth.launcher.utils.file.resolveInside
 import android.zeryth.launcher.utils.json.parseToJson
 import android.zeryth.launcher.utils.logging.Logger
 import android.zeryth.launcher.utils.string.isBiggerOrEqualTo
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.withContext
-import org.jackhuang.hmcl.util.DigestUtils
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -58,6 +55,10 @@ import java.util.jar.Attributes
 import java.util.jar.JarFile
 import java.util.zip.ZipFile
 import kotlin.io.path.name
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
+import org.jackhuang.hmcl.util.DigestUtils
 
 private const val TAG = "Install.ForgeLike"
 
@@ -247,7 +248,8 @@ private suspend fun installOldForge(
             val artifact = installProfile["install"].asJsonObject["path"].asString
             val jarPath = getLibraryPath(artifact, baseFolder = tempMinecraftDir.absolutePath)
 
-            val jarFile = File(jarPath)
+            val jarFile = File(jarPath).resolveInside(File(tempMinecraftDir, "libraries"))
+                ?: throw IOException("Illegal installer artifact path: $artifact")
             if (jarFile.exists()) jarFile.delete()
 
             //解压 Jar 文件
