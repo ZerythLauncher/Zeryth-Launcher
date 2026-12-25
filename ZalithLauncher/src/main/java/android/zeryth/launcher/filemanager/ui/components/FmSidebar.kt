@@ -224,8 +224,6 @@ fun FmSidebar(
                 rootDir = rootDir,
                 refreshKey = uiState.refreshing
             )
-
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -429,9 +427,7 @@ private fun SidebarNavItem(
             color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 8.dp)
+            modifier = Modifier.weight(1f)
         )
     }
 }
@@ -474,8 +470,9 @@ private fun SidebarStorageFooter(
             withContext(Dispatchers.IO) {
                 runCatching {
                     val stat = StatFs(rootDir.toString())
-                    total = stat.blockCountLong.coerceAtLeast(1L)
-                    free = stat.availableBlocksLong
+                    val blockSize = stat.blockSizeLong
+                    total = (stat.blockCountLong * blockSize).coerceAtLeast(1L)
+                    free = stat.availableBlocksLong * blockSize
                 }.onFailure {
                     total = 1L
                     free = 0L

@@ -19,14 +19,15 @@
 package android.zeryth.launcher.filemanager.ui.components
 
 import android.content.res.Configuration
-import androidx.compose.foundation.horizontalScroll
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -42,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -57,6 +59,13 @@ import android.zeryth.launcher.filemanager.viewmodel.SortConfig
 import android.zeryth.launcher.ui.components.CardTitleLayout
 import android.zeryth.launcher.ui.components.IconTextButton
 import android.zeryth.launcher.ui.components.SimpleTextInputField
+
+/** 侧边栏宽度低于该阈值时，工具栏进入紧凑模式（次要操作收进更多菜单） */
+private val FM_DENSE_COMPACT_WIDTH = 640.dp
+/** 面板宽度达到该阈值时才显示带文字的操作按钮 */
+private val FM_DENSE_LABEL_WIDTH = 800.dp
+/** 多选工具栏进入紧凑模式的阈值 */
+private val FM_SELECTION_COMPACT_WIDTH = 480.dp
 
 /**
  * 文件管理器紧凑顶部工具栏（普通模式 / 多选模式）
@@ -166,6 +175,28 @@ private fun SidebarToggleButton(
     }
 }
 
+/** 紧凑的纯图标按钮，用于本应用新增的工具按钮 */
+@Composable
+private fun CompactIconButton(
+    @DrawableRes icon: Int,
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    tint: Color = LocalContentColor.current
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(40.dp)
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = contentDescription,
+            tint = tint
+        )
+    }
+}
+
 @Composable
 private fun NormalRow(
     uiState: FileManagerUiState,
@@ -196,264 +227,365 @@ private fun NormalRow(
     var menuExpanded by remember { mutableStateOf(false) }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp)
-            .padding(top = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        SidebarToggleButton(sidebarVisible = sidebarVisible, onToggleSidebar = onToggleSidebar)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val compactRow = maxWidth < FM_DENSE_COMPACT_WIDTH
+        val showLabels = maxWidth >= FM_DENSE_LABEL_WIDTH
 
-        IconButton(onClick = onBack, enabled = uiState.canNavigateBack) {
-            Icon(
-                painter = painterResource(R.drawable.ic_keyboard_arrow_left),
-                contentDescription = stringResource(R.string.fm_nav_back)
-            )
-        }
-
-        IconButton(onClick = onForward, enabled = uiState.canNavigateForward) {
-            Icon(
-                painter = painterResource(R.drawable.ic_keyboard_arrow_right),
-                contentDescription = stringResource(R.string.fm_nav_forward)
-            )
-        }
-
-        Box {
-            IconButton(onClick = { sortExpanded = true }) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_sort),
-                    contentDescription = stringResource(R.string.fm_sort)
-                )
-            }
-            DropdownMenu(
-                expanded = sortExpanded,
-                onDismissRequest = { sortExpanded = false },
-                shape = MaterialTheme.shapes.large,
-                shadowElevation = 3.dp
-            ) {
-                SortMenuItem(
-                    labelRes = R.string.fm_sort_name,
-                    candidate = uiState.sortConfig.copy(field = FmConfig.SortField.NAME),
-                    current = uiState.sortConfig,
-                    onSortChange = onSortChange
-                )
-                SortMenuItem(
-                    labelRes = R.string.fm_sort_size,
-                    candidate = uiState.sortConfig.copy(field = FmConfig.SortField.SIZE),
-                    current = uiState.sortConfig,
-                    onSortChange = onSortChange
-                )
-                SortMenuItem(
-                    labelRes = R.string.fm_sort_modified,
-                    candidate = uiState.sortConfig.copy(field = FmConfig.SortField.MODIFIED),
-                    current = uiState.sortConfig,
-                    onSortChange = onSortChange
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.fm_sort_ascending)) },
-                    trailingIcon = {
-                        Row {
-                            Spacer(Modifier.width(12.dp))
-                            Checkbox(
-                                checked = uiState.sortConfig.ascending,
-                                onCheckedChange = { onSortChange(uiState.sortConfig.copy(ascending = it)) }
-                            )
-                        }
-                    },
-                    onClick = { onSortChange(uiState.sortConfig.copy(ascending = !uiState.sortConfig.ascending)) }
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.fm_sort_folder_first)) },
-                    trailingIcon = {
-                        Row {
-                            Spacer(Modifier.width(12.dp))
-                            Checkbox(
-                                checked = uiState.sortConfig.folderFirst,
-                                onCheckedChange = { onSortChange(uiState.sortConfig.copy(folderFirst = it)) }
-                            )
-                        }
-                    },
-                    onClick = { onSortChange(uiState.sortConfig.copy(folderFirst = !uiState.sortConfig.folderFirst)) }
-                )
-            }
-        }
-
-        SimpleTextInputField(
+        Row(
             modifier = Modifier
-                .width(160.dp)
-                .padding(start = 4.dp),
-            value = filterQuery,
-            onValueChange = onFilterQueryChange,
-            hint = {
-                Text(
-                    text = stringResource(R.string.fm_filter_hint),
-                    style = TextStyle(fontSize = 12.sp)
-                )
-            },
-            color = fmItemColor(),
-            contentColor = fmOnItemColor(),
-            influencedByBackground = false,
-            singleLine = true
-        )
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SidebarToggleButton(sidebarVisible = sidebarVisible, onToggleSidebar = onToggleSidebar)
 
-        Spacer(Modifier.width(4.dp))
-
-        IconButton(onClick = onToggleSelectionMode) {
-            Icon(
-                painter = painterResource(R.drawable.ic_select_all),
-                contentDescription = stringResource(R.string.fm_selection_mode)
+            CompactIconButton(
+                icon = R.drawable.ic_keyboard_arrow_left,
+                contentDescription = stringResource(R.string.fm_nav_back),
+                onClick = onBack,
+                enabled = uiState.canNavigateBack
             )
-        }
+            CompactIconButton(
+                icon = R.drawable.ic_keyboard_arrow_right,
+                contentDescription = stringResource(R.string.fm_nav_forward),
+                onClick = onForward,
+                enabled = uiState.canNavigateForward
+            )
 
-        if (uiState.clipboard != null) {
-            IconButton(onClick = onPaste) {
+            Box {
+                IconButton(onClick = { sortExpanded = true }) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_sort),
+                        contentDescription = stringResource(R.string.fm_sort)
+                    )
+                }
+                DropdownMenu(
+                    expanded = sortExpanded,
+                    onDismissRequest = { sortExpanded = false },
+                    shape = MaterialTheme.shapes.large,
+                    shadowElevation = 3.dp
+                ) {
+                    SortMenuItem(
+                        labelRes = R.string.fm_sort_name,
+                        candidate = uiState.sortConfig.copy(field = FmConfig.SortField.NAME),
+                        current = uiState.sortConfig,
+                        onSortChange = onSortChange
+                    )
+                    SortMenuItem(
+                        labelRes = R.string.fm_sort_size,
+                        candidate = uiState.sortConfig.copy(field = FmConfig.SortField.SIZE),
+                        current = uiState.sortConfig,
+                        onSortChange = onSortChange
+                    )
+                    SortMenuItem(
+                        labelRes = R.string.fm_sort_modified,
+                        candidate = uiState.sortConfig.copy(field = FmConfig.SortField.MODIFIED),
+                        current = uiState.sortConfig,
+                        onSortChange = onSortChange
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.fm_sort_ascending)) },
+                        trailingIcon = {
+                            Row {
+                                Spacer(Modifier.width(12.dp))
+                                Checkbox(
+                                    checked = uiState.sortConfig.ascending,
+                                    onCheckedChange = { onSortChange(uiState.sortConfig.copy(ascending = it)) }
+                                )
+                            }
+                        },
+                        onClick = { onSortChange(uiState.sortConfig.copy(ascending = !uiState.sortConfig.ascending)) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.fm_sort_folder_first)) },
+                        trailingIcon = {
+                            Row {
+                                Spacer(Modifier.width(12.dp))
+                                Checkbox(
+                                    checked = uiState.sortConfig.folderFirst,
+                                    onCheckedChange = { onSortChange(uiState.sortConfig.copy(folderFirst = it)) }
+                                )
+                            }
+                        },
+                        onClick = { onSortChange(uiState.sortConfig.copy(folderFirst = !uiState.sortConfig.folderFirst)) }
+                    )
+                }
+            }
+
+            SimpleTextInputField(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 4.dp),
+                value = filterQuery,
+                onValueChange = onFilterQueryChange,
+                hint = {
+                    Text(
+                        text = stringResource(R.string.fm_filter_hint),
+                        style = TextStyle(fontSize = 12.sp)
+                    )
+                },
+                color = fmItemColor(),
+                contentColor = fmOnItemColor(),
+                influencedByBackground = false,
+                singleLine = true
+            )
+
+            Spacer(Modifier.width(4.dp))
+
+            IconButton(onClick = onToggleSelectionMode) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_assignment_filled),
-                    contentDescription = stringResource(R.string.generic_paste)
+                    painter = painterResource(R.drawable.ic_select_all),
+                    contentDescription = stringResource(R.string.fm_selection_mode)
                 )
             }
-        }
 
-        IconTextButton(
-            onClick = onNewFolder,
-            painter = painterResource(R.drawable.ic_folder_outlined),
-            text = stringResource(R.string.fm_new_folder)
-        )
-        IconTextButton(
-            onClick = onNewFile,
-            painter = painterResource(R.drawable.ic_article_outlined),
-            text = stringResource(R.string.fm_new_file_action)
-        )
-        IconTextButton(
-            onClick = onImport,
-            painter = painterResource(R.drawable.ic_upload),
-            text = stringResource(R.string.fm_import)
-        )
+            if (!compactRow) {
+                if (uiState.clipboard != null) {
+                    CompactIconButton(
+                        icon = R.drawable.ic_assignment_filled,
+                        contentDescription = stringResource(R.string.generic_paste),
+                        onClick = onPaste
+                    )
+                }
 
-        IconButton(onClick = onRefresh) {
-            Icon(
-                painter = painterResource(R.drawable.ic_refresh),
-                contentDescription = stringResource(R.string.generic_refresh)
-            )
-        }
+                if (showLabels) {
+                    IconTextButton(
+                        onClick = onNewFolder,
+                        painter = painterResource(R.drawable.ic_folder_outlined),
+                        text = stringResource(R.string.fm_new_folder)
+                    )
+                    IconTextButton(
+                        onClick = onNewFile,
+                        painter = painterResource(R.drawable.ic_article_outlined),
+                        text = stringResource(R.string.fm_new_file_action)
+                    )
+                    IconTextButton(
+                        onClick = onImport,
+                        painter = painterResource(R.drawable.ic_upload),
+                        text = stringResource(R.string.fm_import)
+                    )
+                } else {
+                    CompactIconButton(
+                        icon = R.drawable.ic_folder_outlined,
+                        contentDescription = stringResource(R.string.fm_new_folder),
+                        onClick = onNewFolder
+                    )
+                    CompactIconButton(
+                        icon = R.drawable.ic_article_outlined,
+                        contentDescription = stringResource(R.string.fm_new_file_action),
+                        onClick = onNewFile
+                    )
+                    CompactIconButton(
+                        icon = R.drawable.ic_upload,
+                        contentDescription = stringResource(R.string.fm_import),
+                        onClick = onImport
+                    )
+                }
 
-        IconButton(onClick = onToggleOrientation) {
-            Icon(
-                painter = painterResource(
-                    if (isLandscape) R.drawable.ic_fullscreen_exit
-                    else R.drawable.ic_mobile_rotate_filled
-                ),
-                contentDescription = stringResource(R.string.fm_toggle_orientation)
-            )
-        }
-
-        Box {
-            IconButton(onClick = { menuExpanded = true }) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_more_vert),
-                    contentDescription = stringResource(R.string.generic_more)
+                CompactIconButton(
+                    icon = R.drawable.ic_refresh,
+                    contentDescription = stringResource(R.string.generic_refresh),
+                    onClick = onRefresh
+                )
+                CompactIconButton(
+                    icon = if (isLandscape) R.drawable.ic_fullscreen_exit else R.drawable.ic_mobile_rotate_filled,
+                    contentDescription = stringResource(R.string.fm_toggle_orientation),
+                    onClick = onToggleOrientation
                 )
             }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                shape = MaterialTheme.shapes.large,
-                shadowElevation = 3.dp
-            ) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.fm_jump_to)) },
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_folder_outlined),
-                            contentDescription = null
+
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_more_vert),
+                        contentDescription = stringResource(R.string.generic_more)
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    shape = MaterialTheme.shapes.large,
+                    shadowElevation = 3.dp
+                ) {
+                    if (compactRow) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.fm_new_folder)) },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_folder_outlined),
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onNewFolder()
+                            }
                         )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onJump()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.fm_import_dir)) },
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_create_new_folder_filled),
-                            contentDescription = null
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.fm_new_file_action)) },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_article_outlined),
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onNewFile()
+                            }
                         )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onImportDir()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.fm_browse_external)) },
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_document_search_filled),
-                            contentDescription = null
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.fm_import)) },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_upload),
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onImport()
+                            }
                         )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onBrowseExternal()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.generic_search)) },
-                    enabled = searchEnabled,
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_search),
-                            contentDescription = null
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.generic_refresh)) },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_refresh),
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onRefresh()
+                            }
                         )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onSearch()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.fm_show_hidden)) },
-                    trailingIcon = {
-                        Row {
-                            Spacer(Modifier.width(12.dp))
-                            Checkbox(
-                                checked = uiState.showHidden,
-                                onCheckedChange = { onToggleHidden() }
+                        if (uiState.clipboard != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.generic_paste)) },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_assignment_filled),
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onPaste()
+                                }
                             )
                         }
-                    },
-                    onClick = onToggleHidden
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.fm_trash)) },
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_delete_filled),
-                            contentDescription = null
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.fm_toggle_orientation)) },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(
+                                        if (isLandscape) R.drawable.ic_fullscreen_exit
+                                        else R.drawable.ic_mobile_rotate_filled
+                                    ),
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onToggleOrientation()
+                            }
                         )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onOpenTrash()
                     }
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.fm_exit)) },
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_exit_to_app),
-                            contentDescription = null
-                        )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onExit()
-                    }
-                )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.fm_jump_to)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_folder_outlined),
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onJump()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.fm_import_dir)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_create_new_folder_filled),
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onImportDir()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.fm_browse_external)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_document_search_filled),
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onBrowseExternal()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.generic_search)) },
+                        enabled = searchEnabled,
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_search),
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onSearch()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.fm_show_hidden)) },
+                        trailingIcon = {
+                            Row {
+                                Spacer(Modifier.width(12.dp))
+                                Checkbox(
+                                    checked = uiState.showHidden,
+                                    onCheckedChange = { onToggleHidden() }
+                                )
+                            }
+                        },
+                        onClick = onToggleHidden
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.fm_trash)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_delete_filled),
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenTrash()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.fm_exit)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_exit_to_app),
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onExit()
+                        }
+                    )
+                }
             }
         }
     }
@@ -480,134 +612,169 @@ private fun SelectionRow(
     val singleSelection = uiState.selection.size == 1
     val disabledTint = LocalContentColor.current.copy(alpha = 0.38f)
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .padding(top = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        SidebarToggleButton(sidebarVisible = sidebarVisible, onToggleSidebar = onToggleSidebar)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val compactRow = maxWidth < FM_SELECTION_COMPACT_WIDTH
 
-        IconButton(onClick = onCloseSelectionMode) {
-            Icon(
-                painter = painterResource(R.drawable.ic_close),
-                contentDescription = stringResource(R.string.fm_close_selection)
-            )
-        }
-
-        Text(
-            text = stringResource(R.string.fm_count_selected, uiState.selection.size),
-            style = MaterialTheme.typography.titleSmall,
+        Row(
             modifier = Modifier
-                .weight(1f)
-                .padding(start = 2.dp),
-            maxLines = 1
-        )
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SidebarToggleButton(sidebarVisible = sidebarVisible, onToggleSidebar = onToggleSidebar)
 
-        IconButton(onClick = onCut, enabled = hasSelection) {
-            Icon(
-                painter = painterResource(R.drawable.ic_file_copy_filled),
+            CompactIconButton(
+                icon = R.drawable.ic_close,
+                contentDescription = stringResource(R.string.fm_close_selection),
+                onClick = onCloseSelectionMode
+            )
+
+            Text(
+                text = stringResource(R.string.fm_count_selected, uiState.selection.size),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 2.dp),
+                maxLines = 1
+            )
+
+            CompactIconButton(
+                icon = R.drawable.ic_file_copy_filled,
                 contentDescription = stringResource(R.string.fm_cut),
+                onClick = onCut,
+                enabled = hasSelection,
                 tint = if (hasSelection) LocalContentColor.current else disabledTint
             )
-        }
-        IconButton(onClick = onCopy, enabled = hasSelection) {
-            Icon(
-                painter = painterResource(R.drawable.ic_copy_all_outlined),
+            CompactIconButton(
+                icon = R.drawable.ic_copy_all_outlined,
                 contentDescription = stringResource(R.string.generic_copy),
+                onClick = onCopy,
+                enabled = hasSelection,
                 tint = if (hasSelection) LocalContentColor.current else disabledTint
             )
-        }
-        IconButton(onClick = onDelete, enabled = hasSelection) {
-            Icon(
-                painter = painterResource(R.drawable.ic_delete_outlined),
+            CompactIconButton(
+                icon = R.drawable.ic_delete_outlined,
                 contentDescription = stringResource(R.string.generic_delete),
+                onClick = onDelete,
+                enabled = hasSelection,
                 tint = if (hasSelection) MaterialTheme.colorScheme.error else disabledTint
             )
-        }
-        IconButton(onClick = onSelectAll) {
-            Icon(
-                painter = painterResource(R.drawable.ic_select_all),
-                contentDescription = stringResource(R.string.fm_select_all)
-            )
-        }
-        IconButton(onClick = onDeselect, enabled = hasSelection) {
-            Icon(
-                painter = painterResource(R.drawable.ic_deselect),
-                contentDescription = stringResource(R.string.fm_clear_selection),
-                tint = if (hasSelection) LocalContentColor.current else disabledTint
-            )
-        }
 
-        Box {
-            IconButton(onClick = { menuExpanded = true }) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_more_vert),
-                    contentDescription = stringResource(R.string.generic_more)
+            if (!compactRow) {
+                IconButton(onClick = onSelectAll) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_select_all),
+                        contentDescription = stringResource(R.string.fm_select_all)
+                    )
+                }
+                CompactIconButton(
+                    icon = R.drawable.ic_deselect,
+                    contentDescription = stringResource(R.string.fm_clear_selection),
+                    onClick = onDeselect,
+                    enabled = hasSelection,
+                    tint = if (hasSelection) LocalContentColor.current else disabledTint
                 )
             }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                shape = MaterialTheme.shapes.large,
-                shadowElevation = 3.dp
-            ) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.generic_rename)) },
-                    enabled = singleSelection,
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_edit_outlined),
-                            contentDescription = null
+
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_more_vert),
+                        contentDescription = stringResource(R.string.generic_more)
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    shape = MaterialTheme.shapes.large,
+                    shadowElevation = 3.dp
+                ) {
+                    if (compactRow) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.fm_select_all)) },
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_select_all),
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onSelectAll()
+                            }
                         )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onRenameSelected()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.fm_property)) },
-                    enabled = singleSelection,
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_info_outlined),
-                            contentDescription = null
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.fm_clear_selection)) },
+                            enabled = hasSelection,
+                            leadingIcon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_deselect),
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDeselect()
+                            }
                         )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onPropertySelected()
                     }
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.fm_archive)) },
-                    enabled = hasSelection,
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_archive_filled),
-                            contentDescription = null
-                        )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onCompress()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.fm_range_select_help)) },
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_swipe),
-                            contentDescription = null
-                        )
-                    },
-                    onClick = {
-                        menuExpanded = false
-                        onRangeSelectHelp()
-                    }
-                )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.generic_rename)) },
+                        enabled = singleSelection,
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_edit_outlined),
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onRenameSelected()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.fm_property)) },
+                        enabled = singleSelection,
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_info_outlined),
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onPropertySelected()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.fm_archive)) },
+                        enabled = hasSelection,
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_archive_filled),
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onCompress()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.fm_range_select_help)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_swipe),
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onRangeSelectHelp()
+                        }
+                    )
+                }
             }
         }
     }

@@ -87,7 +87,6 @@ import android.zeryth.launcher.filemanager.logic.entry.FmEntry
 import android.zeryth.launcher.filemanager.logic.ops.ConflictResolution
 import android.zeryth.launcher.filemanager.os.FmLog
 import android.zeryth.launcher.filemanager.ui.components.FmBreadcrumb
-import android.zeryth.launcher.filemanager.ui.components.FmCardPosition
 import android.zeryth.launcher.filemanager.ui.components.FmDenseBar
 import android.zeryth.launcher.filemanager.ui.components.FmEntryItem
 import android.zeryth.launcher.filemanager.ui.components.FmSidebar
@@ -193,6 +192,8 @@ fun FmMainPage(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inner)
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             AnimatedVisibility(
                 visible = sidebarVisible,
@@ -211,82 +212,85 @@ fun FmMainPage(
                     modifier = Modifier.fillMaxHeight()
                 )
             }
-            Column(
+            VersionChunkBackground(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
+                    .fillMaxHeight(),
+                paddingValues = PaddingValues()
             ) {
-                FmDenseBar(
-                    uiState = uiState,
-                    searchEnabled = !searchUi.running,
-                    filterQuery = filterQuery,
-                    onFilterQueryChange = { filterQuery = it },
-                    selectionMode = effectiveMultiSelect,
-                    sidebarVisible = sidebarVisible,
-                    onToggleSidebar = { sidebarVisible = !sidebarVisible },
-                    onBack = { vm.back() },
-                    onForward = { vm.forward() },
-                    onSortChange = { vm.setSortConfig(it) },
-                    onToggleSelectionMode = { localSelectionMode = true },
-                    onCloseSelectionMode = {
-                        localSelectionMode = false
-                        vm.clearSelection()
-                    },
-                    onPaste = { vm.requestPaste() },
-                    onNewFolder = { updateOperation(FmOperation.Create) },
-                    onNewFile = { updateOperation(FmOperation.Create) },
-                    onImport = { vm.showImportFilesDialog() },
-                    onImportDir = { vm.showImportDirDialog() },
-                    onRefresh = { vm.refresh() },
-                    onToggleOrientation = onToggleOrientation,
-                    onJump = { updateOperation(FmOperation.Jump(uiState.currentDir?.toString() ?: "")) },
-                    onSearch = { vm.showSearchDialog() },
-                    onToggleHidden = { vm.toggleHidden() },
-                    onOpenTrash = onOpenTrash,
-                    onBrowseExternal = { vm.browseInExternalManager() },
-                    onExit = onExit,
-                    onCut = { vm.bulkCut() },
-                    onCopy = { vm.bulkCopy() },
-                    onDelete = { updateOperation(FmOperation.DeleteConfirm(uiState.selection.size)) },
-                    onSelectAll = { vm.selectAll() },
-                    onDeselect = {
-                        vm.clearSelection()
-                        localSelectionMode = false
-                    },
-                    onCompress = { vm.bulkCompress() },
-                    onRangeSelectHelp = { updateOperation(FmOperation.RangeSelectHelp) },
-                    onRenameSelected = {
-                        val selected = uiState.rawList?.entries?.firstOrNull { entryPathKey(it) in uiState.selection }
-                        if (selected != null) updateOperation(FmOperation.Rename(selected))
-                    },
-                    onPropertySelected = {
-                        val selected = uiState.rawList?.entries?.firstOrNull { entryPathKey(it) in uiState.selection }
-                        if (selected != null) updateOperation(FmOperation.Property(selected))
-                    }
-                )
-                FmBreadcrumb(
-                    rawList = uiState.rawList,
-                    canBack = uiState.canBack,
-                    onNavigate = { vm.navigateTo(it) },
-                    onGoParent = { vm.goParent() },
-                    trailingCounts = countsText
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    MainContent(
+                Column(modifier = Modifier.fillMaxSize()) {
+                    FmDenseBar(
                         uiState = uiState,
-                        vm = vm,
-                        updateOperation = updateOperation,
-                        onOpenEditor = onOpenEditor,
-                        listState = listState,
-                        gridState = gridState,
-                        contentAlpha = contentAlpha,
+                        searchEnabled = !searchUi.running,
                         filterQuery = filterQuery,
-                        effectiveMultiSelect = effectiveMultiSelect
+                        onFilterQueryChange = { filterQuery = it },
+                        selectionMode = effectiveMultiSelect,
+                        sidebarVisible = sidebarVisible,
+                        onToggleSidebar = { sidebarVisible = !sidebarVisible },
+                        onBack = { vm.back() },
+                        onForward = { vm.forward() },
+                        onSortChange = { vm.setSortConfig(it) },
+                        onToggleSelectionMode = { localSelectionMode = true },
+                        onCloseSelectionMode = {
+                            localSelectionMode = false
+                            vm.clearSelection()
+                        },
+                        onPaste = { vm.requestPaste() },
+                        onNewFolder = { updateOperation(FmOperation.Create) },
+                        onNewFile = { updateOperation(FmOperation.Create) },
+                        onImport = { vm.showImportFilesDialog() },
+                        onImportDir = { vm.showImportDirDialog() },
+                        onRefresh = { vm.refresh() },
+                        onToggleOrientation = onToggleOrientation,
+                        onJump = { updateOperation(FmOperation.Jump(uiState.currentDir?.toString() ?: "")) },
+                        onSearch = { vm.showSearchDialog() },
+                        onToggleHidden = { vm.toggleHidden() },
+                        onOpenTrash = onOpenTrash,
+                        onBrowseExternal = { vm.browseInExternalManager() },
+                        onExit = onExit,
+                        onCut = { vm.bulkCut() },
+                        onCopy = { vm.bulkCopy() },
+                        onDelete = { updateOperation(FmOperation.DeleteConfirm(uiState.selection.size)) },
+                        onSelectAll = { vm.selectAll() },
+                        onDeselect = {
+                            vm.clearSelection()
+                            localSelectionMode = false
+                        },
+                        onCompress = { vm.bulkCompress() },
+                        onRangeSelectHelp = { updateOperation(FmOperation.RangeSelectHelp) },
+                        onRenameSelected = {
+                            val selected = uiState.rawList?.entries?.firstOrNull { entryPathKey(it) in uiState.selection }
+                            if (selected != null) updateOperation(FmOperation.Rename(selected))
+                        },
+                        onPropertySelected = {
+                            val selected = uiState.rawList?.entries?.firstOrNull { entryPathKey(it) in uiState.selection }
+                            if (selected != null) updateOperation(FmOperation.Property(selected))
+                        }
                     )
+                    FmBreadcrumb(
+                        rawList = uiState.rawList,
+                        canBack = uiState.canBack,
+                        onNavigate = { vm.navigateTo(it) },
+                        onGoParent = { vm.goParent() },
+                        trailingCounts = countsText
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        MainContent(
+                            uiState = uiState,
+                            vm = vm,
+                            updateOperation = updateOperation,
+                            onOpenEditor = onOpenEditor,
+                            listState = listState,
+                            gridState = gridState,
+                            contentAlpha = contentAlpha,
+                            filterQuery = filterQuery,
+                            effectiveMultiSelect = effectiveMultiSelect
+                        )
+                    }
                 }
             }
         }
@@ -357,35 +361,31 @@ private fun MainContent(
                             else list.filter { it.name.contains(filterQuery, ignoreCase = true) }
                         }
                     }
-                    VersionChunkBackground(
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            if (visible.isEmpty()) {
-                                if (filterQuery.isNotBlank()) {
-                                    EmptyBox(
-                                        title = stringResource(R.string.generic_no_matching_items),
-                                        hint = stringResource(R.string.fm_filter_hint)
-                                    )
-                                } else {
-                                    EmptyBox(
-                                        title = stringResource(R.string.fm_empty_dir),
-                                        hint = stringResource(R.string.fm_empty_dir_hint)
-                                    )
-                                }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (visible.isEmpty()) {
+                            if (filterQuery.isNotBlank()) {
+                                EmptyBox(
+                                    title = stringResource(R.string.generic_no_matching_items),
+                                    hint = stringResource(R.string.fm_filter_hint)
+                                )
                             } else {
-                                EntryList(
-                                    entries = visible,
-                                    uiState = uiState,
-                                    vm = vm,
-                                    updateOperation = updateOperation,
-                                    onOpenEditor = onOpenEditor,
-                                    listState = listState,
-                                    gridState = gridState,
-                                    filterQuery = filterQuery,
-                                    effectiveMultiSelect = effectiveMultiSelect
+                                EmptyBox(
+                                    title = stringResource(R.string.fm_empty_dir),
+                                    hint = stringResource(R.string.fm_empty_dir_hint)
                                 )
                             }
+                        } else {
+                            EntryList(
+                                entries = visible,
+                                uiState = uiState,
+                                vm = vm,
+                                updateOperation = updateOperation,
+                                onOpenEditor = onOpenEditor,
+                                listState = listState,
+                                gridState = gridState,
+                                filterQuery = filterQuery,
+                                effectiveMultiSelect = effectiveMultiSelect
+                            )
                         }
                     }
                 }
@@ -469,11 +469,10 @@ private fun EntryList(
         }
     }
 
-    val itemContent: @Composable (FmEntry, FmCardPosition) -> Unit = { entry, position ->
+    val itemContent: @Composable (FmEntry) -> Unit = { entry ->
         val key = selectionKey(entry)
         FmEntryItem(
             entry = entry,
-            position = position,
             showTrailingActions = showTrailingActions,
             multiSelect = effectiveMultiSelect,
             selected = key in uiState.selection,
@@ -496,9 +495,8 @@ private fun EntryList(
 
     if (isLandscape) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val gap = 2.dp
+            val gap = 12.dp
             val minColumnSize = 280.dp
-            // 与 GridCells.Adaptive 相同的列数公式，保证条目方位与实际网格一致
             val columns = floor(
                 (maxWidth - 24.dp + gap).value / (minColumnSize + gap).value
             ).toInt().coerceAtLeast(1)
@@ -506,12 +504,12 @@ private fun EntryList(
                 state = gridState,
                 columns = GridCells.Fixed(columns),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+                contentPadding = PaddingValues(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(gap),
                 verticalArrangement = Arrangement.spacedBy(gap)
             ) {
-                itemsIndexed(entries, key = { _, entry -> entry.path.toString() }) { index, entry ->
-                    itemContent(entry, FmCardPosition.of(index, entries.size, columns))
+                itemsIndexed(entries, key = { _, entry -> entry.path.toString() }) { _, entry ->
+                    itemContent(entry)
                 }
             }
         }
@@ -519,11 +517,11 @@ private fun EntryList(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            itemsIndexed(entries, key = { _, entry -> entry.path.toString() }) { index, entry ->
-                itemContent(entry, FmCardPosition.of(index, entries.size))
+            itemsIndexed(entries, key = { _, entry -> entry.path.toString() }) { _, entry ->
+                itemContent(entry)
             }
         }
     }

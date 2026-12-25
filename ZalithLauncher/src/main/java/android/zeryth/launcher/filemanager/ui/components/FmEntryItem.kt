@@ -76,7 +76,6 @@ fun FmEntryItem(
     selected: Boolean,
     cutMarked: Boolean,
     highlighted: Boolean = false,
-    position: FmCardPosition = FmCardPosition.Single,
     showTrailingActions: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
@@ -93,7 +92,7 @@ fun FmEntryItem(
     onDelete: () -> Unit = {}
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val shape = rememberFmCardShape(position)
+    val shape = MaterialTheme.shapes.large
     val swipeState = rememberFmSwipeTriggerState()
     val selectionColor = fmSelectionColor()
     val unselectionColor = selectionColor.copy(alpha = 0f)
