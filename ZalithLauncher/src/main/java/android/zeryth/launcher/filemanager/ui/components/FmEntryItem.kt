@@ -20,8 +20,14 @@ package android.zeryth.launcher.filemanager.ui.components
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +35,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -50,8 +57,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import android.zeryth.launcher.R
 import android.zeryth.launcher.filemanager.logic.entry.FmEntry
-import android.zeryth.launcher.filemanager.ui.theme.fmCardColor
+import android.zeryth.launcher.filemanager.ui.theme.fmItemColor
 import android.zeryth.launcher.filemanager.ui.theme.fmOnCardColor
+import android.zeryth.launcher.filemanager.ui.theme.fmOnItemColor
 import android.zeryth.launcher.filemanager.ui.theme.fmSecondaryTextColor
 import android.zeryth.launcher.filemanager.ui.theme.fmSelectionColor
 import android.zeryth.launcher.ui.components.marquee
@@ -108,7 +116,8 @@ fun FmEntryItem(
                 onTriggered = onSwipeTrigger
             ),
         shape = shape,
-        color = fmCardColor(),
+        color = fmItemColor(),
+        contentColor = fmOnItemColor(),
         shadowElevation = 6.dp * swipeState.dragFraction
     ) {
         Row(
@@ -134,15 +143,28 @@ fun FmEntryItem(
                         }
                     }
                 )
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 多选模式只读勾选指示，切换仍由整行点击处理
+            AnimatedVisibility(
+                visible = multiSelect,
+                enter = fadeIn(tween(180)) + expandHorizontally(tween(220)),
+                exit = fadeOut(tween(140)) + shrinkHorizontally(tween(180))
+            ) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = null
+                )
+            }
+
             //图标
             FmIcons.IconFor(
                 modifier = Modifier.alpha(contentAlpha),
                 name = entry.name,
                 isDirectory = entry.isDirectory,
+                bare = true,
             )
 
             Row(

@@ -21,8 +21,11 @@ package android.zeryth.launcher.filemanager.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import android.zeryth.launcher.setting.enums.isLauncherInDarkTheme
 
 @Composable
 fun fmBackgroundColor(): Color = MaterialTheme.colorScheme.surfaceContainer
@@ -42,6 +45,14 @@ fun fmErrorColor(): Color = MaterialTheme.colorScheme.error
 
 @Composable
 fun fmSelectionColor(): Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+
+@Composable
+fun fmItemColor(): Color =
+    if (isLauncherInDarkTheme()) MaterialTheme.colorScheme.surfaceVariant
+    else MaterialTheme.colorScheme.surfaceColorAtElevation(2.dp)
+
+@Composable
+fun fmOnItemColor(): Color = MaterialTheme.colorScheme.onSurface
 
 @Composable
 fun fmTopbarColors(): TopAppBarColors = TopAppBarDefaults.topAppBarColors(

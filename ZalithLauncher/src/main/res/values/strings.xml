@@ -2921,6 +2921,8 @@
     <string name="fm_init_failed">Failed to initialize: %s</string>
     <!-- Placeholder shown in the file list when the current directory is empty -->
     <string name="fm_empty_dir">Empty directory</string>
+    <!-- Hint shown under the empty-directory placeholder -->
+    <string name="fm_empty_dir_hint">Import files or create a folder to get started</string>
     <!-- Placeholder shown in the trash screen when there are no deleted items -->
     <string name="fm_trash_empty">Trash is empty</string>
     <!-- Title of the dialog confirming restoration of trash items -->

@@ -35,6 +35,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.R
 import android.zeryth.launcher.filemanager.logic.entry.ArchiveType
+import android.zeryth.launcher.filemanager.ui.theme.fmOnItemColor
 
 /**
  * 条目类型对应的图标与配色，配色取自固定预设色板
@@ -82,22 +83,32 @@ object FmIcons {
         name: String,
         isDirectory: Boolean,
         modifier: Modifier = Modifier,
+        bare: Boolean = false,
     ) {
         val style = if (isDirectory) FmFileIcon.DIRECTORY else FmFileIcon.of(name)
-        val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-        Box(
-            modifier = modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(if (darkTheme) style.tone30 else style.tone90),
-            contentAlignment = Alignment.Center
-        ) {
+        if (bare) {
             Icon(
-                modifier = Modifier.size(24.dp),
+                modifier = modifier.size(32.dp),
                 painter = painterResource(style.iconRes),
                 contentDescription = null,
-                tint = if (darkTheme) style.tone90 else style.tone30
+                tint = fmOnItemColor()
             )
+        } else {
+            val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+            Box(
+                modifier = modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (darkTheme) style.tone30 else style.tone90),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    modifier = Modifier.size(24.dp),
+                    painter = painterResource(style.iconRes),
+                    contentDescription = null,
+                    tint = if (darkTheme) style.tone90 else style.tone30
+                )
+            }
         }
     }
 }

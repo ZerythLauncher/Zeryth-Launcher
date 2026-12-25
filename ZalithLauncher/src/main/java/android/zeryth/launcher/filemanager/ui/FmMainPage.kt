@@ -33,12 +33,14 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -49,6 +51,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -63,11 +67,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.zeryth.launcher.R
@@ -105,6 +110,7 @@ import android.zeryth.launcher.filemanager.viewmodel.SearchUiState
 import android.zeryth.launcher.filemanager.viewmodel.applyVisibility
 import android.zeryth.launcher.ui.components.PullToRefreshLayout
 import android.zeryth.launcher.ui.components.SimpleAlertDialog
+import android.zeryth.launcher.ui.screens.content.versions.layouts.VersionChunkBackground
 import android.zeryth.launcher.utils.file.formatFileSize
 import android.zeryth.launcher.utils.formatDate
 import kotlinx.coroutines.delay
@@ -311,7 +317,7 @@ private fun MainContent(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator()
+                        CircularProgressIndicator(modifier = Modifier.size(36.dp))
                     }
                 }
                 else -> {
@@ -319,18 +325,27 @@ private fun MainContent(
                     val visible = remember(state, uiState.sortConfig, uiState.showHidden) {
                         applyVisibility(state.entries, uiState.sortConfig, uiState.showHidden)
                     }
-                    if (visible.isEmpty()) {
-                        EmptyBox(stringResource(R.string.fm_empty_dir))
-                    } else {
-                        EntryList(
-                            entries = visible,
-                            uiState = uiState,
-                            vm = vm,
-                            updateOperation = updateOperation,
-                            onOpenEditor = onOpenEditor,
-                            listState = listState,
-                            gridState = gridState
-                        )
+                    VersionChunkBackground(
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            if (visible.isEmpty()) {
+                                EmptyBox(
+                                    title = stringResource(R.string.fm_empty_dir),
+                                    hint = stringResource(R.string.fm_empty_dir_hint)
+                                )
+                            } else {
+                                EntryList(
+                                    entries = visible,
+                                    uiState = uiState,
+                                    vm = vm,
+                                    updateOperation = updateOperation,
+                                    onOpenEditor = onOpenEditor,
+                                    listState = listState,
+                                    gridState = gridState
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -787,15 +802,32 @@ private fun FmMainDialogs(
 }
 
 @Composable
-private fun EmptyBox(text: String) {
+private fun EmptyBox(title: String, hint: String) {
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = text,
-            color = fmSecondaryTextColor(),
-            textAlign = TextAlign.Center
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_folder_outlined),
+                contentDescription = null,
+                modifier = Modifier
+                    .size(48.dp)
+                    .alpha(0.35f),
+                tint = fmOnBackgroundColor()
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall
+            )
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = fmSecondaryTextColor()
+            )
+        }
     }
 }
