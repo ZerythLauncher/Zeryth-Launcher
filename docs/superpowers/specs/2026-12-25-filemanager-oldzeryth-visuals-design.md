@@ -612,3 +612,61 @@ supersede any looser wording above.
   - Breadcrumb root label = `rootDir.fileName` else localized root label.
   - Sidebar width `180.dp` (Old fidelity, labels ellipsize) — overrides the builder's
     200dp suggestion.
+
+## Phase 2 addendum (2026-12-25, user-approved)
+
+Phase 1 shipped the hybrid visual port. The user approved going to **FULL
+Old-Zeryth layout** for Phase 2. This addendum supersedes Phase 1's Phase 2
+deferral list and the landscape/rail/sidebar-visibility defaults below.
+
+### User decision
+
+- **Full Old-Zeryth layout.** A dense `CardTitleLayout`-style top bar hosts
+  everything (normal mode and selection mode). The bottom bar and landscape nav
+  rail are **removed from `FmMainPage`**. The sidebar is hosted in **both
+  orientations** and replaces the rail in landscape.
+- **Kept as functions** (nothing lost): landscape grid, swipe-range-select,
+  pull-to-refresh, trash, text editor, recursive search dialog, compress,
+  extract, share, show-hidden toggle, orientation toggle, all existing entry
+  operations, import (files + directory), external manager browse, jump-to-path,
+  history back/forward, select-all/deselect, range-select help.
+- **Governing principle (user, in substance):** use the functions of the
+  current File Manager; micro differences and adjustments are allowed where a
+  current feature has no element in the old layout, or where a function is not
+  linked to an existing old UI element. Necessary adjustments are allowed —
+  **nothing current may be lost**.
+
+### Settled Phase 2 calls
+
+- **Outlined icons everywhere.** `FmIcons.FmFileIcon` switches to outlined
+  drawables; the circular-chip branch is deleted; `IconFor` always renders a
+  bare 32dp icon tinted `fmOnItemColor()`. The `bare` parameter is removed and
+  all callers (`FmEntryItem`, `FmTrashScreen`, `FmSearchDialog`) use the single
+  form. Entries with no outlined counterpart in the current drawable set keep
+  their current glyph and are recorded as gaps.
+- **Main-list trailing actions.** Each list-mode card gets trailing info
+  (Property) and more (menu anchor) `IconButton`s; the 1-column item menu
+  contains **all** current entry operations (Edit, Rename, Compress, Extract,
+  Copy, Cut, Delete, Property, Share where applicable, with the same callbacks).
+  Grid mode keeps the existing click/long-press menu and hides the trailing
+  buttons (width adjustment).
+- **Inline search + recursive search both kept.** The dense bar carries an inline
+  filter field that filters the current folder's rendered entries locally in the
+  UI layer (Old behavior, no IO/VM change). The existing recursive `SearchDialog`
+  entry is preserved in the dense bar overflow.
+- **Subtitle keeps size + date.** The Phase 1 deferral of date-drop is settled
+  as "keep date".
+- **Clipboard preview dialog with Paste + Clear.** Sidebar clipboard chip opens
+  `FmClipboardPreviewDialog` (5-entry preview + metadata + Paste / Clear /
+  Cancel). A small `FileManagerViewModel.clearClipboard()` is allowed — **the
+  only planned ViewModel change in Phase 2**.
+- **Sidebar toggle always rendered.** With the rail/bottom bar gone, the dense
+  bar's sidebar toggle is always present; visibility state is orientation-
+  agnostic, still seeded `!smallPhone` by `LocalWindowInfo` width (<600dp) and
+  persisted with plain `rememberSaveable` (no re-derive on width changes).
+- **Constraints carried forward:** grouped `FmCardPosition` geometry kept; no
+  new dependencies; new strings English-only in `values/strings.xml`; shared
+  components (`FmNavBars`, `FmNavBars` callers, `FmBulkConflictDialogs` conflict
+  dialogs) must not be deleted/broken unless zero callers remain; every removed
+  UI element's function must have a mapped new home (mapping table in the Phase
+  2 plan).
