@@ -30,10 +30,12 @@ import android.zeryth.launcher.game.versioninfo.models.GameManifest
 import android.zeryth.launcher.game.versioninfo.models.VersionManifest.Version
 import android.zeryth.launcher.utils.file.ensureDirectory
 import android.zeryth.launcher.utils.file.ensureParentDirectory
+import android.zeryth.launcher.utils.file.resolveInside
+import android.zeryth.launcher.utils.logging.Logger
 import android.zeryth.launcher.utils.string.isNotEmptyOrBlank
+import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import java.io.File
 
 const val DOWNLOADER_TAG = "MinecraftDownloader"
 const val MINECRAFT_RES: String = "https://resources.download.minecraft.net/"
@@ -181,7 +183,12 @@ class BaseMinecraftDownloader(
                         "https://libraries.minecraft.net/$artifactPath"
                     }
 
-                scheduleDownload(url.mapBMCLMirrorUrls(), sha1, File(targetDir, artifactPath), size, isDownloadable)
+                val targetFile = File(targetDir, artifactPath).resolveInside(targetDir)
+                if (targetFile == null) {
+                    Logger.warning(DOWNLOADER_TAG, "Skipped library outside target dir: ${library.name}")
+                    return@forEach
+                }
+                scheduleDownload(url.mapBMCLMirrorUrls(), sha1, targetFile, size, isDownloadable)
             }
         }
     }
