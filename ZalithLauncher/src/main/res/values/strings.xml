@@ -3049,6 +3049,24 @@
     <string name="fm_sidebar_hide">Hide sidebar</string>
     <!-- Fallback label for the root folder in the file manager breadcrumb and title -->
     <string name="fm_sidebar_root_folder">Root folder</string>
+    <!-- Title of the sidebar chip card when no clipboard is active -->
+    <string name="fm_sidebar_current_folder">Current folder</string>
+    <!-- Title of the sidebar chip card when the clipboard holds entries -->
+    <string name="fm_sidebar_clipboard">Clipboard</string>
+    <!-- Section header for the root directory entry in the file manager sidebar -->
+    <string name="fm_sidebar_section_game">GAME</string>
+    <!-- Section header for mods and resource packs shortcuts in the file manager sidebar -->
+    <string name="fm_sidebar_section_content">CONTENT</string>
+    <!-- Section header for media shortcuts in the file manager sidebar -->
+    <string name="fm_sidebar_section_media">MEDIA</string>
+    <!-- Sidebar shortcut label that opens the mods folder of the current root -->
+    <string name="fm_shortcut_mods">Mods</string>
+    <!-- Sidebar shortcut label that opens the resource packs folder of the current root -->
+    <string name="fm_shortcut_resourcepacks">Resource packs</string>
+    <!-- Sidebar shortcut label that opens the screenshots folder of the current root -->
+    <string name="fm_shortcut_screenshots">Screenshots</string>
+    <!-- Label of the partition usage row in the file manager sidebar footer -->
+    <string name="fm_sidebar_storage">Storage</string>
     <!-- Option in the file manager create dialog to create a file; also shown as the type for files in properties -->
     <string name="fm_new_file">File</string>
     <!-- Label of the name input in the file manager create and compress dialogs; also the Name row in properties -->

@@ -24,11 +24,15 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +68,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +76,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -86,6 +92,7 @@ import android.zeryth.launcher.filemanager.ui.components.FmBreadcrumb
 import android.zeryth.launcher.filemanager.ui.components.FmCardPosition
 import android.zeryth.launcher.filemanager.ui.components.FmEntryItem
 import android.zeryth.launcher.filemanager.ui.components.FmNavRail
+import android.zeryth.launcher.filemanager.ui.components.FmSidebar
 import android.zeryth.launcher.filemanager.ui.dialogs.FmBulkActionsDialog
 import android.zeryth.launcher.filemanager.ui.dialogs.FmCompressDialog
 import android.zeryth.launcher.filemanager.ui.dialogs.FmCompressOutputChoiceDialog
@@ -158,6 +165,9 @@ fun FmMainPage(
     val updateOperation: (FmOperation) -> Unit = { operation = it }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
+    val smallPhone = LocalWindowInfo.current.containerDpSize.width < 600.dp
+    var sidebarVisible by rememberSaveable { mutableStateOf(!smallPhone) }
+
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
 
@@ -175,8 +185,8 @@ fun FmMainPage(
                 multiSelect = uiState.multiSelect,
                 clipboardPresent = uiState.clipboard != null,
                 showHidden = uiState.showHidden,
-                sidebarVisible = null,
-                onToggleSidebar = {},
+                sidebarVisible = if (isLandscape) null else sidebarVisible,
+                onToggleSidebar = { sidebarVisible = !sidebarVisible },
                 onJump = { updateOperation(FmOperation.Jump(uiState.currentDir?.toString() ?: "")) },
                 onPaste = { vm.requestPaste() },
                 onRefresh = { vm.refresh() },
@@ -265,31 +275,54 @@ fun FmMainPage(
                 }
             }
         } else {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(inner)
             ) {
-                FmBreadcrumb(
-                    rawList = uiState.rawList,
-                    canBack = uiState.canBack,
-                    onNavigate = { vm.navigateTo(it) },
-                    onGoParent = { vm.goParent() }
-                )
-                Box(
+                AnimatedVisibility(
+                    visible = sidebarVisible,
+                    enter = slideInHorizontally(
+                        animationSpec = tween(320, easing = FastOutSlowInEasing)
+                    ) { -it } + fadeIn(tween(260, delayMillis = 80)),
+                    exit = fadeOut(tween(160)) + slideOutHorizontally(
+                        animationSpec = tween(280, easing = FastOutSlowInEasing)
+                    ) { -it }
+                ) {
+                    FmSidebar(
+                        uiState = uiState,
+                        onNavigate = { vm.navigateTo(it) },
+                        onJump = { updateOperation(FmOperation.Jump(uiState.currentDir?.toString() ?: "")) },
+                        onPaste = { vm.requestPaste() },
+                        modifier = Modifier.fillMaxHeight()
+                    )
+                }
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
+                        .fillMaxHeight()
                 ) {
-                    MainContent(
-                        uiState = uiState,
-                        vm = vm,
-                        updateOperation = updateOperation,
-                        onOpenEditor = onOpenEditor,
-                        listState = listState,
-                        gridState = gridState,
-                        contentAlpha = contentAlpha
+                    FmBreadcrumb(
+                        rawList = uiState.rawList,
+                        canBack = uiState.canBack,
+                        onNavigate = { vm.navigateTo(it) },
+                        onGoParent = { vm.goParent() }
                     )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        MainContent(
+                            uiState = uiState,
+                            vm = vm,
+                            updateOperation = updateOperation,
+                            onOpenEditor = onOpenEditor,
+                            listState = listState,
+                            gridState = gridState,
+                            contentAlpha = contentAlpha
+                        )
+                    }
                 }
             }
         }
