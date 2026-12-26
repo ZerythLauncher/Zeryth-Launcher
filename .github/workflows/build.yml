@@ -170,6 +170,10 @@ jobs:
           ls -lh "$OUT"
           echo "=== readelf -d libhorizon.so (head -30) ==="
           "$NDK_BIN/llvm-readelf" -d "$OUT/libhorizon.so" | head -30
+          echo "=== readelf -S (init_array) ==="
+          "$NDK_BIN/llvm-readelf" -S "$OUT/libhorizon.so" | grep -i init_array
+          echo "=== dyn-syms exports ==="
+          "$NDK_BIN/llvm-readelf" --dyn-syms "$OUT/libhorizon.so" | grep -E "android_main|JNI_OnLoad"
 
       - name: Upload Horizon engine libs (arm64)
         uses: actions/upload-artifact@v7

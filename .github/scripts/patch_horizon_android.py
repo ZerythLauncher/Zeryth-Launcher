@@ -51,8 +51,9 @@ home fallback patch is needed.
 6. H4: horizon-client's android_main.rs keeps the helpers (bootlog, args,
    statics, new_event_loop) and exposes resolve_and_store(app); the cdylib is
    now horizon-game ([lib] name=horizon, crate-type=cdylib) with its own
-   src/android_main.rs: JNI_OnLoad sets RUST_MIN_STACK=64MiB for the glue
-   android_main thread, panic hook -> horizon_client::android_main::
+   src/android_main.rs: an .init_array constructor sets RUST_MIN_STACK=64MiB
+   for the glue android_main thread (JNI_OnLoad kept for loadLibrary paths),
+   panic hook -> horizon_client::android_main::
    resolve_and_store -> horizon_game::main() (give_menu_look + mod-host
    registrations + entry::prepare/start). horizon-game's main() skips
    horizon_guest_stack::prepare_main/exit_if_compile_child on Android
@@ -789,20 +790,49 @@ GAME_ANDROID_MAIN = r"""//! Zeryth Android entry point for libhorizon.so (Native
 
 use horizon_client::android_main::{bootlog, resolve_and_store, AndroidApp};
 
-/// JNI entry point: the JVM calls this when NativeActivity loads libhorizon.so,
-/// before Activity.onCreate lets android-activity spawn the android_main thread.
-/// android-activity 0.6.1 spawns it with plain `std::thread::spawn`
-/// (src/native_activity/glue.rs:908): no stack-size knob, and no metadata
-/// config. `std::thread::spawn` honors the documented `RUST_MIN_STACK`
-/// environment variable (Rust std reads it once, on the first spawned thread),
-/// so setting it here gives the glue thread itself a 64 MiB stack. Keeping the
-/// game on the glue thread matters: android-activity's poll_events asserts
-/// `ALooper_forThread() == self.looper` ("Application tried to poll events
-/// from non-main thread", src/native_activity/mod.rs:205), and the looper is
-/// bound to the glue thread, so a worker-thread game would panic there.
-/// JNI_OnLoad runs before android-activity's stdio-to-logcat thread spawns
-/// (init.rs:33, before android_on_create at glue.rs:896), which would
-/// otherwise freeze RUST_MIN_STACK at the 2 MiB default.
+/// Library constructor (.init_array): runs when NativeActivity's glue dlopens
+/// libhorizon.so, before any Rust thread in this cdylib is spawned. The glue
+/// path never calls JNI_OnLoad (NativeActivity loads the library with a plain
+/// dlopen, not System.loadLibrary), which is why the H5 JNI_OnLoad env set
+/// never ran (bootlog showed RUST_MIN_STACK=Err(NotPresent)).
+///
+/// android-activity 0.6.1 spawns the android_main thread with plain
+/// `std::thread::spawn` (src/native_activity/glue.rs:908): no stack-size knob
+/// and no metadata config. `std::thread::spawn` honors the documented
+/// `RUST_MIN_STACK` environment variable (Rust std reads it once, on the
+/// first spawned thread), so setting it here gives the glue thread itself a
+/// 64 MiB stack. The constructor runs at dlopen, before android-activity's
+/// stdio-to-logcat thread spawn (init.rs:33) and the glue android_main spawn
+/// (glue.rs:908).
+///
+/// Keeping the game on the glue thread matters: android-activity's
+/// poll_events asserts `ALooper_forThread() == self.looper` ("Application
+/// tried to poll events from non-main thread",
+/// src/native_activity/mod.rs:205), and the looper is bound to the glue
+/// thread, so a worker-thread game would panic there.
+///
+/// The crash this fixes: `Loading::finish` reserves a ~1.21 MiB stack frame
+/// (prologue `sub sp, sp, #0x1000` loop over 0x12e000+0x1f0; crash PC is the
+/// stack probe `ldr xzr, [sp]`), overflowing the glue thread's default 2 MiB.
+#[allow(unsafe_code)]
+extern "C" fn horizon_stack_init() {
+    // SAFETY: .init_array runs during dlopen on the loader/app thread, before
+    // this cdylib spawns any std::thread (std reads RUST_MIN_STACK lazily on
+    // the first spawn).
+    unsafe {
+        std::env::set_var("RUST_MIN_STACK", "67108864");
+    }
+}
+
+#[allow(unsafe_code)]
+#[used]
+#[unsafe(link_section = ".init_array")]
+static HORIZON_STACK_INIT: extern "C" fn() = horizon_stack_init;
+
+/// JNI entry point: covers any Java System.loadLibrary path (runs at
+/// System.loadLibrary before NativeActivity.onCreate spawns any thread).
+/// Under the manifest's NativeActivity dlopen path this is never called; the
+/// `.init_array` constructor above is the one that takes effect.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "system" fn JNI_OnLoad(
