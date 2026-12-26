@@ -1,10 +1,17 @@
 package android.zeryth.launcher.game.rustengine
 
+import com.google.gson.annotations.SerializedName
+
 /**
  * Rust 引擎种类：Starling（原 Starling/Sunrise）与 Horizon。
+ * 枚举常量必须带 @SerializedName：VersionConfig 用 Gson 持久化 rustEngineKind，
+ * Gson 2.15 的 EnumTypeAdapter 通过反射枚举常量字段读取常量；未标注时 R8
+ * 会移除未被直接引用的常量字段（实测 HORIZON 被移除），导致写出 null。
  */
 enum class RustEngineKind {
+    @SerializedName("STARLING")
     STARLING,
+    @SerializedName("HORIZON")
     HORIZON
 }
 

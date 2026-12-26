@@ -24,6 +24,7 @@ import androidx.annotation.Keep
 import com.google.gson.annotations.SerializedName
 import android.zeryth.launcher.R
 import android.zeryth.launcher.game.rustengine.RustEngineKind
+import android.zeryth.launcher.game.rustengine.RustEngineSupport
 import android.zeryth.launcher.game.support.touch_controller.VibrationHandler
 import android.zeryth.launcher.setting.GameSettings
 import android.zeryth.launcher.setting.RendererSettings
@@ -185,10 +186,27 @@ class VersionConfig(
 
     /**
      * 实际生效的 Rust 引擎种类：新配置取 rustEngineKind；旧配置仅有
-     * rustEngine=true 时兼容为 Starling；都未设置则为 null（Java 引擎）。
+     * rustEngine=true 时兼容推断；都未设置则为 null（Java 引擎）。
+     * @param vanillaId 版本的原版 id（如 "26.4.1"），用于旧配置推断：
+     * 只有 Horizon 支持该版本时推断为 HORIZON，否则仍为 STARLING。
      */
-    fun effectiveRustEngineKind(): RustEngineKind? =
-        rustEngineKind ?: if (rustEngine) RustEngineKind.STARLING else null
+    fun effectiveRustEngineKind(vanillaId: String? = null): RustEngineKind? =
+        rustEngineKind ?: if (rustEngine) legacyRustEngineKind(vanillaId) else null
+
+    /**
+     * 旧配置兼容（legacy heal）：rustEngine=true 但缺少 rustEngineKind 时，
+     * 若版本仅被 Horizon 支持（26.4.1）则推断 HORIZON，其余保持 STARLING。
+     * 也覆盖 R8/Gson 曾丢失 rustEngineKind 的已安装版本，无需重装。
+     */
+    private fun legacyRustEngineKind(vanillaId: String?): RustEngineKind =
+        if (vanillaId != null &&
+            RustEngineSupport.supports(RustEngineKind.HORIZON, vanillaId) &&
+            !RustEngineSupport.supports(RustEngineKind.STARLING, vanillaId)
+        ) {
+            RustEngineKind.HORIZON
+        } else {
+            RustEngineKind.STARLING
+        }
 
     /** 同时设置 rustEngineKind 与旧布尔字段 rustEngine，保持两字段同步。 */
     fun setRustEngineKind(kind: RustEngineKind?) {

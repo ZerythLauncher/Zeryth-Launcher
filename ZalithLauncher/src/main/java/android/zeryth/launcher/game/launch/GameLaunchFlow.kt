@@ -203,8 +203,18 @@ class GameLaunchFlow(scope: CoroutineScope) {
         }
 
         // Rust Engine 版本: 仅校验账号, 跳过 Java 专属的环境/渲染器/完整性流程,
-        // 最后按引擎种类交给 RustEngineLauncher / HorizonEngineLauncher
-        val rustEngineKind = version.getVersionConfig().effectiveRustEngineKind()
+        // 最后按引擎种类交给 RustEngineLauncher / HorizonEngineLauncher。
+        // 旧配置推断（legacy heal）：仅当 rustEngine=true 且 rustEngineKind 缺失
+        // （旧 JSON，或曾因 R8/Gson 丢失字段的已安装版本）时用 vanillaId 推断，
+        // 26.4.1 这类仅 Horizon 支持的版本 → HORIZON；Java 路径不受影响。
+        val config = version.getVersionConfig()
+        val rustEngineKind = config.effectiveRustEngineKind(
+            if (config.rustEngine && config.rustEngineKind == null) {
+                version.getVersionInfo()?.minecraftVersion ?: version.getVersionName()
+            } else {
+                null
+            }
+        )
         if (rustEngineKind != null) {
             return buildPhase {
                 if (hasNetwork && !skipAccountRefresh && AccountsManager.isLaunchCheckNeeded(account)) {
