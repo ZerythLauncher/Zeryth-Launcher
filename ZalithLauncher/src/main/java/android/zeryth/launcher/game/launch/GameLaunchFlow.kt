@@ -46,6 +46,8 @@ import android.zeryth.launcher.game.renderer.Renderers
 import android.zeryth.launcher.game.renderer.detectFpeEmulatorMods
 import android.zeryth.launcher.game.renderer.isSfpewConfiguredFor
 import android.zeryth.launcher.game.renderer.loadRenderer
+import android.zeryth.launcher.game.rustengine.HorizonEngineLauncher
+import android.zeryth.launcher.game.rustengine.RustEngineKind
 import android.zeryth.launcher.game.rustengine.RustEngineLauncher
 import android.zeryth.launcher.game.support.lwjgl3ify.patchLwjgl3ifyIfNeeded
 import android.zeryth.launcher.game.version.download.BaseMinecraftDownloader
@@ -201,8 +203,9 @@ class GameLaunchFlow(scope: CoroutineScope) {
         }
 
         // Rust Engine 版本: 仅校验账号, 跳过 Java 专属的环境/渲染器/完整性流程,
-        // 最后交给 RustEngineLauncher (Stage + 拉起原生引擎活动)
-        if (version.isRustEngine()) {
+        // 最后按引擎种类交给 RustEngineLauncher / HorizonEngineLauncher
+        val rustEngineKind = version.getVersionConfig().effectiveRustEngineKind()
+        if (rustEngineKind != null) {
             return buildPhase {
                 if (hasNetwork && !skipAccountRefresh && AccountsManager.isLaunchCheckNeeded(account)) {
                     addTask(
@@ -232,14 +235,24 @@ class GameLaunchFlow(scope: CoroutineScope) {
                     title = androidText(R.string.main_launch_game)
                 ) { _ ->
                     val vanillaId = version.getVersionInfo()?.minecraftVersion ?: version.getVersionName()
-                    val error = RustEngineLauncher.prepareAndLaunch(
-                        context = context,
-                        gameHome = java.io.File(version.getGameHome()),
-                        versionDir = version.getVersionPath(),
-                        versionName = version.getVersionName(),
-                        vanillaId = vanillaId,
-                        account = account
-                    )
+                    val error = when (rustEngineKind) {
+                        RustEngineKind.STARLING -> RustEngineLauncher.prepareAndLaunch(
+                            context = context,
+                            gameHome = java.io.File(version.getGameHome()),
+                            versionDir = version.getVersionPath(),
+                            versionName = version.getVersionName(),
+                            vanillaId = vanillaId,
+                            account = account
+                        )
+                        RustEngineKind.HORIZON -> HorizonEngineLauncher.prepareAndLaunch(
+                            context = context,
+                            gameHome = java.io.File(version.getGameHome()),
+                            versionDir = version.getVersionPath(),
+                            versionName = version.getVersionName(),
+                            vanillaId = vanillaId,
+                            account = account
+                        )
+                    }
                     if (error != null) throw IllegalStateException(error)
                     exitActivity()
                 }

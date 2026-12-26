@@ -84,7 +84,7 @@ object RustEngineLauncher {
         vanillaId: String,
         account: Account?
     ): String? = withContext(Dispatchers.IO) {
-        if (!RustEngineSupport.supports(vanillaId)) {
+        if (!RustEngineSupport.supports(RustEngineKind.STARLING, vanillaId)) {
             return@withContext "Rust Engine is not available for Minecraft $vanillaId"
         }
         // No hard Vulkan gate: the engine's Auto backend order tries Vulkan
@@ -331,7 +331,7 @@ object RustEngineLauncher {
      * versions/libraries/assets folders there; the v0.8.0 preparer
      * downloads official files into the private dir regardless.
      */
-    private fun stageVanillaLayout(
+    internal fun stageVanillaLayout(
         gameHome: File,
         engineHome: File,
         versionDir: File,
@@ -383,7 +383,7 @@ object RustEngineLauncher {
      * group/world-readable or stale (>120s) session files, and deletes the
      * file after reading it, so it is rewritten on every launch.
      */
-    private fun writeSessionFile(privateDir: File, account: Account?): File? {
+    internal fun writeSessionFile(privateDir: File, account: Account?): File? {
         if (account == null || account.isLocalAccount()) return null
         val token = account.accessToken
         if (token.isBlank() || token == "0") return null

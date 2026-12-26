@@ -23,6 +23,7 @@ import android.os.Parcelable
 import androidx.annotation.Keep
 import com.google.gson.annotations.SerializedName
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.rustengine.RustEngineKind
 import android.zeryth.launcher.game.support.touch_controller.VibrationHandler
 import android.zeryth.launcher.setting.GameSettings
 import android.zeryth.launcher.setting.RendererSettings
@@ -117,6 +118,12 @@ class VersionConfig(
     @SerializedName("rustEngine")
     var rustEngine: Boolean = false
     /**
+     * Rust 引擎种类（Starling/Horizon）；null 时以 rustEngine 布尔值兼容旧配置
+     * （rustEngine=true 视为 Starling）。写入时两者保持同步（setRustEngineKind）。
+     */
+    @SerializedName("rustEngineKind")
+    var rustEngineKind: RustEngineKind? = null
+    /**
      * 本实例选择的 Rust 引擎原生模组构建键（files/native/<key>）；
      * 空 = 不改引擎全局选择（files/native/current 保持原样）。
      */
@@ -147,6 +154,7 @@ class VersionConfig(
         touchVibrateKind: VibrationHandler.VibrateKind? = null,
         rustEngine: Boolean = false,
         nativeModBuild: String = "",
+        rustEngineKind: RustEngineKind? = null,
     ) : this(filePath) {
         this.isolationType = isolationType
         this.skipGameIntegrityCheck = skipGameIntegrityCheck
@@ -169,6 +177,20 @@ class VersionConfig(
         this.touchVibrateKind = touchVibrateKind
         this.rustEngine = rustEngine
         this.nativeModBuild = nativeModBuild
+        this.rustEngineKind = rustEngineKind
+    }
+
+    /**
+     * 实际生效的 Rust 引擎种类：新配置取 rustEngineKind；旧配置仅有
+     * rustEngine=true 时兼容为 Starling；都未设置则为 null（Java 引擎）。
+     */
+    fun effectiveRustEngineKind(): RustEngineKind? =
+        rustEngineKind ?: if (rustEngine) RustEngineKind.STARLING else null
+
+    /** 同时设置 rustEngineKind 与旧布尔字段 rustEngine，保持两字段同步。 */
+    fun setRustEngineKind(kind: RustEngineKind?) {
+        rustEngineKind = kind
+        rustEngine = kind != null
     }
 
     fun copy(): VersionConfig = VersionConfig(
@@ -194,6 +216,7 @@ class VersionConfig(
         touchVibrateKind,
         rustEngine,
         getStringNotNull(nativeModBuild),
+        rustEngineKind,
     )
 
     /**
@@ -220,6 +243,7 @@ class VersionConfig(
                 touchVibrateDuration != other.touchVibrateDuration ||
                 touchVibrateKind != other.touchVibrateKind ||
                 rustEngine != other.rustEngine ||
+                rustEngineKind != other.rustEngineKind ||
                 getStringNotNull(nativeModBuild) != getStringNotNull(other.nativeModBuild)
     }
 

@@ -1,0 +1,98 @@
+package android.zeryth.launcher.game.rustengine
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.zeryth.launcher.game.account.Account
+import android.zeryth.launcher.utils.logging.Logger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private const val TAG = "HorizonEngineLauncher"
+
+/**
+ * Horizon 引擎启动桩（spike）：准备最小启动参数并拉起 libhorizon.so 的 NativeActivity。
+ *
+ * 与 Starling 的 `RustEngineLauncher.prepareAndLaunch` 对应，但本批 spike 有意省略：
+ * 皮肤 staging、原生模组构建应用、launcher-config 修复、native-libs 目录等。
+ * 参数文件写入 `<engineHome>/horizon-args.txt`，每行一个 argv token：
+ * `--game-dir <home>`、`--resources <filesDir>/horizon-resources/26.4.1`，
+ * 有可用 token 的账号时 `--session-file <path>`，否则 `--name <username|Steve>`。
+ */
+object HorizonEngineLauncher {
+
+    /** Intent extra: horizon-args.txt 参数文件路径。 */
+    const val EXTRA_HORIZON_ARGS_FILE = "horizon_args_file"
+
+    /** Intent extra: 游戏目录（共享给 Java/Starling 的版本游戏目录）。 */
+    const val EXTRA_HORIZON_GAME_DIR = "horizon_game_dir"
+
+    /** Intent extra: Horizon 私有 home 目录（预留给后续 JNI 使用）。 */
+    const val EXTRA_HORIZON_ENGINE_HOME = "horizon_engine_home"
+
+    /** 清单中声明的 NativeActivity 组件类名（android:name="android.app.NativeActivity"）。 */
+    private const val HORIZON_ACTIVITY_CLASS = "android.app.NativeActivity"
+
+    private const val ARGS_FILE_NAME = "horizon-args.txt"
+
+    /**
+     * Stage files and launch the Horizon engine activity.
+     * @return null on success, otherwise a user-presentable error message.
+     */
+    suspend fun prepareAndLaunch(
+        context: Context,
+        gameHome: File,
+        versionDir: File,
+        versionName: String,
+        vanillaId: String,
+        account: Account?
+    ): String? = withContext(Dispatchers.IO) {
+        if (!RustEngineSupport.supports(RustEngineKind.HORIZON, vanillaId)) {
+            return@withContext "Horizon Engine is not available for Minecraft $vanillaId"
+        }
+        val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull()
+        if (primaryAbi != "arm64-v8a") {
+            return@withContext "Horizon Engine is only available on arm64-v8a devices (detected: ${primaryAbi ?: "unknown"})"
+        }
+        Logger.info(TAG, "Launching Horizon engine (spike)")
+        runCatching {
+            val engineHome = RustEngineLauncher.resolveEngineHome(gameHome, versionDir)
+            RustEngineLauncher.stageVanillaLayout(gameHome, engineHome, versionDir, versionName, vanillaId)
+
+            val privateDir = context.filesDir
+            val resourcesDir = File(File(privateDir, "horizon-resources"), vanillaId).apply { mkdirs() }
+            // 私有 home（prompt 建议的 filesDir/horizon_home；resolveEngineHome 无子目录参数）。
+            val horizonHome = File(privateDir, "horizon_home").apply { mkdirs() }
+
+            // 每行一个 argv token（与 Starling 的 sunrise-args.txt 约定一致）。
+            val args = mutableListOf(
+                "--game-dir", engineHome.absolutePath,
+                "--resources", resourcesDir.absolutePath
+            )
+            val session = RustEngineLauncher.writeSessionFile(privateDir, account)
+            if (session != null) {
+                args += "--session-file"
+                args += session.absolutePath
+            } else {
+                args += "--name"
+                args += account?.username ?: "Steve"
+            }
+            engineHome.mkdirs()
+            val argsFile = File(engineHome, ARGS_FILE_NAME)
+            argsFile.writeText(args.joinToString("\n") + "\n")
+
+            val intent = Intent().apply {
+                setClassName(context.packageName, HORIZON_ACTIVITY_CLASS)
+                putExtra(EXTRA_HORIZON_ARGS_FILE, argsFile.absolutePath)
+                putExtra(EXTRA_HORIZON_GAME_DIR, engineHome.absolutePath)
+                putExtra(EXTRA_HORIZON_ENGINE_HOME, horizonHome.absolutePath)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
+            null
+        }.exceptionOrNull()?.also {
+            Logger.error(TAG, "Failed to launch Horizon engine", it)
+        }?.let { it.message ?: "Failed to launch Horizon Engine" }
+    }
+}

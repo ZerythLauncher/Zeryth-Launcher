@@ -426,6 +426,10 @@
     <string name="download_game_type_rust_engine">Rust Engine</string>
     <string name="download_game_rust_engine_selected">Selected</string>
     <string name="download_game_rust_engine_unavailable">Not available for this version</string>
+    <string name="download_game_rust_engine_starling">Starling</string>
+    <string name="download_game_rust_engine_starling_summary">Rust engine (Minecraft 26.3)</string>
+    <string name="download_game_rust_engine_horizon">Horizon</string>
+    <string name="download_game_rust_engine_horizon_summary">Experimental Rust engine (Minecraft 26.4.1, arm64 only)</string>
     <!-- Subsection label for Alpha versions on the game version selection screen -->
     <string name="download_game_type_old_alpha">Alpha</string>
     <!-- Subsection label for Beta versions on the game version selection screen -->

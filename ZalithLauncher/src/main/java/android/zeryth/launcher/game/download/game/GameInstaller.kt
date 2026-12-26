@@ -50,6 +50,7 @@ import android.zeryth.launcher.game.download.jvm_server.JVMSocketServer
 import android.zeryth.launcher.game.download.jvm_server.JvmService
 import android.zeryth.launcher.game.path.getGameHome
 import android.zeryth.launcher.game.path.getVersionsHome
+import android.zeryth.launcher.game.rustengine.RustEngineKind
 import android.zeryth.launcher.game.version.download.BaseMinecraftDownloader
 import android.zeryth.launcher.game.version.download.MinecraftDownloader
 import android.zeryth.launcher.game.version.installed.VersionConfig
@@ -977,11 +978,13 @@ class GameInstaller(
         )
     }
 
-    /** Persist the Rust Engine selection on the installed version's config. */
+    /** Persist the Rust Engine selection (kind + legacy flag) on the installed version's config. */
     private fun markRustEngine(targetClientDir: File) {
         runCatching {
             val config = VersionConfig.parseConfig(targetClientDir)
-            config.rustEngine = info.rustEngine
+            val kind = info.rustEngineKind
+                ?: if (info.rustEngine) RustEngineKind.STARLING else null
+            config.setRustEngineKind(kind)
             config.save()
         }.onFailure {
             Logger.warning(TAG, "Failed to persist rustEngine flag", it)
