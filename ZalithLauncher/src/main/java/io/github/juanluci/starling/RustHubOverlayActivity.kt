@@ -22,6 +22,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.engine.EngineBridgeHost
 import android.zeryth.launcher.ui.screens.content.versions.RustHubContent
 import android.zeryth.launcher.ui.theme.ZalithLauncherTheme
 import android.zeryth.launcher.ui.toAndroidString
@@ -78,7 +79,7 @@ class RustHubOverlayActivity : ComponentActivity() {
                         gameHome = gameHome,
                         onClose = { finish() },
                         onCustomize = {
-                            StarlingActivity.requestHubEditor()
+                            EngineBridgeHost.active.requestHubEditor()
                             finish()
                         },
                         submitError = {
@@ -108,7 +109,7 @@ class RustHubOverlayActivity : ComponentActivity() {
     override fun onDestroy() {
         // The engine reloads sunrise-touch.json before its next touch frame.
         // (Hub-open flag is cleared engine-side on focus regain.)
-        StarlingActivity.requestTouchReload()
+        EngineBridgeHost.active.requestTouchReload()
         super.onDestroy()
     }
 }

@@ -90,6 +90,8 @@ import android.zeryth.launcher.game.recorder.RecorderSettings
 import android.zeryth.launcher.game.recorder.RecorderStartPhase
 import android.zeryth.launcher.game.recorder.RecordingState
 import android.zeryth.launcher.game.recorder.RustRecorderHost
+import android.zeryth.launcher.game.engine.EngineBridge
+import android.zeryth.launcher.game.engine.EngineBridgeHost
 import android.zeryth.launcher.game.rustengine.RustEngineLauncher
 import android.zeryth.launcher.game.version.installed.VersionConfig
 import android.zeryth.launcher.game.version.installed.getZalithVersionPath
@@ -102,7 +104,7 @@ import java.io.File
 /**
  * Zeryth controls overlay (method B): ZL2's own control layout hosted as an
  * Android view above the game surface in the :game process. Button events go
- * to the engine as held tokens through [StarlingActivity.sendCustomInputState];
+ * to the engine as held tokens through [EngineBridgeHost.active.sendCustomInputState];
  * the engine keeps look gestures and menus (its own touch controls are
  * suppressed while the `zeryth-controls.json` marker exists).
  */
@@ -195,7 +197,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                         },
                         onCustomize = {
                             try {
-                                StarlingActivity.requestHubEditor()
+                                EngineBridgeHost.active.requestHubEditor()
                             } catch (t: Throwable) {
                                 Log.w("ZerythControls", "hub editor failed: ${t.message}")
                             }
@@ -366,7 +368,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
         reloadLayout()
         // The engine re-reads the marker every frame; reload the touch
         // settings so MCPE controls reflect sunrise-touch.json right away.
-        StarlingActivity.requestTouchReload()
+        EngineBridgeHost.active.requestTouchReload()
     }
 
     /** The marker changed outside the hub (launcher settings, hub activity). */
@@ -374,7 +376,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
         if (zerythEnabled != enabledNow) {
             Log.i("ZerythControls", "scheme changed externally: zeryth=$enabledNow")
             updateZerythEnabled(enabledNow)
-            StarlingActivity.requestTouchReload()
+            EngineBridgeHost.active.requestTouchReload()
         }
     }
 
@@ -567,14 +569,14 @@ private fun ZalithControls(
     // (title closed, Playing, not paused, not in a pad menu). It drives the
     // controls layer's IN_GAME/IN_MENU visibility only - the panel itself
     // stays touchable and every non-control touch is replayed to the engine.
-    var playing by remember { mutableStateOf(StarlingActivity.isZerythPlaying()) }
+    var playing by remember { mutableStateOf(EngineBridgeHost.active.isZerythPlaying()) }
     val currentVersionDir by rememberUpdatedState(versionDir)
     val currentOnLayoutChanged by rememberUpdatedState(onLayoutChanged)
     LaunchedEffect(Unit) {
         var ticks = 0
         var lastLayoutStamp: String? = null
         while (true) {
-            playing = StarlingActivity.isZerythPlaying()
+            playing = EngineBridgeHost.active.isZerythPlaying()
             if (ticks % 4 == 0) {
                 Log.i("ZerythControls", "poll playing=$playing")
                 // The marker can change outside this hub (launcher settings,
@@ -605,7 +607,7 @@ private fun ZalithControls(
     // inside the effect's suspend lambda.
     val showBall = GameUiSettings.showMenuBall.state
     LaunchedEffect(showBall) {
-        StarlingActivity.setZerythBallVisible(showBall)
+        EngineBridgeHost.active.setZerythBallVisible(showBall)
     }
     val currentHubOpen by rememberUpdatedState(hubOpen)
     val currentPlaying by rememberUpdatedState(playing)
@@ -631,7 +633,7 @@ private fun ZalithControls(
         }
         fpsHistory = emptyList()
         while (true) {
-            StarlingActivity.getZerythFps()?.let { value ->
+            EngineBridgeHost.active.getZerythFps()?.let { value ->
                 fps = value
                 fpsHistory = (fpsHistory + value).takeLast(15)
             }
@@ -659,7 +661,7 @@ private fun ZalithControls(
                     val width = size.width
                     val height = size.height
                     if (width > 0 && height > 0) {
-                        StarlingActivity.sendTouchEvent(
+                        EngineBridgeHost.active.sendTouchEvent(
                             action,
                             id.value.toInt(),
                             position.x / width,
@@ -683,7 +685,7 @@ private fun ZalithControls(
                             // ZL2 -> MCPE: release the replayed pointers once,
                             // then keep forwarding MCPE touches normally.
                             tracked.forEach { (id, position) ->
-                                forwardAt(id, StarlingActivity.TOUCH_ACTION_UP, position)
+                                forwardAt(id, EngineBridge.TOUCH_ACTION_UP, position)
                             }
                             tracked.clear()
                         }
@@ -696,7 +698,7 @@ private fun ZalithControls(
                                 if (tracked.remove(change.id) != null) {
                                     forwardAt(
                                         change.id,
-                                        StarlingActivity.TOUCH_ACTION_UP,
+                                        EngineBridge.TOUCH_ACTION_UP,
                                         change.position
                                     )
                                 }
@@ -718,7 +720,7 @@ private fun ZalithControls(
                                     tracked[change.id] = change.position
                                     forwardAt(
                                         change.id,
-                                        StarlingActivity.TOUCH_ACTION_DOWN,
+                                        EngineBridge.TOUCH_ACTION_DOWN,
                                         change.position
                                     )
                                 } else if (currentPlaying && currentZerythEnabled
@@ -767,7 +769,7 @@ private fun ZalithControls(
                             if (!change.pressed) {
                                 forwardAt(
                                     change.id,
-                                    StarlingActivity.TOUCH_ACTION_UP,
+                                    EngineBridge.TOUCH_ACTION_UP,
                                     change.position
                                 )
                                 tracked.remove(change.id)
@@ -777,7 +779,7 @@ private fun ZalithControls(
                             if (change.positionChanged()) {
                                 forwardAt(
                                     change.id,
-                                    StarlingActivity.TOUCH_ACTION_MOVE,
+                                    EngineBridge.TOUCH_ACTION_MOVE,
                                     change.position
                                 )
                             }
@@ -1089,7 +1091,7 @@ private fun MouseControlLayout(
         val width = screenSize.width
         val height = screenSize.height
         if (width <= 0 || height <= 0) return
-        StarlingActivity.sendTouchEvent(
+        EngineBridgeHost.active.sendTouchEvent(
             action,
             CURSOR_TOUCH_ID,
             position.x / width,
@@ -1103,8 +1105,8 @@ private fun MouseControlLayout(
         val width = screenSize.width
         val height = screenSize.height
         if (width <= 0 || height <= 0) return
-        StarlingActivity.sendTouchEvent(
-            StarlingActivity.TOUCH_ACTION_CURSOR_MOVE,
+        EngineBridgeHost.active.sendTouchEvent(
+            EngineBridge.TOUCH_ACTION_CURSOR_MOVE,
             0,
             position.x / width,
             position.y / height
@@ -1113,7 +1115,7 @@ private fun MouseControlLayout(
 
     fun endCursorDrag() {
         if (cursorDragging.value) {
-            sendCursor(StarlingActivity.TOUCH_ACTION_UP, lastCursor.value)
+            sendCursor(EngineBridge.TOUCH_ACTION_UP, lastCursor.value)
         }
         cursorDragging.value = false
     }
@@ -1135,12 +1137,12 @@ private fun MouseControlLayout(
             else -> null
         } ?: return
         heldToken.value = token
-        StarlingActivity.sendCustomInputState(token, true)
+        EngineBridgeHost.active.sendCustomInputState(token, true)
     }
 
     fun releaseToken() {
         heldToken.value?.let {
-            StarlingActivity.sendCustomInputState(it, false)
+            EngineBridgeHost.active.sendCustomInputState(it, false)
             heldToken.value = null
         }
     }
@@ -1163,7 +1165,7 @@ private fun MouseControlLayout(
             val width = screenSize.width.toFloat()
             val height = screenSize.height.toFloat()
             if (width > 0f && height > 0f) {
-                StarlingActivity.sendTouchLook(
+                EngineBridgeHost.active.sendTouchLook(
                     delta.x * capturedSpeedFactor / width,
                     delta.y * capturedSpeedFactor / height
                 )
@@ -1175,8 +1177,8 @@ private fun MouseControlLayout(
             if (ControlSettings.gestureControl.flow.value &&
                 tapAction == LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_RIGHT.toInt()
             ) {
-                StarlingActivity.sendCustomInputState("key.mouse.right", true)
-                StarlingActivity.sendCustomInputState("key.mouse.right", false)
+                EngineBridgeHost.active.sendCustomInputState("key.mouse.right", true)
+                EngineBridgeHost.active.sendCustomInputState("key.mouse.right", false)
             }
         },
         onCapturedLongPress = { holdToken(longPressAction) },
@@ -1236,10 +1238,10 @@ private fun sendSyntheticTap(position: Offset, screenSize: IntSize) {
     if (width <= 0 || height <= 0) return
     val x = position.x / width
     val y = position.y / height
-    StarlingActivity.sendTouchEvent(StarlingActivity.TOUCH_ACTION_DOWN, TAP_TOUCH_ID, x, y)
+    EngineBridgeHost.active.sendTouchEvent(EngineBridge.TOUCH_ACTION_DOWN, TAP_TOUCH_ID, x, y)
     tapReleaseHandler.removeCallbacksAndMessages(null)
     tapReleaseHandler.postDelayed({
-        StarlingActivity.sendTouchEvent(StarlingActivity.TOUCH_ACTION_UP, TAP_TOUCH_ID, x, y)
+        EngineBridgeHost.active.sendTouchEvent(EngineBridge.TOUCH_ACTION_UP, TAP_TOUCH_ID, x, y)
     }, 50L)
 }
 
@@ -1250,14 +1252,14 @@ private fun sendMouseButton(button: Int, pressed: Boolean) {
         2 -> "key.mouse.middle"
         else -> return
     }
-    StarlingActivity.sendCustomInputState(token, pressed)
+    EngineBridgeHost.active.sendCustomInputState(token, pressed)
 }
 
 private fun sendScroll(scroll: Offset) {
     if (scroll.y == 0f) return
     val token = if (scroll.y < 0f) "mouse.scroll.up" else "mouse.scroll.down"
     repeat(kotlin.math.abs(scroll.y).toInt().coerceIn(1, 4)) {
-        StarlingActivity.sendCustomInput(token)
+        EngineBridgeHost.active.sendCustomInput(token)
     }
 }
 
@@ -1268,21 +1270,21 @@ private fun dispatchControlEvent(event: ClickEvent, pressed: Boolean, onToggleGu
     // name first, whatever the event type says, so mouse buttons reach the
     // engine's android_custom_mouse path.
     glfwToken(event.key)?.let { token ->
-        StarlingActivity.sendCustomInputState(token, pressed)
+        EngineBridgeHost.active.sendCustomInputState(token, pressed)
         return
     }
     when (event.type) {
         ClickEvent.Type.LauncherEvent -> when (event.key) {
             "launcher.event.switch_menu" ->
-                StarlingActivity.sendCustomInputState("key.keyboard.escape", pressed)
+                EngineBridgeHost.active.sendCustomInputState("key.keyboard.escape", pressed)
 
             "launcher.event.scroll_up", "launcher.event.scroll_up.single" ->
-                if (pressed) StarlingActivity.sendCustomInput("mouse.scroll.up")
+                if (pressed) EngineBridgeHost.active.sendCustomInput("mouse.scroll.up")
 
             "launcher.event.scroll_down", "launcher.event.scroll_down.single" ->
-                if (pressed) StarlingActivity.sendCustomInput("mouse.scroll.down")
+                if (pressed) EngineBridgeHost.active.sendCustomInput("mouse.scroll.down")
 
-            LAUNCHER_EVENT_SWITCH_IME -> if (pressed) StarlingActivity.toggleSoftKeyboard()
+            LAUNCHER_EVENT_SWITCH_IME -> if (pressed) EngineBridgeHost.active.toggleSoftKeyboard()
 
             LAUNCHER_EVENT_TOGGLE_GUI -> if (pressed) onToggleGui()
 

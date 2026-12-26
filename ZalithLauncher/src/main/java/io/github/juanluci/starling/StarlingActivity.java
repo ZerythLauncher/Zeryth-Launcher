@@ -1,6 +1,8 @@
 package io.github.juanluci.starling;
 
 import android.zeryth.launcher.R;
+import android.zeryth.launcher.game.engine.EngineBridgeHost;
+import android.zeryth.launcher.game.engine.StarlingBridge;
 import android.zeryth.launcher.game.recorder.RecorderPendingStart;
 import android.zeryth.launcher.game.recorder.RustRecorderHost;
 
@@ -390,6 +392,8 @@ public class StarlingActivity extends NativeActivity {
         onStorage(sharedFolder(this));
         super.onCreate(savedInstanceState);
         currentInstance = new java.lang.ref.WeakReference<>(this);
+        // Zeryth C3: the shared overlay/hub/recorder bridge talks to Starling in this process.
+        EngineBridgeHost.INSTANCE.setActive(StarlingBridge.INSTANCE);
         displayPreferences = new DisplayPreferences(this);
         // Made here, on the UI thread: the game reads and writes it from its own.
         clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);

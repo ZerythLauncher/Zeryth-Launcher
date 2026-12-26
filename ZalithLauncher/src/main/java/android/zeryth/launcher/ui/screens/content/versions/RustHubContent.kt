@@ -79,7 +79,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import android.os.Build
 import android.zeryth.launcher.R
-import io.github.juanluci.starling.StarlingActivity
+import android.zeryth.launcher.game.engine.EngineBridgeHost
 import android.zeryth.launcher.game.recorder.GameRecorder
 import android.zeryth.launcher.game.recorder.RecorderAudioMode
 import android.zeryth.launcher.game.recorder.RecorderSettings
@@ -182,7 +182,7 @@ fun RustHubContent(
             // The engine reloads sunrise-touch.json from this flag: apply the
             // change live (mode, sensitivities, layout) instead of waiting
             // for a restart or the engine's own settings screen.
-            StarlingActivity.requestTouchReload()
+            EngineBridgeHost.active.requestTouchReload()
         }
     }
 
@@ -342,31 +342,31 @@ fun RustHubContent(
                                     color = menuItemColor,
                                     contentColor = menuItemContentColor,
                                     text = "F1",
-                                    onClick = { StarlingActivity.sendCustomInput("key.keyboard.f1") }
+                                    onClick = { EngineBridgeHost.active.sendCustomInput("key.keyboard.f1") }
                                 )
                                 MenuTextButton(
                                     color = menuItemColor,
                                     contentColor = menuItemContentColor,
                                     text = "F3",
-                                    onClick = { StarlingActivity.sendCustomInput("key.keyboard.f3") }
+                                    onClick = { EngineBridgeHost.active.sendCustomInput("key.keyboard.f3") }
                                 )
                                 MenuTextButton(
                                     color = menuItemColor,
                                     contentColor = menuItemContentColor,
                                     text = "F5",
-                                    onClick = { StarlingActivity.sendCustomInput("key.keyboard.f5") }
+                                    onClick = { EngineBridgeHost.active.sendCustomInput("key.keyboard.f5") }
                                 )
                                 MenuTextButton(
                                     color = menuItemColor,
                                     contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_quick_keys) + " · Inv",
-                                    onClick = { StarlingActivity.sendCustomInput("action:key.inventory") }
+                                    onClick = { EngineBridgeHost.active.sendCustomInput("action:key.inventory") }
                                 )
                                 MenuTextButton(
                                     color = menuItemColor,
                                     contentColor = menuItemContentColor,
                                     text = stringResource(R.string.rust_hub_quick_keys) + " · Chat",
-                                    onClick = { StarlingActivity.sendCustomInput("action:key.chat") }
+                                    onClick = { EngineBridgeHost.active.sendCustomInput("action:key.chat") }
                                 )
                                 HubPresetsSection(
                                     gameHome = gameHome,
@@ -1088,7 +1088,7 @@ fun RustHubContent(
                                 modifier = Modifier.padding(end = 6.dp, bottom = 6.dp),
                                 onClick = {
                                     showCustomPicker = false
-                                    StarlingActivity.sendCustomInput(token)
+                                    EngineBridgeHost.active.sendCustomInput(token)
                                     onClose()
                                 }
                             ) {
@@ -1107,7 +1107,7 @@ fun RustHubContent(
                                 modifier = Modifier.padding(end = 6.dp, bottom = 6.dp),
                                 onClick = {
                                     showCustomPicker = false
-                                    StarlingActivity.sendCustomInput(token)
+                                    EngineBridgeHost.active.sendCustomInput(token)
                                     onClose()
                                 }
                             ) {

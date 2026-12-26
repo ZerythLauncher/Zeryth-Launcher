@@ -33,6 +33,7 @@ import android.util.Log
 import android.widget.Toast
 import android.zeryth.launcher.ui.activities.EXTRA_OPEN_RECORDINGS
 import android.zeryth.launcher.ui.activities.MainActivity
+import android.zeryth.launcher.game.engine.EngineBridgeHost
 import io.github.juanluci.starling.StarlingActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -238,7 +239,7 @@ object RustRecorderHost {
         // (patch_starling_display_name.py: game_client.rs), so the host only
         // ever asserts true during the start flow and never clears it here.
         if (_phase.value != RecorderStartPhase.Idle) {
-            StarlingActivity.setZerythHubOpen(true)
+            EngineBridgeHost.active.setZerythHubOpen(true)
         }
     }
 
@@ -264,7 +265,7 @@ object RustRecorderHost {
     fun onHostDestroy(pending: RecorderPendingStart) {
         if (pending.action == RecorderPendingStart.Action.WAITING_CONSENT) {
             // The consent activity may never return to a destroyed host.
-            StarlingActivity.setZerythHubOpen(pending.hubWasOpen)
+            EngineBridgeHost.active.setZerythHubOpen(pending.hubWasOpen)
         }
         removeCountdownCallbacks()
         pending.reset()
@@ -419,7 +420,7 @@ object RustRecorderHost {
         // focus-loss pause for the round-trip.  The engine clears the flag
         // atomically on Focused(true), so Java only ever asserts true here
         // and does not clear it in onPermissionsResult.
-        StarlingActivity.setZerythHubOpen(true)
+        EngineBridgeHost.active.setZerythHubOpen(true)
         activity.requestPermissions(pending.requestedPermissions, REQUEST_RECORDER_PERMISSIONS)
     }
 
@@ -447,10 +448,10 @@ object RustRecorderHost {
             return
         }
         pending.action = RecorderPendingStart.Action.WAITING_CONSENT
-        pending.hubWasOpen = StarlingActivity.isZerythHubOpen()
+        pending.hubWasOpen = EngineBridgeHost.active.isZerythHubOpen()
         // The consent activity pauses the game; keep the engine from treating
         // that as a real focus loss while the dialog is up.
-        StarlingActivity.setZerythHubOpen(true)
+        EngineBridgeHost.active.setZerythHubOpen(true)
         _phase.value = RecorderStartPhase.Consent
         try {
             activity.startActivityForResult(
@@ -458,7 +459,7 @@ object RustRecorderHost {
                 REQUEST_MEDIA_PROJECTION
             )
         } catch (t: Throwable) {
-            StarlingActivity.setZerythHubOpen(pending.hubWasOpen)
+            EngineBridgeHost.active.setZerythHubOpen(pending.hubWasOpen)
             pending.reset()
             _phase.value = RecorderStartPhase.Idle
             Log.e(TAG, "Could not ask for screen capture consent", t)

@@ -19,22 +19,75 @@
 package android.zeryth.launcher.engine
 
 import android.app.NativeActivity
+import android.content.Context
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.zeryth.launcher.game.engine.EngineBridgeHost
+import android.zeryth.launcher.game.engine.HorizonBridge
+import android.zeryth.launcher.game.engine.StarlingBridge
 
 /**
- * Horizon 引擎（libhorizon.so）的 NativeActivity 壳：只做沉浸式全屏，
- * 与 StarlingActivity 的做法保持一致（系统栏隐藏、滑动临时显示、
- * 内容延伸到屏幕缺口区域），不含任何游戏/JNI 逻辑。
+ * Horizon 引擎（libhorizon.so）的 NativeActivity 壳：只做沉浸式全屏（与
+ * StarlingActivity 的做法保持一致）以及 Zeryth 输入桥的 JNI natives（C3）。
+ * 不含游戏逻辑；libhorizon.so 由清单的 android.app.lib_name 元数据在
+ * onCreate 之前 dlopen，因此外部函数在 onCreate 之后调用时已经可解析。
  */
 class HorizonActivity : NativeActivity() {
 
+    /** 覆盖层 IME 按钮请求的软键盘状态（与 StarlingActivity 的 softKeyboardWanted 等价）。 */
+    @Volatile
+    private var softKeyboardWanted = false
+
+    /** IME 在窗口中的高度（API 30+ insets，0 表示隐藏）。 */
+    @Volatile
+    private var imeHeight = 0
+
+    /** 没有引擎文本框时的隐藏 1x1 输入锚点（等价 Starling 的 keyboard-only TextMirror）。 */
+    private var imeAnchor: EditText? = null
+
+    // --- Zeryth C3: JNI natives for EngineBridge (instance methods) ---------
+
+    /** 回放一个合成的触摸指针事件（x/y 为可绘制表面的 0..1 比例）。 */
+    external fun nativeSendTouchEvent(action: Int, pointer: Int, x: Float, y: Float)
+
+    /** 覆盖层的视角拖拽增量（同样为表面比例）。 */
+    external fun nativeSendTouchLook(dx: Float, dy: Float)
+
+    /** 一次性自定义输入 token（点击）。 */
+    external fun nativeSendCustomInput(token: String)
+
+    /** 按住/松开一个 token（ZL2 控件）。 */
+    external fun nativeSendCustomInputState(token: String, down: Boolean)
+
+    /** 引擎是否处于纯游戏状态（无菜单覆盖）。 */
+    external fun nativeZerythPlaying(): Boolean
+
+    /** 引擎滚动窗口 FPS。 */
+    external fun nativeGetZerythFps(): Int
+
+    /** ZL2 悬浮球显示时隐藏引擎自己的 H 按钮（C4 使用）。 */
+    external fun nativeSetZerythBallVisible(visible: Boolean)
+
+    /** 请求引擎重新读取 horizon-touch.json。 */
+    external fun nativeRequestTouchReload()
+
+    /** 请求引擎打开触控布局编辑器（Horizon 暂无编辑器，C5；保留桥接语义）。 */
+    external fun nativeRequestHubEditor()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Zeryth C3: the shared overlay/hub/recorder code talks to the engine
+        // through this bridge; this process is Horizon.
+        EngineBridgeHost.active = HorizonBridge(this)
         // As games do: keep the screen on while Horizon is in front.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -49,8 +102,11 @@ class HorizonActivity : NativeActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
             // If the bars come back (gesture swipe, a transient system dialog),
-            // hide them again as soon as the insets say they are visible.
+            // hide them again as soon as the insets say they are visible. Also
+            // mirror StarlingActivity's IME height tracking for toggleSoftKeyboard.
             window.decorView.setOnApplyWindowInsetsListener { view, insets ->
+                imeHeight = insets.getInsets(WindowInsets.Type.ime()).bottom
+                softKeyboardWanted = imeHeight > 0
                 if (insets.isVisible(WindowInsets.Type.navigationBars()) ||
                     insets.isVisible(WindowInsets.Type.statusBars())
                 ) {
@@ -67,6 +123,52 @@ class HorizonActivity : NativeActivity() {
         if (hasFocus) {
             hideSystemBars()
         }
+    }
+
+    override fun onDestroy() {
+        // Do not leave a destroyed activity behind in the shared bridge.
+        if (EngineBridgeHost.active is HorizonBridge) {
+            EngineBridgeHost.active = StarlingBridge
+        }
+        super.onDestroy()
+    }
+
+    /**
+     * The controls overlay's IME button (mirrors StarlingActivity.toggleSoftKeyboard):
+     * hides the keyboard when it is wanted/visible, otherwise shows a
+     * keyboard-only anchor (no engine text field is wired yet, so edits never
+     * reach the engine, as Starling's keyboard-only mirror).
+     */
+    fun toggleSoftKeyboard() {
+        runOnUiThread { toggleSoftKeyboardOnUi() }
+    }
+
+    private fun toggleSoftKeyboardOnUi() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        if (softKeyboardWanted || imeHeight > 0) {
+            Log.i("ZerythControls", "toggleSoftKeyboard: hide")
+            imm?.hideSoftInputFromWindow(window.decorView.windowToken, 0)
+            softKeyboardWanted = false
+            return
+        }
+        Log.i("ZerythControls", "toggleSoftKeyboard: show keyboard-only=true")
+        var anchor = imeAnchor
+        if (anchor == null) {
+            anchor = EditText(this).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+                setTextColor(Color.TRANSPARENT)
+                setHighlightColor(Color.TRANSPARENT)
+                isCursorVisible = false
+                isSingleLine = true
+                isFocusable = true
+                isFocusableInTouchMode = true
+            }
+            imeAnchor = anchor
+            addContentView(anchor, ViewGroup.LayoutParams(1, 1))
+        }
+        anchor.requestFocus()
+        imm?.showSoftInput(anchor, InputMethodManager.SHOW_IMPLICIT)
+        softKeyboardWanted = true
     }
 
     @Suppress("DEPRECATION")
