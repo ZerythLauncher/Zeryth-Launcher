@@ -66,8 +66,11 @@ object HorizonEngineLauncher {
             val horizonHome = File(privateDir, "horizon_home").apply { mkdirs() }
 
             // 每行一个 argv token（与 Starling 的 sunrise-args.txt 约定一致）。
+            // --home：日志/崩溃报告目录（Horizon 的 Launch API 默认取
+            // HORIZON_HOME 或平台数据目录，Android 上不可靠，必须显式传入）。
             val args = mutableListOf(
                 "--game-dir", engineHome.absolutePath,
+                "--home", horizonHome.absolutePath,
                 "--resources", resourcesDir.absolutePath
             )
             val session = RustEngineLauncher.writeSessionFile(privateDir, account)
@@ -78,9 +81,13 @@ object HorizonEngineLauncher {
                 args += "--name"
                 args += account?.username ?: "Steve"
             }
+            val argsText = args.joinToString("\n") + "\n"
             engineHome.mkdirs()
             val argsFile = File(engineHome, ARGS_FILE_NAME)
-            argsFile.writeText(args.joinToString("\n") + "\n")
+            argsFile.writeText(argsText)
+            // 私有副本：libhorizon 的 android_main 无法安全读 intent extra
+            // （horizon-client 禁用 unsafe），按 filesDir 回退路径读取。
+            File(privateDir, ARGS_FILE_NAME).writeText(argsText)
 
             val intent = Intent().apply {
                 setClassName(context.packageName, HORIZON_ACTIVITY_CLASS)
