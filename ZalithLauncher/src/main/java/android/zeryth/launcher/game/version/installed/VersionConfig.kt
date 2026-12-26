@@ -120,8 +120,11 @@ class VersionConfig(
     /**
      * Rust 引擎种类（Starling/Horizon）；null 时以 rustEngine 布尔值兼容旧配置
      * （rustEngine=true 视为 Starling）。写入时两者保持同步（setRustEngineKind）。
+     * @JvmField：不生成 get/set 访问器，让下面的 setRustEngineKind(kind) 辅助函数
+     * 使用该 JVM 签名（Gson 直接读写字段，无需访问器）。
      */
     @SerializedName("rustEngineKind")
+    @JvmField
     var rustEngineKind: RustEngineKind? = null
     /**
      * 本实例选择的 Rust 引擎原生模组构建键（files/native/<key>）；
