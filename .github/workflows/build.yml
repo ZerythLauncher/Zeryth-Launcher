@@ -30,8 +30,284 @@ on:
         required: false
 
 jobs:
+  # Horizon engine spike (batch 1 of 2): build libhorizon.so (arm64-v8a) from a
+  # pinned horizon-rust/horizon checkout with the small NativeActivity shim in
+  # .github/scripts/patch_horizon_android.py. LGPL-3.0-or-later: Horizon's source
+  # at the pin below plus that patch script are the corresponding source for
+  # the libhorizon.so shipped in the APK; keep both available (source offer).
+  # Spike status: arm64 only, no mod-host/wasm mod loading; replace once
+  # Horizon ships its own Android build or the full integration lands.
+  engine-libs-horizon:
+    if: github.event_name != 'pull_request'
+    name: Horizon engine libs (arm64 spike)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Checkout Horizon engine source (pinned f9633b47, horizon-rust/horizon)
+        uses: actions/checkout@v4
+        with:
+          repository: horizon-rust/horizon
+          ref: f9633b47a8d4066fca9b6a19e5ae49fc0c54a391
+          path: horizon-src
+          persist-credentials: false
+
+      - name: Install cargo-ndk
+        run: |
+          version="4.1.2"
+          curl -sL "https://github.com/bbqsrc/cargo-ndk/releases/download/v${version}/cargo-ndk-x86_64-unknown-linux-gnu-v${version}.tgz" |
+            tar xz -C "$HOME/.cargo/bin" --strip-components=1
+          chmod +x "$HOME/.cargo/bin"/cargo-ndk*
+          cargo ndk --version
+
+      - name: Install pinned Android NDK for Horizon (28.2.13676358)
+        run: |
+          if [ ! -d "$ANDROID_HOME/ndk/28.2.13676358" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          fi
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      # Horizon's own Android check pins rustc via tools/ci/rust-version (1.99.1,
+      # same as Starling's pin). Fail loudly if the pin moves under us.
+      - name: Check Horizon toolchain pin (tools/ci/rust-version)
+        run: |
+          version=$(cat horizon-src/tools/ci/rust-version)
+          echo "Horizon tools/ci/rust-version: $version"
+          if [ "$version" != "1.99.1" ]; then
+            echo "::error::Horizon tools/ci/rust-version is '$version', expected 1.99.1 (update dtolnay/rust-toolchain pin)"
+            exit 1
+          fi
+
+      - name: Setup pinned Rust toolchain for Horizon engine (1.99.1)
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install sccache for Rust builds
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Enable sccache GitHub backend
+        run: |
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+
+      - name: Cache Horizon Rust target
+        uses: actions/cache@v4
+        with:
+          path: horizon-src/target
+          key: horizon-f9633b47-arm64-v2
+          restore-keys: |
+            horizon-f9633b47-arm64-
+
+      - name: Make room for the Horizon build
+        run: |
+          sudo swapoff -a || true
+          where=/mnt; size=20G
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP; size=10G; fi
+          sudo fallocate -l "$size" "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          free -h
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+
+      - name: Patch Horizon for Android NativeActivity (Zeryth spike shim)
+        run: python3 .github/scripts/patch_horizon_android.py horizon-src
+
+      # H4: the cdylib is horizon-game (full game composition: give_menu_look +
+      # horizon_mod_host::main_with + entry::prepare/start). --no-default-
+      # features drops audio/controllers/horizon-extras (gilrs/sdl3/ALSA are
+      # desktop-only; horizon-game's default features are exactly those plus
+      # horizon-client/client-lib-default), matching upstream's
+      # android-arm64.yml --no-default-features feature set.
+      - name: Build libhorizon.so for arm64-v8a (release, spike)
+        working-directory: horizon-src
+        env:
+          RUSTC_BOOTSTRAP: "1"
+          RUSTFLAGS: "-Zthreads=8 -C link-arg=-Wl,-z,max-page-size=16384"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -euo pipefail
+          cargo ndk --version
+          cargo ndk -t arm64-v8a --platform 26 build --lib --locked --release --no-default-features -p horizon-game
+          sccache --show-stats || true
+
+      # Unstripped libhorizon.so (same build as the shipped one) for offline
+      # symbolication of native crash PCs with addr2line/llvm-symbolizer.
+      - name: Upload unstripped libhorizon.so (symbols for crash PCs)
+        uses: actions/upload-artifact@v7
+        with:
+          name: horizon-unstripped-arm64
+          path: horizon-src/target/aarch64-linux-android/release/libhorizon.so
+          if-no-files-found: error
+
+      - name: Collect libhorizon.so (arm64-v8a)
+        run: |
+          set -euo pipefail
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          OUT="$PWD/horizon-build/arm64-v8a"
+          mkdir -p "$OUT"
+          built="horizon-src/target/aarch64-linux-android/release/libhorizon.so"
+          test -f "$built" || { echo "::error::missing $built"; exit 1; }
+          "$NDK_BIN/llvm-strip" --strip-unneeded -o "$OUT/libhorizon.so" "$built"
+          # collect_engine_dylibs.py fails when no non-system DT_NEEDED exists
+          # (Starling's prefer-dynamic layout). libhorizon.so is one statically
+          # linked cdylib, so run the collector only when needed.
+          needed=$("$NDK_BIN/llvm-readelf" -d "$built" |
+            sed -n 's/.*(NEEDED).*Shared library: \[\(.*\)\]/\1/p' |
+            grep -vE '^(libc|libm|libdl|liblog|libandroid|libaaudio|libOpenSLES|libz|libEGL|libGLESv1_CM|libGLESv2|libGLESv3|libvulkan|libjnigraphics|libnativewindow|libc\+\+_shared|libsync|libamidi)\.so$' || true)
+          if [ -n "$needed" ]; then
+            echo "non-system DT_NEEDED: $needed"
+            python3 .github/scripts/collect_engine_dylibs.py "$built" "$OUT" "$NDK_BIN"
+          else
+            echo "libhorizon.so DT_NEEDED closure is system-only; no extra dylibs to collect"
+          fi
+          echo "=== horizon libs ==="
+          ls -lh "$OUT"
+          echo "=== readelf -d libhorizon.so (head -30) ==="
+          "$NDK_BIN/llvm-readelf" -d "$OUT/libhorizon.so" | head -30
+          echo "=== readelf -S (init_array) ==="
+          "$NDK_BIN/llvm-readelf" -S "$OUT/libhorizon.so" | grep -i init_array
+          echo "=== dyn-syms exports ==="
+          "$NDK_BIN/llvm-readelf" --dyn-syms "$OUT/libhorizon.so" | grep -E "android_main|JNI_OnLoad"
+
+      - name: Upload Horizon engine libs (arm64)
+        uses: actions/upload-artifact@v7
+        with:
+          name: horizon-libs-arm64
+          path: horizon-build/arm64-v8a
+          if-no-files-found: error
+
+      # Prepared Horizon resources (H3): horizon-prepare --prepare from Mojang's
+      # pinned 26.4.1 inputs (research-lock.json: manifest 2e78ccd2, client
+      # c51ee711, server 20079a47, java_major 25). Libraries and the non-sound
+      # asset objects are cached; sounds (~380MB) stay out (optional, silent).
+      - name: Set up JDK 25 for horizon-prepare exporters
+        uses: actions/setup-java@v6
+        with:
+          distribution: "temurin"
+          java-version: "25"
+
+      - name: Cache Horizon prepare inputs (libraries + assets)
+        id: prepare-input-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            horizon-prepare-cache/libraries
+            horizon-prepare-cache/assets
+          key: horizon-prepare-inputs-26.4.1-2e78ccd2-0ce67b61-${{ hashFiles('.github/workflows/build.yml') }}
+
+      - name: Download Horizon prepare inputs (version JSON, jars, libraries, non-sound assets)
+        run: |
+          set -euo pipefail
+          MC="$RUNNER_TEMP/horizon-mc"
+          BASE="$PWD/horizon-prepare-cache"
+          mkdir -p "$MC" "$BASE/libraries" "$BASE/assets/indexes" "$BASE/assets/objects"
+          # Version JSON URL from Mojang's manifest; pin the JSON's SHA-1.
+          curl -fsSL --retry 3 https://launchermeta.mojang.com/mc/game/version_manifest_v2.json -o "$MC/version_manifest.json"
+          url=$(jq -r '.versions[] | select(.id == "26.4.1") | .url' "$MC/version_manifest.json" | head -1)
+          test -n "$url" -a "$url" != "null"
+          curl -fsSL --retry 3 "$url" -o "$MC/26.4.1.json"
+          manifest_sha1=$(sha1sum "$MC/26.4.1.json" | cut -d' ' -f1)
+          test "$manifest_sha1" = "2e78ccd27d8b41f8450ba452a9d47689ee544578" || { echo "::error::26.4.1.json sha1 $manifest_sha1 != research-lock.json pin"; exit 1; }
+          client_url=$(jq -r '.downloads.client.url' "$MC/26.4.1.json")
+          client_sha1=$(jq -r '.downloads.client.sha1' "$MC/26.4.1.json")
+          server_url=$(jq -r '.downloads.server.url' "$MC/26.4.1.json")
+          server_sha1=$(jq -r '.downloads.server.sha1' "$MC/26.4.1.json")
+          test "$client_sha1" = "c51ee711a01fe08367403248f57ab6be85b372ac" || { echo "::error::client sha1 $client_sha1 != research-lock.json pin"; exit 1; }
+          test "$server_sha1" = "20079a472e74225dc17f924ae69eb7710b372f58" || { echo "::error::server sha1 $server_sha1 != research-lock.json pin"; exit 1; }
+          curl -fsSL --retry 3 "$client_url" -o "$MC/client.jar"
+          test "$(sha1sum "$MC/client.jar" | cut -d' ' -f1)" = "$client_sha1" || { echo "::error::client.jar sha1 mismatch"; exit 1; }
+          curl -fsSL --retry 3 "$server_url" -o "$MC/server.jar"
+          test "$(sha1sum "$MC/server.jar" | cut -d' ' -f1)" = "$server_sha1" || { echo "::error::server.jar sha1 mismatch"; exit 1; }
+          echo "HORIZON_MC_INPUTS=$MC" >> "$GITHUB_ENV"
+          if [ "${{ steps.prepare-input-cache.outputs.cache-hit }}" = "true" ]; then
+            echo "prepare inputs cache hit"
+            exit 0
+          fi
+          export BASE
+          # Libraries: every artifact in the pinned version JSON at its Maven path, sha1-checked.
+          jq -r '.libraries[] | .downloads.artifact | select(. != null) | [.path, .url, .sha1] | @tsv' "$MC/26.4.1.json" > "$RUNNER_TEMP/libs.tsv"
+          echo "libraries: $(wc -l < "$RUNNER_TEMP/libs.tsv")"
+          xargs -P 8 -n 3 bash -c '
+            path="$0"; url="$1"; sha="$2"
+            out="$BASE/libraries/$path"
+            if [ -f "$out" ] && [ "$(sha1sum "$out" | cut -d" " -f1)" = "$sha" ]; then exit 0; fi
+            mkdir -p "$(dirname "$out")"
+            curl -fsSL --retry 3 --retry-delay 2 "$url" -o "$out.tmp"
+            got=$(sha1sum "$out.tmp" | cut -d" " -f1)
+            if [ "$got" != "$sha" ]; then echo "sha1 mismatch $out: $got != $sha" >&2; exit 1; fi
+            mv "$out.tmp" "$out"
+          ' < "$RUNNER_TEMP/libs.tsv"
+          # Assets: index + every non-sound object (sounds are ~380MB and optional).
+          idx_url=$(jq -r '.assetIndex.url' "$MC/26.4.1.json")
+          idx_sha=$(jq -r '.assetIndex.sha1' "$MC/26.4.1.json")
+          idx_id=$(jq -r '.assetIndex.id' "$MC/26.4.1.json")
+          curl -fsSL --retry 3 "$idx_url" -o "$BASE/assets/indexes/$idx_id.json"
+          test "$(sha1sum "$BASE/assets/indexes/$idx_id.json" | cut -d' ' -f1)" = "$idx_sha" || { echo "::error::asset index sha1 mismatch"; exit 1; }
+          jq -r '.objects | to_entries[] | select(.key != "minecraft/sounds.json" and (.key | startswith("minecraft/sounds/") | not)) | [.value.hash, .value.size] | @tsv' "$BASE/assets/indexes/$idx_id.json" > "$RUNNER_TEMP/objects.tsv"
+          echo "asset objects (non-sound): $(wc -l < "$RUNNER_TEMP/objects.tsv")"
+          xargs -P 8 -n 2 bash -c '
+            hash="$0"; size="$1"
+            out="$BASE/assets/objects/${hash:0:2}/$hash"
+            if [ -f "$out" ] && [ "$(stat -c %s "$out")" = "$size" ] && [ "$(sha1sum "$out" | cut -d" " -f1)" = "$hash" ]; then exit 0; fi
+            mkdir -p "$(dirname "$out")"
+            curl -fsSL --retry 3 --retry-delay 2 "https://resources.download.minecraft.net/${hash:0:2}/$hash" -o "$out.tmp"
+            got=$(sha1sum "$out.tmp" | cut -d" " -f1)
+            if [ "$got" != "$hash" ]; then echo "sha1 mismatch $out: $got != $hash" >&2; exit 1; fi
+            mv "$out.tmp" "$out"
+          ' < "$RUNNER_TEMP/objects.tsv"
+          du -sh "$BASE/libraries" "$BASE/assets"
+
+      - name: Prepare Horizon resources for 26.4.1 (horizon-prepare)
+        run: |
+          set -euo pipefail
+          MC="$HORIZON_MC_INPUTS"
+          BASE="$PWD/horizon-prepare-cache"
+          OUT="$PWD/horizon-prepared/26.4.1"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          cd horizon-src
+          cargo run --release --locked -p horizon-prepare -- \
+            --prepare \
+            --root . \
+            --version-json "$MC/26.4.1.json" \
+            --client-jar "$MC/client.jar" \
+            --server-jar "$MC/server.jar" \
+            --libraries-dir "$BASE/libraries" \
+            --assets-dir "$BASE/assets" \
+            --output "$OUT" 2>&1 | tee /tmp/horizon-prepare.log
+          test -f "$OUT/horizon-resources.json"
+
+      - name: Measure prepared Horizon resources
+        run: |
+          set -euo pipefail
+          OUT="$PWD/horizon-prepared/26.4.1"
+          echo "prepared top-level:"
+          find "$OUT" -maxdepth 1 -mindepth 1 | sort
+          echo "files: $(find "$OUT" -type f | wc -l)"
+          du -sh "$OUT"
+          du -sh "$OUT"/* | sort -h | tail -20
+          compressed=$(tar -C "$OUT" -czf - . | wc -c)
+          echo "compressed_bytes: $compressed"
+          echo "compressed_mib: $((compressed / 1024 / 1024))"
+          echo "tree listing head:"
+          find "$OUT" -maxdepth 3 -type f | sort | head -30
+
+      - name: Upload Horizon prepared resources (26.4.1)
+        uses: actions/upload-artifact@v7
+        with:
+          name: horizon-resources-26.4.1
+          path: horizon-prepared/26.4.1
+          if-no-files-found: error
+
   build:
     if: github.event_name != 'pull_request'
+    needs: engine-libs-horizon
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -302,6 +578,44 @@ jobs:
           done
           unzip -o -q /tmp/starling.apk 'assets/diagnostic-fonts/*' -d /tmp/starling-assets
           cp /tmp/starling-assets/assets/diagnostic-fonts/*.ttf ZalithLauncher/src/main/assets/diagnostic-fonts/
+
+      # Horizon spike: only the arm64-v8a APK ships libhorizon.so (HorizonEngineLauncher
+      # is arm64-only); 'all' in the release matrix builds arm64-v8a too.
+      - name: Download Horizon engine libs (arm64 spike)
+        if: matrix.arch == 'arm64' || matrix.arch == 'all'
+        uses: actions/download-artifact@v8
+        with:
+          name: horizon-libs-arm64
+          path: horizon-libs-arm64
+
+      - name: Install Horizon engine lib into jniLibs (arm64 spike)
+        if: matrix.arch == 'arm64' || matrix.arch == 'all'
+        run: |
+          set -euo pipefail
+          OUT="ZalithLauncher/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$OUT"
+          test -f horizon-libs-arm64/libhorizon.so || { echo "::error::libhorizon.so missing from horizon-libs-arm64 artifact"; exit 1; }
+          cp horizon-libs-arm64/libhorizon.so "$OUT/libhorizon.so"
+          ls -lh "$OUT/libhorizon.so"
+
+      # Prepared Horizon resources (horizon-prepare output, ~334 MB raw /
+      # ~36 MiB compressed): HorizonEngineLauncher extracts
+      # assets/horizon-resources/<vanillaId>/** into filesDir on first launch.
+      - name: Download Horizon prepared resources (arm64 spike)
+        if: matrix.arch == 'arm64' || matrix.arch == 'all'
+        uses: actions/download-artifact@v8
+        with:
+          name: horizon-resources-26.4.1
+          path: ZalithLauncher/src/main/assets/horizon-resources/26.4.1
+
+      - name: Verify Horizon prepared resources in APK assets (arm64 spike)
+        if: matrix.arch == 'arm64' || matrix.arch == 'all'
+        run: |
+          set -euo pipefail
+          DIR="ZalithLauncher/src/main/assets/horizon-resources/26.4.1"
+          test -f "$DIR/horizon-resources.json" || { echo "::error::horizon-resources.json missing in $DIR"; exit 1; }
+          du -sh "$DIR"
+          echo "files: $(find "$DIR" -type f | wc -l)"
 
       - name: Build APK for ${{ matrix.arch }}
         run: |

@@ -70,6 +70,7 @@ import android.zeryth.launcher.game.addons.modloader.forgelike.neoforge.NeoForge
 import android.zeryth.launcher.game.addons.modloader.optifine.OptiFineVersion
 import android.zeryth.launcher.game.addons.modloader.optifine.OptiFineVersions
 import android.zeryth.launcher.game.download.game.GameDownloadInfo
+import android.zeryth.launcher.game.rustengine.RustEngineKind
 import android.zeryth.launcher.game.rustengine.RustEngineSupport
 import android.zeryth.launcher.game.version.installed.VersionsManager.isVersionExists
 import android.zeryth.launcher.game.versioninfo.MinecraftVersion
@@ -269,6 +270,7 @@ fun DownloadGameWithAddonScreen(
         // Rust Engine is mutually exclusive with Java loaders: selecting any loader cancels it
         val currentAddon = viewModel.currentAddon
         LaunchedEffect(
+            currentAddon.rustEngineSelected,
             currentAddon.optifineVersion.value,
             currentAddon.forgeVersion.value,
             currentAddon.neoforgeVersion.value,
@@ -279,7 +281,7 @@ fun DownloadGameWithAddonScreen(
             currentAddon.quiltVersion.value,
             currentAddon.quiltAPIVersion.value
         ) {
-            if (currentAddon.rustEngineSelected.value && (
+            if (currentAddon.rustEngineSelected && (
                         currentAddon.optifineVersion.value != null ||
                                 currentAddon.forgeVersion.value != null ||
                                 currentAddon.neoforgeVersion.value != null ||
@@ -291,7 +293,7 @@ fun DownloadGameWithAddonScreen(
                                 currentAddon.quiltAPIVersion.value != null
                         )
             ) {
-                currentAddon.rustEngineSelected.value = false
+                currentAddon.rustEngineKind.value = null
             }
         }
 
@@ -312,6 +314,8 @@ fun DownloadGameWithAddonScreen(
                 refreshIcon = viewModel.refreshIcon,
                 refreshErrorCheck = refreshErrorCheck,
                 onInstall = { customVersionName ->
+                    val rustEngineKind = viewModel.currentAddon.rustEngineKind.value
+                        ?.takeIf { RustEngineSupport.supports(it, key.gameVersion) }
                     onInstall(
                         GameDownloadInfo(
                             gameVersion = key.gameVersion,
@@ -332,8 +336,8 @@ fun DownloadGameWithAddonScreen(
                                 .takeIf { loaderSupports.isQuiltSupports },
                             quiltAPI = viewModel.currentAddon.quiltAPIVersion.value
                                 .takeIf { loaderSupports.isQuiltSupports },
-                            rustEngine = viewModel.currentAddon.rustEngineSelected.value &&
-                                RustEngineSupport.supports(key.gameVersion)
+                            rustEngine = rustEngineKind != null,
+                            rustEngineKind = rustEngineKind
                         )
                     )
                 }
@@ -349,7 +353,7 @@ fun DownloadGameWithAddonScreen(
 
                 AnimatedItem { ctx ->
                     DisabledWhenRustSelected(
-                        disabled = viewModel.currentAddon.rustEngineSelected.value,
+                        disabled = viewModel.currentAddon.rustEngineSelected,
                         modifier = Modifier.animated(ctx)
                     ) {
                         OptiFineList(
@@ -363,7 +367,7 @@ fun DownloadGameWithAddonScreen(
 
                 AnimatedItem { ctx ->
                     DisabledWhenRustSelected(
-                        disabled = viewModel.currentAddon.rustEngineSelected.value,
+                        disabled = viewModel.currentAddon.rustEngineSelected,
                         modifier = Modifier.animated(ctx)
                     ) {
                         ForgeList(
@@ -378,7 +382,7 @@ fun DownloadGameWithAddonScreen(
                 if (loaderSupports.isNeoForgeSupports) {
                     AnimatedItem { ctx ->
                         DisabledWhenRustSelected(
-                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            disabled = viewModel.currentAddon.rustEngineSelected,
                             modifier = Modifier.animated(ctx)
                         ) {
                             NeoForgeList(
@@ -394,7 +398,7 @@ fun DownloadGameWithAddonScreen(
                 if (loaderSupports.isFabricSupports) {
                     AnimatedItem { ctx ->
                         DisabledWhenRustSelected(
-                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            disabled = viewModel.currentAddon.rustEngineSelected,
                             modifier = Modifier.animated(ctx)
                         ) {
                         Column(
@@ -440,7 +444,7 @@ fun DownloadGameWithAddonScreen(
 
                     AnimatedItem { ctx ->
                         DisabledWhenRustSelected(
-                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            disabled = viewModel.currentAddon.rustEngineSelected,
                             modifier = Modifier.animated(ctx)
                         ) {
                             FabricAPIList(
@@ -456,7 +460,7 @@ fun DownloadGameWithAddonScreen(
                 if (loaderSupports.isLegacyFabricSupports) {
                     AnimatedItem { ctx ->
                         DisabledWhenRustSelected(
-                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            disabled = viewModel.currentAddon.rustEngineSelected,
                             modifier = Modifier.animated(ctx)
                         ) {
                         Column(
@@ -502,7 +506,7 @@ fun DownloadGameWithAddonScreen(
 
                     AnimatedItem { ctx ->
                         DisabledWhenRustSelected(
-                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            disabled = viewModel.currentAddon.rustEngineSelected,
                             modifier = Modifier.animated(ctx)
                         ) {
                             LegacyFabricAPIList(
@@ -518,7 +522,7 @@ fun DownloadGameWithAddonScreen(
                 if (loaderSupports.isQuiltSupports) {
                     AnimatedItem { ctx ->
                         DisabledWhenRustSelected(
-                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            disabled = viewModel.currentAddon.rustEngineSelected,
                             modifier = Modifier.animated(ctx)
                         ) {
                         Column(
@@ -564,7 +568,7 @@ fun DownloadGameWithAddonScreen(
 
                     AnimatedItem { ctx ->
                         DisabledWhenRustSelected(
-                            disabled = viewModel.currentAddon.rustEngineSelected.value,
+                            disabled = viewModel.currentAddon.rustEngineSelected,
                             modifier = Modifier.animated(ctx)
                         ) {
                             QuiltAPIList(
@@ -580,11 +584,13 @@ fun DownloadGameWithAddonScreen(
                 AnimatedItem { ctx ->
                     RustEngineCard(
                         modifier = Modifier.animated(ctx),
-                        selected = viewModel.currentAddon.rustEngineSelected.value,
-                        supported = RustEngineSupport.supports(key.gameVersion),
-                        onSelectedChange = { selected ->
-                            viewModel.currentAddon.rustEngineSelected.value = selected
-                            if (selected) {
+                        selectedKind = viewModel.currentAddon.rustEngineKind.value,
+                        supportedKinds = RustEngineKind.entries
+                            .filter { RustEngineSupport.supports(it, key.gameVersion) }
+                            .toSet(),
+                        onSelectedKindChange = { kind ->
+                            viewModel.currentAddon.rustEngineKind.value = kind
+                            if (kind != null) {
                                 viewModel.currentAddon.clearAllLoaderSelections()
                             }
                             viewModel.refreshIcon()
@@ -725,7 +731,7 @@ private fun VersionIconPreview(
 ) {
     val iconRes = remember(refreshIcon, gameType) {
         when {
-            currentAddon.rustEngineSelected.value -> R.drawable.img_rust_engine
+            currentAddon.rustEngineSelected -> R.drawable.img_rust_engine
             currentAddon.optifineVersion.value != null && currentAddon.forgeVersion.value != null -> R.drawable.img_anvil //OptiFine & Forge 同时选择
             currentAddon.optifineVersion.value != null -> R.drawable.img_loader_optifine
             currentAddon.forgeVersion.value != null -> R.drawable.img_anvil
@@ -763,7 +769,7 @@ private fun AutoChangeVersionName(
         currentAddon.fabricVersion.value,
         currentAddon.legacyFabricVersion.value,
         currentAddon.quiltVersion.value,
-        currentAddon.rustEngineSelected.value,
+        currentAddon.rustEngineSelected,
     ) {
         if (editedByUser) return@LaunchedEffect
 
@@ -774,7 +780,7 @@ private fun AutoChangeVersionName(
         val modloaderValue = buildString {
             with(currentAddon) {
                 when {
-                    rustEngineSelected.value -> append(rustEngineName)
+                    rustEngineSelected -> append(rustEngineName)
                     optifineVersion.value != null && forgeVersion.value != null -> {
                         append(formatForge(forgeVersion.value!!))
                         append('-')

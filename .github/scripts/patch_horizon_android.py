@@ -1,0 +1,1032 @@
+#!/usr/bin/env python3
+"""Zeryth Android spike: build horizon-client as a NativeActivity cdylib.
+
+Applied to a pinned horizon-rust/horizon checkout in CI (build.yml, job
+engine-libs-horizon). Every edit is anchored on current upstream text; a
+missing/duplicated anchor fails loudly (pin drift). Idempotent: a second
+run changes nothing.
+
+Edits:
+1. crates/horizon-game/Cargo.toml: add [lib] name = "horizon" (matches
+   AndroidManifest.xml android.app.lib_name="horizon") and
+   crate-type = ["cdylib"]; horizon-client stays a normal rlib dependency.
+2. crates/horizon-client/src/android_main.rs (new): helpers for the Android
+   entry (resolve_and_store of the AndroidApp + args, bootlog milestone
+   logger, `new_event_loop()`), exported for horizon-game's android_main.
+   - Args: the launcher writes <engineHome>/horizon-args.txt and a private
+     copy <filesDir>/horizon-args.txt. The shim reads that file (no JNI
+     intent read: horizon-client is #![forbid(unsafe_code)] and has no jni
+     dependency; AndroidApp exposes vm_as_ptr/activity_as_ptr for JNI only
+     through unsafe calls, so we use paths and AndroidApp's safe
+     internal_data_path()/external_data_path() instead). Tokens are one per
+     line, exactly as written by HorizonEngineLauncher (--game-dir, --home,
+     --resources, then --session-file or --name).
+     Candidate paths embed applicationId android.zeryth.launcher and the
+     launcher's resolveEngineHome layout: the default game home is
+     <external files dir>/.minecraft; isolated versions live under
+     .minecraft/versions/<name> (unpredictable name), which is why the
+     launcher also writes filesDir/horizon-args.txt.
+   - App state: AndroidApp is Clone + Send + Sync (android-activity 0.6
+     docs), so both the AndroidApp and the token Vec live in OnceLock.
+   - Entry flow: mirrors horizon-game::main's engine part
+     (horizon_client::entry::prepare() then entry::start(...)) with an
+     empty Runtime and empty StartupPackages (spike: no native/wasm mods;
+     horizon-mod-host is not linked here and cannot be, it depends on this
+     crate).
+3. crates/horizon-client/src/lib.rs: expose pub mod android_main.
+4. crates/horizon-client/src/entry.rs: replace std::env::args_os().skip(1)
+   with the stored tokens on Android. LaunchArguments::parse reads args
+   without a program name (Command::get_args()), so no dummy argv[0] is
+   prepended.
+5. EventLoop::new() at the three sites that can show the first window
+   (loading_screen.rs:44, no_resources.rs:45, resource_loader.rs:440) ->
+   crate::android_main::new_event_loop()? (winit 0.30.13
+   EventLoopBuilderExtAndroid::with_android_app on Android, EventLoop::new()
+   elsewhere).
+
+No home_dir()/dirs::home_dir() assumptions were found in the startup path:
+LaunchArguments::parse defaults home to data_dir_with(env)/horizon (HOME,
+XDG_DATA_HOME, else temp_dir) and the launcher now passes --home, so no
+home fallback patch is needed.
+6. H4: horizon-client's android_main.rs keeps the helpers (bootlog, args,
+   statics, new_event_loop) and exposes resolve_and_store(app); the cdylib is
+   now horizon-game ([lib] name=horizon, crate-type=cdylib) with its own
+   src/android_main.rs: an .init_array constructor sets RUST_MIN_STACK=64MiB
+   for the glue android_main thread (JNI_OnLoad kept for loadLibrary paths),
+   panic hook -> horizon_client::android_main::
+   resolve_and_store -> horizon_game::main() (give_menu_look + mod-host
+   registrations + entry::prepare/start). horizon-game's main() skips
+   horizon_guest_stack::prepare_main/exit_if_compile_child on Android
+   (GuestStackUnavailable: stack inspection is unsupported there).
+8. H7 touch: android_main.rs gains touch_events() (first 5 touches logged to
+   horizon-boot.log, Touch -> CursorMoved + MouseInput Left synthesis) called
+   from loading_screen::App, window_handler::Game and no_resources::Missing.
+7. Black-screen diagnosis (H2-diag): android_main.rs gains a best-effort
+   file milestone logger `bootlog(msg)` (elapsed ms since android_main entry,
+   append to <external_data_path>/horizon-boot.log, <internal_data_path>/
+   horizon-boot.log and <--game-dir>/horizon-boot.log), plus bootlog calls
+   inserted at anchored points in entry.rs (prepare/start), game.rs
+   (missing_resources branch), no_resources.rs (show/atlas/resumed/window/
+   renderer/draw), loading_screen.rs (run_event_loop) and new_event_loop.
+   Rust stderr is invisible on the device; the log file is the only channel.
+   No behavior changes: every insertion only logs and keeps the original
+   expressions/results.
+"""
+import pathlib
+import sys
+
+ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "horizon-src")
+CRATES = ROOT / "crates"
+CLIENT = CRATES / "horizon-client"
+
+
+def read(path: pathlib.Path) -> str:
+    if not path.is_file():
+        raise SystemExit(f"patch: missing file {path}")
+    return path.read_text(encoding="utf-8")
+
+
+def replace_once(path: pathlib.Path, old: str, new: str, marker: str) -> None:
+    text = read(path)
+    if marker in text:
+        print(f"patch: {path.relative_to(ROOT)}: already applied ({marker!r})")
+        return
+    hits = text.count(old)
+    if hits != 1:
+        raise SystemExit(
+            f"patch: anchor not unique/found in {path}: {old!r} (count={hits}, pin drift?)"
+        )
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    print(f"patch: {path.relative_to(ROOT)}: patched ({marker!r})")
+
+
+# --- 2. android_main.rs ----------------------------------------------------
+ANDROID_MAIN = r'''//! Zeryth Android spike entry point for libhorizon.so (NativeActivity).
+//!
+//! Generated by .github/scripts/patch_horizon_android.py. The launcher
+//! (HorizonEngineLauncher) writes `<engineHome>/horizon-args.txt` and a
+//! private copy `<filesDir>/horizon-args.txt`, one argv token per line.
+//! The file is located through AndroidApp::internal_data_path() /
+//! external_data_path() (safe APIs; no JNI intent read here, as this crate
+//! is #![forbid(unsafe_code)] + an allow on the export only) plus the
+//! absolute fallbacks for applicationId android.zeryth.launcher below.
+
+use winit::error::EventLoopError;
+use winit::event_loop::EventLoop;
+
+#[cfg(target_os = "android")]
+use std::path::PathBuf;
+#[cfg(target_os = "android")]
+use std::sync::OnceLock;
+#[cfg(target_os = "android")]
+pub use winit::platform::android::activity::AndroidApp;
+
+#[cfg(target_os = "android")]
+static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_ARGS: OnceLock<Vec<String>> = OnceLock::new();
+#[cfg(target_os = "android")]
+static BOOT_START: OnceLock<std::time::Instant> = OnceLock::new();
+
+/// Boot milestone log for the Android spike (Rust stderr is invisible on the
+/// device). Appends "<elapsed_ms> <msg>\n" to every writable candidate:
+/// <external_data_path>/horizon-boot.log (the launcher's File Manager root),
+/// <internal_data_path>/horizon-boot.log, and once args are stored
+/// <--game-dir>/horizon-boot.log. Best effort: errors are ignored, never
+/// panics, no unsafe code. Non-Android builds: no-op.
+pub fn bootlog(msg: &str) {
+    #[cfg(target_os = "android")]
+    {
+        use std::io::Write;
+        static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let elapsed_ms = BOOT_START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_millis();
+        let line = format!("{elapsed_ms} {msg}\n");
+        for path in bootlog_paths() {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                let _ = file.write_all(line.as_bytes());
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = msg;
+    }
+}
+
+#[cfg(target_os = "android")]
+fn bootlog_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let Some(app) = ANDROID_APP.get() else {
+        return paths;
+    };
+    if let Some(external) = app.external_data_path() {
+        paths.push(external.join("horizon-boot.log"));
+    }
+    if let Some(internal) = app.internal_data_path() {
+        paths.push(internal.join("horizon-boot.log"));
+    }
+    if let Some(args) = ANDROID_ARGS.get() {
+        let mut iter = args.iter();
+        while let Some(tok) = iter.next() {
+            if tok == "--game-dir" {
+                if let Some(dir) = iter.next() {
+                    paths.push(PathBuf::from(dir).join("horizon-boot.log"));
+                }
+            }
+        }
+    }
+    paths
+}
+
+/// Args for the log line: the token after --session-file is shown as <path>.
+#[cfg(target_os = "android")]
+fn display_args(tokens: &[String]) -> String {
+    let mut out: Vec<String> = Vec::with_capacity(tokens.len());
+    let mut redact_next = false;
+    for token in tokens {
+        if redact_next {
+            out.push("<path>".to_owned());
+            redact_next = false;
+            continue;
+        }
+        out.push(token.clone());
+        redact_next = token == "--session-file";
+    }
+    out.join(" ")
+}
+
+/// Android delivers finger touches only as `WindowEvent::Touch`: winit
+/// 0.30.13's Android backend maps every MotionEvent to Touch
+/// (`platform_impl/android/mod.rs` handle_input_event; it never emits
+/// MouseInput/CursorMoved, and its `_ => None // TODO mouse events` arm drops
+/// other mouse actions). Horizon's menus/buttons are driven by CursorMoved +
+/// MouseInput Left, so translate a touch here: Started -> CursorMoved + left
+/// press, Moved -> CursorMoved, Ended -> CursorMoved + left release,
+/// Cancelled -> nothing. Callers consume the Touch and dispatch these through
+/// the same window_event handlers, so cursor, hover, drags and clicks use the
+/// single existing logic. Logs the first 5 touches (delivery + coordinates).
+pub(crate) fn touch_events(event: &winit::event::WindowEvent) -> Vec<winit::event::WindowEvent> {
+    use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
+    let WindowEvent::Touch(touch) = event else {
+        return Vec::new();
+    };
+    static TOUCH_LOG_COUNT: std::sync::atomic::AtomicU32 =
+        std::sync::atomic::AtomicU32::new(0);
+    let n = TOUCH_LOG_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let phase = match touch.phase {
+        TouchPhase::Started => "Started",
+        TouchPhase::Moved => "Moved",
+        TouchPhase::Ended => "Ended",
+        TouchPhase::Cancelled => "Cancelled",
+    };
+    if n < 5 {
+        bootlog(&format!(
+            "touch #{n} phase={phase} pos=({:.1},{:.1})",
+            touch.location.x, touch.location.y
+        ));
+    }
+    match touch.phase {
+        TouchPhase::Started => vec![
+            WindowEvent::CursorMoved {
+                device_id: touch.device_id,
+                position: touch.location,
+            },
+            WindowEvent::MouseInput {
+                device_id: touch.device_id,
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+            },
+        ],
+        TouchPhase::Moved => vec![WindowEvent::CursorMoved {
+            device_id: touch.device_id,
+            position: touch.location,
+        }],
+        TouchPhase::Ended => vec![
+            WindowEvent::CursorMoved {
+                device_id: touch.device_id,
+                position: touch.location,
+            },
+            WindowEvent::MouseInput {
+                device_id: touch.device_id,
+                state: ElementState::Released,
+                button: MouseButton::Left,
+            },
+        ],
+        TouchPhase::Cancelled => Vec::new(),
+    }
+}
+
+/// Tokens read from horizon-args.txt; entry::prepare feeds them to the
+/// patched LaunchArguments parser on Android.
+#[cfg(target_os = "android")]
+pub(crate) fn stored_args() -> Vec<String> {
+    ANDROID_ARGS.get().cloned().unwrap_or_default()
+}
+
+/// Files the launcher may have written, most reliable first.
+#[cfg(target_os = "android")]
+fn args_file_candidates(app: &AndroidApp) -> Vec<PathBuf> {
+    const APP_ID: &str = "android.zeryth.launcher";
+    const ARGS_FILE: &str = "horizon-args.txt";
+    let mut paths = Vec::new();
+    // Private copy written by HorizonEngineLauncher: <filesDir>/horizon-args.txt.
+    if let Some(internal) = app.internal_data_path() {
+        paths.push(internal.join(ARGS_FILE)); // filesDir/horizon-args.txt
+        paths.push(internal.join("files").join(ARGS_FILE)); // dataDir/files/horizon-args.txt
+    }
+    // Default game home: external files dir + "/.minecraft" (GamePathManager
+    // default). resolveEngineHome returns the version dir when isolated and
+    // the custom path when set; those names are not predictable, hence the
+    // private copy above.
+    if let Some(external) = app.external_data_path() {
+        paths.push(external.join(".minecraft").join(ARGS_FILE));
+    }
+    // Absolute fallbacks (primary user; release applicationId).
+    for root in [
+        format!("/data/user/0/{APP_ID}/files"),
+        format!("/data/data/{APP_ID}/files"),
+        format!("/storage/emulated/0/Android/data/{APP_ID}/files/.minecraft"),
+    ] {
+        paths.push(PathBuf::from(root).join(ARGS_FILE));
+    }
+    paths
+}
+
+/// Read the first existing, non-empty horizon-args.txt; otherwise start in a
+/// writable private folder so the no-resources screen can still come up.
+#[cfg(target_os = "android")]
+fn resolve_args(app: &AndroidApp) -> Vec<String> {
+    for path in args_file_candidates(app) {
+        bootlog(&format!("resolve_args: trying {}", path.display()));
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let tokens: Vec<String> = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if !tokens.is_empty() {
+            bootlog(&format!("resolve_args: chosen {}", path.display()));
+            eprintln!("Horizon spike: args from {}", path.display());
+            return tokens;
+        }
+    }
+    let fallback = app
+        .internal_data_path()
+        .unwrap_or_else(|| PathBuf::from("/data/local/tmp"))
+        .join("horizon_home");
+    let _ = std::fs::create_dir_all(&fallback);
+    let dir = fallback.to_string_lossy().into_owned();
+    bootlog("resolve_args: none, fallback args");
+    eprintln!("Horizon spike: no horizon-args.txt; fallback game dir {dir}");
+    vec![
+        "--game-dir".to_owned(),
+        dir.clone(),
+        "--home".to_owned(),
+        dir,
+    ]
+}
+
+/// Store the AndroidApp and resolve the launcher's args (called by the
+/// horizon-game cdylib's android_main before horizon_game::main()).
+#[cfg(target_os = "android")]
+pub fn resolve_and_store(app: AndroidApp) {
+    let _ = BOOT_START.set(std::time::Instant::now());
+    let app_for_args = app.clone();
+    let _ = ANDROID_APP.set(app);
+    bootlog("android_main entered");
+    let tokens = resolve_args(&app_for_args);
+    bootlog(&format!(
+        "args tokens={}: {}",
+        tokens.len(),
+        display_args(&tokens)
+    ));
+    let _ = ANDROID_ARGS.set(tokens);
+}
+
+/// Event loop for the loading and no-resources screens. Android requires the
+/// AndroidApp from android_main (EventLoopBuilderExtAndroid::with_android_app,
+/// winit 0.30.13); other targets keep EventLoop::new().
+pub(crate) fn new_event_loop() -> Result<EventLoop<()>, EventLoopError> {
+    #[cfg(target_os = "android")]
+    {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        bootlog(&format!(
+            "new_event_loop: android app present={}",
+            ANDROID_APP.get().is_some()
+        ));
+        let app = ANDROID_APP
+            .get()
+            .cloned()
+            .expect("android_main stores the AndroidApp before the event loop");
+        let mut builder = EventLoop::builder();
+        builder.with_android_app(app);
+        let result = builder.build();
+        match &result {
+            Ok(_) => bootlog("new_event_loop: Ok"),
+            Err(e) => bootlog(&format!("new_event_loop: Err: {e}")),
+        }
+        result
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        EventLoop::new()
+    }
+}
+'''
+am_path = CLIENT / "src" / "android_main.rs"
+if am_path.is_file() and am_path.read_text(encoding="utf-8") == ANDROID_MAIN:
+    print(f"patch: {am_path.relative_to(ROOT)}: already present")
+else:
+    am_path.write_text(ANDROID_MAIN, encoding="utf-8")
+    print(f"patch: {am_path.relative_to(ROOT)}: written")
+
+# --- 3. lib.rs: module + relax forbid for the unsafe attribute ------------
+lib_rs = CLIENT / "src" / "lib.rs"
+replace_once(
+    lib_rs,
+    "pub mod entry;\n",
+    "pub mod entry;\npub mod android_main;\n",
+    "pub mod android_main;",
+)
+
+# --- 4. entry.rs: stored args on Android -----------------------------------
+entry_rs = CLIENT / "src" / "entry.rs"
+replace_once(
+    entry_rs,
+    "        let mut command = std::process::Command::new(std::env::current_exe()?);\n"
+    "        command.args(std::env::args_os().skip(1));\n",
+    "        let mut command = std::process::Command::new(std::env::current_exe()?);\n"
+    "        // Zeryth Android spike: NativeActivity has no useful argv; tokens\n"
+    "        // come from horizon-args.txt via android_main::stored_args().\n"
+    "        #[cfg(target_os = \"android\")]\n"
+    "        command.args(crate::android_main::stored_args());\n"
+    "        #[cfg(not(target_os = \"android\"))]\n"
+    "        command.args(std::env::args_os().skip(1));\n",
+    "crate::android_main::stored_args()",
+)
+
+# --- 5. EventLoop::new() -> new_event_loop() at the three window sites -----
+# loading_screen.rs:44, no_resources.rs:45, resource_loader.rs:440.
+for rel, old, new in [
+    (
+        "src/game/runtime/loading_screen.rs",
+        "    let result = EventLoop::new()?.run_app(&mut app);\n",
+        "    let result = crate::android_main::new_event_loop()?.run_app(&mut app);\n",
+    ),
+    (
+        "src/game/runtime/no_resources.rs",
+        "    EventLoop::new()?.run_app(&mut app)?;\n",
+        "    crate::android_main::new_event_loop()?.run_app(&mut app)?;\n",
+    ),
+    (
+        "src/game/runtime/resource_loader.rs",
+        "    let result = EventLoop::new()?.run_app(&mut app);\n",
+        "    let result = crate::android_main::new_event_loop()?.run_app(&mut app);\n",
+    ),
+]:
+    replace_once(CLIENT / rel, old, new, "crate::android_main::new_event_loop()")
+
+# --- 6. Black-screen diagnosis: boot milestone logging (H2-diag) ----------
+# Every insertion below only calls crate::android_main::bootlog and keeps the
+# original expressions/results (diagnostic build: no behavior changes).
+
+# --- entry.rs: prepare() ----------------------------------------------------
+replace_once(
+    entry_rs,
+    "pub fn prepare() -> Startup {\n",
+    "pub fn prepare() -> Startup {\n"
+    '    crate::android_main::bootlog("entry::prepare entered");\n',
+    "entry::prepare entered",
+)
+replace_once(
+    entry_rs,
+    "        let launch = LaunchArguments::for_command(&command)?;\n",
+    "        let launch = LaunchArguments::for_command(&command)?;\n"
+    '        crate::android_main::bootlog(&format!(\n'
+    '            "entry::prepare: launch game_dir={} home={} dev_mods={}",\n'
+    "            launch.context.game_dir.display(),\n"
+    "            launch.context.home.display(),\n"
+    "            launch.context.dev_mods.len()\n"
+    "        ));\n",
+    "entry::prepare: launch game_dir=",
+)
+replace_once(
+    entry_rs,
+    "        let options = game::Options::validate(launch.clone())?;\n",
+    "        let options = game::Options::validate(launch.clone())?;\n"
+    '        crate::android_main::bootlog("entry::prepare: options validated");\n',
+    "entry::prepare: options validated",
+)
+replace_once(
+    entry_rs,
+    "    Startup {\n        launch,\n        options,\n        _capture: capture,\n    }\n",
+    '    crate::android_main::bootlog("entry::prepare: returning Startup");\n'
+    "    Startup {\n        launch,\n        options,\n        _capture: capture,\n    }\n",
+    "entry::prepare: returning Startup",
+)
+
+# --- entry.rs: start() ------------------------------------------------------
+replace_once(
+    entry_rs,
+    ") {\n"
+    "    // The startup spans count from here, before the allocator, hooks and languages are set up.\n"
+    "    let started = std::time::Instant::now();\n",
+    ") {\n"
+    '    crate::android_main::bootlog("entry::start entered");\n'
+    "    // The startup spans count from here, before the allocator, hooks and languages are set up.\n"
+    "    let started = std::time::Instant::now();\n",
+    "entry::start entered",
+)
+replace_once(
+    entry_rs,
+    "    runtime_environment::capture(&launch);\n"
+    "    horizon_threads::configure_allocator();\n",
+    "    runtime_environment::capture(&launch);\n"
+    "    horizon_threads::configure_allocator();\n"
+    '    crate::android_main::bootlog("entry::start: allocator configured");\n',
+    "entry::start: allocator configured",
+)
+replace_once(
+    entry_rs,
+    "    install_client_hooks();\n"
+    "    raise_open_file_limit();\n"
+    "    if let Err(error) = game::run_with(options, native, packages) {\n",
+    "    install_client_hooks();\n"
+    "    raise_open_file_limit();\n"
+    '    crate::android_main::bootlog("entry::start: entering game run");\n'
+    "    if let Err(error) = game::run_with(options, native, packages) {\n",
+    "entry::start: entering game run",
+)
+
+# --- game.rs: missing_resources branch --------------------------------------
+game_rs = CLIENT / "src" / "game.rs"
+replace_once(
+    game_rs,
+    '''    if let Some(error) = missing_resources(&vanilla_root, horizon_hooks::engine::get_the_game()) {
+        // The game build started by hand (the release's zip), not by the
+        // launcher: a window says where to get it. Scripts and servers get
+        // the error.
+        if !options.offscreen && !synchronous_startup(&options) {
+            log::error!("Horizon: {error}");
+            let settings = Settings::load(&Game::options_path());
+            return no_resources::show(&vanilla_root, &settings);
+        }
+        return Err(error.into());
+    }
+''',
+    '''    crate::android_main::bootlog(&format!(
+        "game: checking resources vanilla_root={} offscreen={}",
+        vanilla_root.display(),
+        options.offscreen
+    ));
+    if let Some(error) = missing_resources(&vanilla_root, horizon_hooks::engine::get_the_game()) {
+        crate::android_main::bootlog(&format!("game: missing_resources=Some: {error}"));
+        // The game build started by hand (the release's zip), not by the
+        // launcher: a window says where to get it. Scripts and servers get
+        // the error.
+        if !options.offscreen && !synchronous_startup(&options) {
+            crate::android_main::bootlog("game: branch=no_resources");
+            log::error!("Horizon: {error}");
+            let settings = Settings::load(&Game::options_path());
+            return no_resources::show(&vanilla_root, &settings);
+        }
+        crate::android_main::bootlog(
+            "game: branch=error return (offscreen or synchronous_startup)",
+        );
+        return Err(error.into());
+    }
+    crate::android_main::bootlog("game: missing_resources=None");
+''',
+    "game: missing_resources=",
+)
+
+# --- no_resources.rs: show / atlas build ------------------------------------
+nr_rs = CLIENT / "src" / "game" / "runtime" / "no_resources.rs"
+replace_once(
+    nr_rs,
+    "pub(super) fn show(looked_in: &std::path::Path, settings: &Settings) -> Result<()> {\n"
+    "    // The player's language, from the strings compiled in: there are no prepared ones.\n",
+    "pub(super) fn show(looked_in: &std::path::Path, settings: &Settings) -> Result<()> {\n"
+    '    crate::android_main::bootlog("no_resources::show entered");\n'
+    "    crate::android_main::bootlog(&format!(\n"
+    '        "no_resources: looked_in={}",\n'
+    "        looked_in.display()\n"
+    "    ));\n"
+    "    // The player's language, from the strings compiled in: there are no prepared ones.\n",
+    "no_resources::show entered",
+)
+replace_once(
+    nr_rs,
+    "            atlas: HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(\n"
+    "                looked_in.to_path_buf(),\n"
+    "            ))?,\n",
+    "            atlas: {\n"
+    "                let built = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(\n"
+    "                    looked_in.to_path_buf(),\n"
+    "                ));\n"
+    "                match &built {\n"
+    '                    Ok(_) => crate::android_main::bootlog("no_resources: atlas build ok"),\n'
+    "                    Err(e) => crate::android_main::bootlog(&format!(\n"
+    '                        "no_resources: atlas build err: {e}"\n'
+    "                    )),\n"
+    "                }\n"
+    "                built?\n"
+    "            },\n",
+    "no_resources: atlas build ok",
+)
+
+# --- no_resources.rs: Missing::resumed --------------------------------------
+replace_once(
+    nr_rs,
+    "    fn resumed(&mut self, event_loop: &ActiveEventLoop) {\n"
+    "        if self.window.is_some() {\n"
+    "            return;\n"
+    "        }\n",
+    "    fn resumed(&mut self, event_loop: &ActiveEventLoop) {\n"
+    "        crate::android_main::bootlog(&format!(\n"
+    '            "no_resources: resumed entered (window_some={})",\n'
+    "            self.window.is_some()\n"
+    "        ));\n"
+    "        if self.window.is_some() {\n"
+    "            return;\n"
+    "        }\n",
+    "no_resources: resumed entered",
+)
+replace_once(
+    nr_rs,
+    "            Ok(Arc::new(event_loop.create_window(attributes.clone())?))\n",
+    "            let window = event_loop.create_window(attributes.clone());\n"
+    "            match &window {\n"
+    '                Ok(_) => crate::android_main::bootlog("no_resources: create_window ok"),\n'
+    "                Err(e) => crate::android_main::bootlog(&format!(\n"
+    '                    "no_resources: create_window err: {e}"\n'
+    "                )),\n"
+    "            }\n"
+    "            Ok(Arc::new(window?))\n",
+    "no_resources: create_window ok",
+)
+replace_once(
+    nr_rs,
+    "            #[cfg(not(windows))]\n"
+    "            let window = window.into();\n"
+    "            let renderer = loading_renderer(\n",
+    "            #[cfg(not(windows))]\n"
+    "            let window = window.into();\n"
+    '            crate::android_main::bootlog("no_resources: loading_renderer starting");\n'
+    "            let renderer = loading_renderer(\n",
+    "no_resources: loading_renderer starting",
+)
+replace_once(
+    nr_rs,
+    '''        match made {
+            Ok((window, renderer)) => {
+                window.request_redraw();
+                self.window = Some(window);
+                self.renderer = Some(renderer);
+            }
+            Err(e) => {
+                self.error = Some(e);
+                event_loop.exit();
+            }
+        }
+''',
+    '''        match made {
+            Ok((window, renderer)) => {
+                crate::android_main::bootlog(&format!(
+                    "no_resources: loading_renderer ok (api={:?})",
+                    self.api
+                ));
+                window.request_redraw();
+                self.window = Some(window);
+                self.renderer = Some(renderer);
+            }
+            Err(e) => {
+                crate::android_main::bootlog(&format!(
+                    "no_resources: loading_renderer err: {e}"
+                ));
+                self.error = Some(e);
+                event_loop.exit();
+            }
+        }
+''',
+    "no_resources: loading_renderer ok",
+)
+
+# --- no_resources.rs: draw() first 5 results + first Err --------------------
+replace_once(
+    nr_rs,
+    '''        match renderer.render(&loading_frame(&batch)) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(e) => log::warn!("Horizon: frame failed: {e}"),
+        }
+''',
+    '''        static DRAW_LOG_COUNT: std::sync::atomic::AtomicU32 =
+            std::sync::atomic::AtomicU32::new(0);
+        static DRAW_ERR_LOGGED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        let draw_n = DRAW_LOG_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match renderer.render(&loading_frame(&batch)) {
+            Ok(true) => {
+                if draw_n < 5 {
+                    crate::android_main::bootlog(&format!(
+                        "no_resources: draw #{draw_n} ok shown"
+                    ));
+                }
+                return;
+            }
+            Ok(false) => {
+                if draw_n < 5 {
+                    crate::android_main::bootlog(&format!(
+                        "no_resources: draw #{draw_n} ok not-shown"
+                    ));
+                }
+            }
+            Err(e) => {
+                if draw_n < 5
+                    || !DRAW_ERR_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    crate::android_main::bootlog(&format!(
+                        "no_resources: draw #{draw_n} err: {e}"
+                    ));
+                }
+                log::warn!("Horizon: frame failed: {e}");
+            }
+        }
+''',
+    "no_resources: draw #",
+)
+
+# --- loading_screen.rs: run_event_loop entry --------------------------------
+ls_rs = CLIENT / "src" / "game" / "runtime" / "loading_screen.rs"
+replace_once(
+    ls_rs,
+    "pub(super) fn run_event_loop(mut game: Game<'_>) -> Result<()> {\n"
+    "    if game.options.headless {\n",
+    "pub(super) fn run_event_loop(mut game: Game<'_>) -> Result<()> {\n"
+    '    crate::android_main::bootlog("loading_screen::run_event_loop entered");\n'
+    "    if game.options.headless {\n",
+    "loading_screen::run_event_loop entered",
+)
+
+
+# --- 7. H4: post-check diagnostics anchors ---------------------------------
+# The shim now runs horizon_game::main() (mod-host included), so the H3
+# "engine platform socket is not installed" exit is fixed there. These extra
+# milestones and error logs cover the remaining post-check failures.
+replace_once(
+    entry_rs,
+    "    let (launch, options) = result.unwrap_or_else(|error| {\n"
+    "        eprintln!(\"Horizon: {error}\");\n"
+    "        std::process::exit(game::exit_code::USAGE);\n"
+    "    });\n",
+    "    let (launch, options) = result.unwrap_or_else(|error| {\n"
+    "        crate::android_main::bootlog(&format!(\"entry::prepare: error: {error}\"));\n"
+    "        eprintln!(\"Horizon: {error}\");\n"
+    "        std::process::exit(game::exit_code::USAGE);\n"
+    "    });\n",
+    "entry::prepare: error:",
+)
+replace_once(
+    entry_rs,
+    "    if let Err(error) = game::run_with(options, native, packages) {\n",
+    "    if let Err(error) = game::run_with(options, native, packages) {\n"
+    "        crate::android_main::bootlog(&format!(\"entry::start: run_with error: {error}\"));\n",
+    "entry::start: run_with error:",
+)
+replace_once(
+    game_rs,
+    '    crate::android_main::bootlog("game: missing_resources=None");\n',
+    '    crate::android_main::bootlog("game: missing_resources=None");\n'
+    '    crate::android_main::bootlog("game: post-check start (settings, mods, registration)");\n',
+    "game: post-check start (settings, mods, registration)",
+)
+replace_once(
+    game_rs,
+    "    if !synchronous_startup(&options) {\n"
+    "        return run_loading(options, early_settings, vanilla_root, None, started);\n"
+    "    }\n",
+    '    crate::android_main::bootlog("game: post-check done; entering loading path");\n'
+    "    if !synchronous_startup(&options) {\n"
+    "        return run_loading(options, early_settings, vanilla_root, None, started);\n"
+    "    }\n",
+    "game: post-check done; entering loading path",
+)
+
+# --- 8. H4: horizon-game as the Android cdylib (full game composition) -----
+# horizon-client's shim only called entry::prepare/start with an empty Runtime
+# and no mod-host registrations, so game::run_with exited at
+# mods::install_registration_data -> horizon_engine_slots::platform()?
+# ("engine platform socket is not installed"). horizon-game::main() composes
+# the real entry: give_menu_look() (bundled Geist fonts + design tokens via
+# menu_style::install), horizon_guest_stack, horizon_mod_host::main_with
+# (pack formats, chunk-native, mod instrumentation, engine platform slots,
+# mod_render/antidupe/chat_filter installs) and entry::prepare/start.
+GAME = CRATES / "horizon-game"
+
+# 8a. horizon-game Cargo.toml: [lib] name = "horizon", crate-type = ["cdylib"].
+game_cargo = GAME / "Cargo.toml"
+game_cargo_text = read(game_cargo)
+GAME_LIB_BLOCK = (
+    "\n[lib]\n"
+    "# Zeryth Android spike: zip the full game entry (give_menu_look + mod_host\n"
+    "# registrations + entry::start) as libhorizon.so for NativeActivity.\n"
+    'name = "horizon"\n'
+    'crate-type = ["cdylib"]\n'
+)
+if "\n[lib]\n" not in game_cargo_text:
+    anchor = "\n[dependencies]\n"
+    if game_cargo_text.count(anchor) != 1:
+        raise SystemExit(
+            f"patch: horizon-game Cargo.toml [dependencies] anchor not unique/found (pin drift?)"
+        )
+    game_cargo.write_text(game_cargo_text.replace(anchor, GAME_LIB_BLOCK + anchor, 1), encoding="utf-8")
+    print(f"patch: {game_cargo.relative_to(ROOT)}: [lib] name=horizon crate-type=cdylib")
+else:
+    if 'name = "horizon"' not in game_cargo_text or 'crate-type = ["cdylib"]' not in game_cargo_text:
+        raise SystemExit(f"patch: {game_cargo} has an unexpected [lib] section (pin drift?)")
+    print(f"patch: {game_cargo.relative_to(ROOT)}: [lib] already patched")
+
+# 8b. horizon-game lib.rs: module + relax forbid for the exported symbol;
+#     skip the desktop-only guest-stack/compile-child steps on Android.
+game_lib_rs = GAME / "src" / "lib.rs"
+replace_once(
+    game_lib_rs,
+    "mod look;\n",
+    "mod look;\n#[cfg(target_os = \"android\")]\nmod android_main;\n",
+    "mod android_main;",
+)
+game_lib_text = read(game_lib_rs)
+if "#![forbid(unsafe_code)]" in game_lib_text:
+    if game_lib_text.count("#![forbid(unsafe_code)]") != 1:
+        raise SystemExit(f"patch: forbid(unsafe_code) not unique in {game_lib_rs} (pin drift?)")
+    game_lib_rs.write_text(
+        game_lib_text.replace(
+            "#![forbid(unsafe_code)]",
+            "// Zeryth Android spike: deny (not forbid) so the exported\n"
+            "// android_main can carry #[allow(unsafe_code)] for #[unsafe(no_mangle)].\n"
+            "#![deny(unsafe_code)]",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {game_lib_rs.relative_to(ROOT)}: forbid(unsafe_code) -> deny(unsafe_code)")
+elif "#![deny(unsafe_code)]" in game_lib_text:
+    print(f"patch: {game_lib_rs.relative_to(ROOT)}: deny(unsafe_code) already present")
+else:
+    raise SystemExit(f"patch: unsafe_code lint attribute not found in {game_lib_rs} (pin drift?)")
+replace_once(
+    game_lib_rs,
+    "    horizon_guest_stack::prepare_main();\n"
+    "    horizon_mod_host::exit_if_compile_child();\n",
+    "    // Zeryth Android: horizon-guest-stack cannot inspect an Android thread's\n"
+    "    // stack (GuestStackUnavailable) and exits; skip the guest stack reservation\n"
+    "    // and the native-mod compile-child spawn on Android.\n"
+    "    #[cfg(not(target_os = \"android\"))]\n"
+    "    horizon_guest_stack::prepare_main();\n"
+    "    #[cfg(not(target_os = \"android\"))]\n"
+    "    horizon_mod_host::exit_if_compile_child();\n",
+    "Zeryth Android: horizon-guest-stack cannot inspect",
+)
+
+# 8c. horizon-game/src/android_main.rs: exported entry + panic hook + game main.
+GAME_ANDROID_MAIN = r"""//! Zeryth Android entry point for libhorizon.so (NativeActivity).
+//!
+//! Built as the horizon-game cdylib so the full game composition runs:
+//! give_menu_look() (bundled Geist fonts / design tokens), horizon_guest_stack,
+//! horizon_mod_host::main_with's registrations (pack formats, chunk-native, mod
+//! instrumentation, engine platform slots, hooks) and entry::prepare/start.
+//! Generated by .github/scripts/patch_horizon_android.py (spike).
+
+use horizon_client::android_main::{bootlog, resolve_and_store, AndroidApp};
+
+/// Library constructor (.init_array): runs when NativeActivity's glue dlopens
+/// libhorizon.so, before any Rust thread in this cdylib is spawned. The glue
+/// path never calls JNI_OnLoad (NativeActivity loads the library with a plain
+/// dlopen, not System.loadLibrary), which is why the H5 JNI_OnLoad env set
+/// never ran (bootlog showed RUST_MIN_STACK=Err(NotPresent)).
+///
+/// android-activity 0.6.1 spawns the android_main thread with plain
+/// `std::thread::spawn` (src/native_activity/glue.rs:908): no stack-size knob
+/// and no metadata config. `std::thread::spawn` honors the documented
+/// `RUST_MIN_STACK` environment variable (Rust std reads it once, on the
+/// first spawned thread), so setting it here gives the glue thread itself a
+/// 64 MiB stack. The constructor runs at dlopen, before android-activity's
+/// stdio-to-logcat thread spawn (init.rs:33) and the glue android_main spawn
+/// (glue.rs:908).
+///
+/// Keeping the game on the glue thread matters: android-activity's
+/// poll_events asserts `ALooper_forThread() == self.looper` ("Application
+/// tried to poll events from non-main thread",
+/// src/native_activity/mod.rs:205), and the looper is bound to the glue
+/// thread, so a worker-thread game would panic there.
+///
+/// The crash this fixes: `Loading::finish` reserves a ~1.21 MiB stack frame
+/// (prologue `sub sp, sp, #0x1000` loop over 0x12e000+0x1f0; crash PC is the
+/// stack probe `ldr xzr, [sp]`), overflowing the glue thread's default 2 MiB.
+#[allow(unsafe_code)]
+extern "C" fn horizon_stack_init() {
+    // SAFETY: .init_array runs during dlopen on the loader/app thread, before
+    // this cdylib spawns any std::thread (std reads RUST_MIN_STACK lazily on
+    // the first spawn).
+    unsafe {
+        std::env::set_var("RUST_MIN_STACK", "67108864");
+    }
+}
+
+#[allow(unsafe_code)]
+#[used]
+#[unsafe(link_section = ".init_array")]
+static HORIZON_STACK_INIT: extern "C" fn() = horizon_stack_init;
+
+/// JNI entry point: covers any Java System.loadLibrary path (runs at
+/// System.loadLibrary before NativeActivity.onCreate spawns any thread).
+/// Under the manifest's NativeActivity dlopen path this is never called; the
+/// `.init_array` constructor above is the one that takes effect.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnLoad(
+    _vm: *mut std::ffi::c_void,
+    _reserved: *mut std::ffi::c_void,
+) -> i32 {
+    // SAFETY: called by the JVM during System.loadLibrary on the Java main
+    // thread; no thread of this cdylib has spawned yet (the first
+    // std::thread::spawn happens later, in NativeActivity.onCreate).
+    unsafe {
+        std::env::set_var("RUST_MIN_STACK", "67108864");
+    }
+    0x0001_0006 // JNI_VERSION_1_6
+}
+
+/// "Max stack size" from /proc/self/limits (the RLIMIT_STACK line, which is
+/// not the android_main thread's actual stack) for the boot log.
+fn main_stack_limit() -> String {
+    std::fs::read_to_string("/proc/self/limits")
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find(|line| line.starts_with("Max stack size"))
+                .map(|line| line.trim().to_owned())
+        })
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
+/// winit/android-activity entry point: exported, unmangled, "Rust" ABI
+/// `fn android_main(app: AndroidApp)` (android-activity 0.6).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub fn android_main(app: AndroidApp) {
+    // Panic hook FIRST: the Android spike has no visible stderr, so every
+    // panic is appended to the same horizon-boot.log files as the milestones.
+    std::panic::set_hook(Box::new(|info| {
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_owned());
+        let payload = if let Some(text) = info.payload().downcast_ref::<&str>() {
+            (*text).to_owned()
+        } else if let Some(text) = info.payload().downcast_ref::<String>() {
+            text.clone()
+        } else {
+            "non-string panic payload".to_owned()
+        };
+        bootlog(&format!("PANIC {location}: {payload}"));
+    }));
+    resolve_and_store(app);
+    bootlog(&format!(
+        "main thread stack limit: {}; RUST_MIN_STACK={:?}; android_main glue thread stack requested=64MiB",
+        main_stack_limit(),
+        std::env::var("RUST_MIN_STACK")
+    ));
+    bootlog("game android_main: calling horizon_game::main");
+    crate::main();
+    bootlog("game android_main: horizon_game::main returned");
+}
+"""
+game_am_path = GAME / "src" / "android_main.rs"
+if game_am_path.is_file() and game_am_path.read_text(encoding="utf-8") == GAME_ANDROID_MAIN:
+    print(f"patch: {game_am_path.relative_to(ROOT)}: already present")
+else:
+    game_am_path.write_text(GAME_ANDROID_MAIN, encoding="utf-8")
+    print(f"patch: {game_am_path.relative_to(ROOT)}: written")
+
+
+# --- 9. H7: touch -> cursor + left-click synthesis (Android menus) ----------
+# winit's Android backend emits only WindowEvent::Touch for finger touches
+# (no MouseInput/CursorMoved synthesis), while Horizon's title, loading and
+# in-game screens click on CursorMoved/MouseInput. Each ApplicationHandler's
+# window_event consumes Touch and replays the synthesized events through the
+# same handler (recursion stops because synthetic events are not Touch).
+# 9a. loading_screen::App (Loading + Ready/Game on the game event loop).
+replace_once(
+    ls_rs,
+    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "        match self {\n"
+    "            App::Loading(loading) => loading.window_event(event_loop, id, event),\n"
+    "            App::Ready(game) => game.window_event(event_loop, id, event),\n"
+    "        }\n"
+    "    }\n",
+    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "        if matches!(event, WindowEvent::Touch(_)) {\n"
+    "            for synthetic in crate::android_main::touch_events(&event) {\n"
+    "                self.window_event(event_loop, id, synthetic);\n"
+    "            }\n"
+    "            return;\n"
+    "        }\n"
+    "        match self {\n"
+    "            App::Loading(loading) => loading.window_event(event_loop, id, event),\n"
+    "            App::Ready(game) => game.window_event(event_loop, id, event),\n"
+    "        }\n"
+    "    }\n",
+    "crate::android_main::touch_events",
+)
+
+# 9b. Game's ApplicationHandler (window_handler.rs; used by paths that call it
+# directly, e.g. split/repro handlers that bypass loading_screen::App).
+wh_rs = CLIENT / "src" / "game" / "runtime" / "window_handler.rs"
+replace_once(
+    wh_rs,
+    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "        let key = if self.window.as_ref().is_some_and(|w| w.id() == id)\n",
+    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "        if matches!(event, WindowEvent::Touch(_)) {\n"
+    "            for synthetic in crate::android_main::touch_events(&event) {\n"
+    "                self.window_event(event_loop, id, synthetic);\n"
+    "            }\n"
+    "            return;\n"
+    "        }\n"
+    "        let key = if self.window.as_ref().is_some_and(|w| w.id() == id)\n",
+    "crate::android_main::touch_events",
+)
+
+# 9c. Missing (no-resources screen) ApplicationHandler.
+replace_once(
+    nr_rs,
+    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "        let Some(window) = self.window.clone().filter(|w| w.id() == id) else {\n",
+    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "        if matches!(event, WindowEvent::Touch(_)) {\n"
+    "            for synthetic in crate::android_main::touch_events(&event) {\n"
+    "                self.window_event(event_loop, id, synthetic);\n"
+    "            }\n"
+    "            return;\n"
+    "        }\n"
+    "        let Some(window) = self.window.clone().filter(|w| w.id() == id) else {\n",
+    "crate::android_main::touch_events",
+)
+
+print("patch: done")

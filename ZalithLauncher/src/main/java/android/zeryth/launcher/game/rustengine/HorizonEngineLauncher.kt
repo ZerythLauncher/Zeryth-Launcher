@@ -1,0 +1,186 @@
+package android.zeryth.launcher.game.rustengine
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.zeryth.launcher.game.account.Account
+import android.zeryth.launcher.utils.logging.Logger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private const val TAG = "HorizonEngineLauncher"
+
+/**
+ * Horizon 引擎启动桩（spike）：准备最小启动参数并拉起 libhorizon.so 的 NativeActivity。
+ *
+ * 与 Starling 的 `RustEngineLauncher.prepareAndLaunch` 对应，但本批 spike 有意省略：
+ * 皮肤 staging、原生模组构建应用、launcher-config 修复、native-libs 目录等。
+ * 参数文件写入 `<engineHome>/horizon-args.txt`，每行一个 argv token：
+ * `--game-dir <home>`、`--resources <filesDir>/horizon-resources/26.4.1`，
+ * 有可用 token 的账号时 `--session-file <path>`，否则 `--name <username|Steve>`。
+ */
+object HorizonEngineLauncher {
+
+    /** Intent extra: horizon-args.txt 参数文件路径。 */
+    const val EXTRA_HORIZON_ARGS_FILE = "horizon_args_file"
+
+    /** Intent extra: 游戏目录（共享给 Java/Starling 的版本游戏目录）。 */
+    const val EXTRA_HORIZON_GAME_DIR = "horizon_game_dir"
+
+    /** Intent extra: Horizon 私有 home 目录（预留给后续 JNI 使用）。 */
+    const val EXTRA_HORIZON_ENGINE_HOME = "horizon_engine_home"
+
+    /** 清单中声明的 Horizon NativeActivity 子类（仅沉浸式全屏，无游戏逻辑）。 */
+    private const val HORIZON_ACTIVITY_CLASS = "android.zeryth.launcher.engine.HorizonActivity"
+
+    private const val ARGS_FILE_NAME = "horizon-args.txt"
+
+    /**
+     * Stage files and launch the Horizon engine activity.
+     * @return null on success, otherwise a user-presentable error message.
+     */
+    suspend fun prepareAndLaunch(
+        context: Context,
+        gameHome: File,
+        versionDir: File,
+        versionName: String,
+        vanillaId: String,
+        account: Account?
+    ): String? = withContext(Dispatchers.IO) {
+        if (!RustEngineSupport.supports(RustEngineKind.HORIZON, vanillaId)) {
+            return@withContext "Horizon Engine is not available for Minecraft $vanillaId"
+        }
+        val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull()
+        if (primaryAbi != "arm64-v8a") {
+            return@withContext "Horizon Engine is only available on arm64-v8a devices (detected: ${primaryAbi ?: "unknown"})"
+        }
+        Logger.info(TAG, "Launching Horizon engine (spike)")
+        val resourcesDir = File(File(context.filesDir, "horizon-resources"), vanillaId)
+        ensurePreparedResources(context, vanillaId, resourcesDir)?.let { error ->
+            return@withContext error
+        }
+        runCatching {
+            val engineHome = RustEngineLauncher.resolveEngineHome(gameHome, versionDir)
+            RustEngineLauncher.stageVanillaLayout(gameHome, engineHome, versionDir, versionName, vanillaId)
+
+            val privateDir = context.filesDir
+            // 私有 home（prompt 建议的 filesDir/horizon_home；resolveEngineHome 无子目录参数）。
+            val horizonHome = File(privateDir, "horizon_home").apply { mkdirs() }
+
+            // 每行一个 argv token（与 Starling 的 sunrise-args.txt 约定一致）。
+            // --home：日志/崩溃报告目录（Horizon 的 Launch API 默认取
+            // HORIZON_HOME 或平台数据目录，Android 上不可靠，必须显式传入）。
+            val args = mutableListOf(
+                "--game-dir", engineHome.absolutePath,
+                "--home", horizonHome.absolutePath,
+                "--resources", resourcesDir.absolutePath
+            )
+            val session = RustEngineLauncher.writeSessionFile(privateDir, account)
+            if (session != null) {
+                args += "--session-file"
+                args += session.absolutePath
+            } else {
+                args += "--name"
+                args += account?.username ?: "Steve"
+            }
+            val argsText = args.joinToString("\n") + "\n"
+            engineHome.mkdirs()
+            val argsFile = File(engineHome, ARGS_FILE_NAME)
+            argsFile.writeText(argsText)
+            // 私有副本：libhorizon 的 android_main 无法安全读 intent extra
+            // （horizon-client 禁用 unsafe），按 filesDir 回退路径读取。
+            File(privateDir, ARGS_FILE_NAME).writeText(argsText)
+
+            val intent = Intent().apply {
+                setClassName(context.packageName, HORIZON_ACTIVITY_CLASS)
+                putExtra(EXTRA_HORIZON_ARGS_FILE, argsFile.absolutePath)
+                putExtra(EXTRA_HORIZON_GAME_DIR, engineHome.absolutePath)
+                putExtra(EXTRA_HORIZON_ENGINE_HOME, horizonHome.absolutePath)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
+            null
+        }.exceptionOrNull()?.also {
+            Logger.error(TAG, "Failed to launch Horizon engine", it)
+        }?.let { it.message ?: "Failed to launch Horizon Engine" }
+    }
+
+    /**
+     * Ensure the prepared Horizon resources tree exists in filesDir from the APK
+     * assets (`assets/horizon-resources/<vanillaId>/` tree). The tree is baked by CI
+     * (horizon-prepare) and extracted on first launch; existing files are kept
+     * (cheap resume). Returns an error message on failure (launch must not
+     * continue without resources), null on success.
+     */
+    private fun ensurePreparedResources(
+        context: Context,
+        vanillaId: String,
+        targetDir: File
+    ): String? {
+        val manifest = File(targetDir, "horizon-resources.json")
+        if (manifest.isFile) {
+            return null
+        }
+        return runCatching {
+            val started = System.currentTimeMillis()
+            val existing = countFiles(targetDir)
+            targetDir.mkdirs()
+            val copied = extractAssetTree(context, "horizon-resources/$vanillaId", targetDir)
+            if (!manifest.isFile) {
+                throw IllegalStateException(
+                    "horizon-resources.json missing after extracting assets/horizon-resources/$vanillaId (copied=$copied)"
+                )
+            }
+            val total = countFiles(targetDir)
+            Logger.info(
+                TAG,
+                "Extracted Horizon resources $vanillaId: copied=$copied before=$existing total=$total " +
+                    "in ${System.currentTimeMillis() - started}ms -> ${targetDir.absolutePath}"
+            )
+            null
+        }.exceptionOrNull()?.also {
+            Logger.error(TAG, "Failed to extract Horizon resources for $vanillaId", it)
+        }?.let { "Failed to extract Horizon resources for Minecraft $vanillaId: ${it.message ?: it::class.simpleName}" }
+    }
+
+    /** Recursively copies an APK asset folder tree; returns the number of files written. */
+    private fun extractAssetTree(context: Context, assetPath: String, destDir: File): Int {
+        val assets = context.assets
+        val entries = assets.list(assetPath) ?: return 0
+        destDir.mkdirs()
+        var written = 0
+        for (name in entries) {
+            val childAsset = "$assetPath/$name"
+            val childDest = File(destDir, name)
+            val nested = assets.list(childAsset)
+            if (!nested.isNullOrEmpty()) {
+                written += extractAssetTree(context, childAsset, childDest)
+                continue
+            }
+            val stream = runCatching { assets.open(childAsset) }.getOrNull()
+            if (stream == null) {
+                // Empty directory (or no children): create it and move on.
+                childDest.mkdirs()
+                continue
+            }
+            stream.use { input ->
+                // Cheap resume: an existing file is kept (extracted trees are immutable).
+                if (!childDest.isFile) {
+                    childDest.parentFile?.mkdirs()
+                    val part = File(childDest.parentFile, childDest.name + ".part")
+                    part.outputStream().buffered().use { output -> input.copyTo(output) }
+                    if (!part.renameTo(childDest)) {
+                        part.copyTo(childDest, overwrite = true)
+                        part.delete()
+                    }
+                    written++
+                }
+            }
+        }
+        return written
+    }
+
+    private fun countFiles(dir: File): Int =
+        if (dir.isDirectory) dir.walkTopDown().count { it.isFile } else 0
+}

@@ -73,6 +73,7 @@ import android.zeryth.launcher.game.addons.modloader.forgelike.forge.ForgeVersio
 import android.zeryth.launcher.game.addons.modloader.forgelike.neoforge.NeoForgeVersion
 import android.zeryth.launcher.game.addons.modloader.modlike.ModVersion
 import android.zeryth.launcher.game.addons.modloader.optifine.OptiFineVersion
+import android.zeryth.launcher.game.rustengine.RustEngineKind
 import android.zeryth.launcher.setting.LauncherSettings
 import android.zeryth.launcher.ui.AndroidStringText
 import android.zeryth.launcher.ui.androidText
@@ -293,15 +294,17 @@ fun <E> AddonListLayout(
 }
 
 /**
- * Rust Engine toggle card, styled like a loader card (same surface/header layout)
- * but with a switch instead of a version dropdown.
+ * Rust Engine selector card, styled like a loader card (same surface/header layout):
+ * two engine options (Starling / Horizon) inside the card area. Each option is a
+ * selectable card with a 2dp primary border when selected; unsupported options are
+ * dimmed and non-clickable. Clicking the selected option clears the selection.
  */
 @Composable
 fun RustEngineCard(
     modifier: Modifier = Modifier,
-    selected: Boolean,
-    supported: Boolean,
-    onSelectedChange: (Boolean) -> Unit = {},
+    selectedKind: RustEngineKind?,
+    supportedKinds: Set<RustEngineKind>,
+    onSelectedKindChange: (RustEngineKind?) -> Unit = {},
     shape: Shape = MaterialTheme.shapes.large,
     influencedByBackground: Boolean = true,
     color: Color = cardColor(influencedByBackground),
@@ -312,22 +315,17 @@ fun RustEngineCard(
         modifier = modifier,
         shape = shape,
         color = color,
-        contentColor = contentColor,
-        border = if (selected) {
-            androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-        } else {
-            null
-        }
+        contentColor = contentColor
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .backgroundGlass(blur, color, influencedByBackground)
+                .padding(vertical = 4.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = supported) { onSelectedChange(!selected) }
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -342,15 +340,94 @@ fun RustEngineCard(
                 AddonTextLayout(
                     modifier = Modifier.weight(1f),
                     title = stringResource(R.string.download_game_type_rust_engine),
-                    summary = when {
-                        !supported -> stringResource(R.string.download_game_rust_engine_unavailable)
-                        selected -> stringResource(R.string.download_game_rust_engine_selected)
-                        else -> stringResource(R.string.download_game_addon_available)
+                    summary = when (selectedKind) {
+                        RustEngineKind.STARLING ->
+                            stringResource(R.string.download_game_rust_engine_starling)
+                        RustEngineKind.HORIZON ->
+                            stringResource(R.string.download_game_rust_engine_horizon)
+                        null -> stringResource(R.string.download_game_addon_available)
                     }
                 )
 
                 Spacer(modifier = Modifier.width(8.dp))
             }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (kind in RustEngineKind.entries) {
+                    RustEngineOption(
+                        modifier = Modifier.weight(1f),
+                        kind = kind,
+                        selected = selectedKind == kind,
+                        supported = kind in supportedKinds,
+                        contentColor = contentColor,
+                        onClick = {
+                            onSelectedKindChange(if (selectedKind == kind) null else kind)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One engine option inside [RustEngineCard]. Selected = 2dp primary border;
+ * unsupported = dimmed (existing supported=false pattern) and non-clickable.
+ */
+@Composable
+private fun RustEngineOption(
+    modifier: Modifier = Modifier,
+    kind: RustEngineKind,
+    selected: Boolean,
+    supported: Boolean,
+    contentColor: Color,
+    onClick: () -> Unit
+) {
+    val name = when (kind) {
+        RustEngineKind.STARLING -> stringResource(R.string.download_game_rust_engine_starling)
+        RustEngineKind.HORIZON -> stringResource(R.string.download_game_rust_engine_horizon)
+    }
+    val summary = when {
+        !supported -> stringResource(R.string.download_game_rust_engine_unavailable)
+        selected -> stringResource(R.string.download_game_rust_engine_selected)
+        else -> when (kind) {
+            RustEngineKind.STARLING ->
+                stringResource(R.string.download_game_rust_engine_starling_summary)
+            RustEngineKind.HORIZON ->
+                stringResource(R.string.download_game_rust_engine_horizon_summary)
+        }
+    }
+    Surface(
+        modifier = modifier.alpha(if (supported) 1f else 0.38f),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
+        contentColor = contentColor,
+        border = if (selected) {
+            androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = supported, onClick = onClick)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.titleSmall
+            )
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }

@@ -23,6 +23,8 @@ import android.os.Parcelable
 import androidx.annotation.Keep
 import com.google.gson.annotations.SerializedName
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.rustengine.RustEngineKind
+import android.zeryth.launcher.game.rustengine.RustEngineSupport
 import android.zeryth.launcher.game.support.touch_controller.VibrationHandler
 import android.zeryth.launcher.setting.GameSettings
 import android.zeryth.launcher.setting.RendererSettings
@@ -117,6 +119,15 @@ class VersionConfig(
     @SerializedName("rustEngine")
     var rustEngine: Boolean = false
     /**
+     * Rust 引擎种类（Starling/Horizon）；null 时以 rustEngine 布尔值兼容旧配置
+     * （rustEngine=true 视为 Starling）。写入时两者保持同步（setRustEngineKind）。
+     * @JvmField：不生成 get/set 访问器，让下面的 setRustEngineKind(kind) 辅助函数
+     * 使用该 JVM 签名（Gson 直接读写字段，无需访问器）。
+     */
+    @SerializedName("rustEngineKind")
+    @JvmField
+    var rustEngineKind: RustEngineKind? = null
+    /**
      * 本实例选择的 Rust 引擎原生模组构建键（files/native/<key>）；
      * 空 = 不改引擎全局选择（files/native/current 保持原样）。
      */
@@ -147,6 +158,7 @@ class VersionConfig(
         touchVibrateKind: VibrationHandler.VibrateKind? = null,
         rustEngine: Boolean = false,
         nativeModBuild: String = "",
+        rustEngineKind: RustEngineKind? = null,
     ) : this(filePath) {
         this.isolationType = isolationType
         this.skipGameIntegrityCheck = skipGameIntegrityCheck
@@ -169,6 +181,37 @@ class VersionConfig(
         this.touchVibrateKind = touchVibrateKind
         this.rustEngine = rustEngine
         this.nativeModBuild = nativeModBuild
+        this.rustEngineKind = rustEngineKind
+    }
+
+    /**
+     * 实际生效的 Rust 引擎种类：新配置取 rustEngineKind；旧配置仅有
+     * rustEngine=true 时兼容推断；都未设置则为 null（Java 引擎）。
+     * @param vanillaId 版本的原版 id（如 "26.4.1"），用于旧配置推断：
+     * 只有 Horizon 支持该版本时推断为 HORIZON，否则仍为 STARLING。
+     */
+    fun effectiveRustEngineKind(vanillaId: String? = null): RustEngineKind? =
+        rustEngineKind ?: if (rustEngine) legacyRustEngineKind(vanillaId) else null
+
+    /**
+     * 旧配置兼容（legacy heal）：rustEngine=true 但缺少 rustEngineKind 时，
+     * 若版本仅被 Horizon 支持（26.4.1）则推断 HORIZON，其余保持 STARLING。
+     * 也覆盖 R8/Gson 曾丢失 rustEngineKind 的已安装版本，无需重装。
+     */
+    private fun legacyRustEngineKind(vanillaId: String?): RustEngineKind =
+        if (vanillaId != null &&
+            RustEngineSupport.supports(RustEngineKind.HORIZON, vanillaId) &&
+            !RustEngineSupport.supports(RustEngineKind.STARLING, vanillaId)
+        ) {
+            RustEngineKind.HORIZON
+        } else {
+            RustEngineKind.STARLING
+        }
+
+    /** 同时设置 rustEngineKind 与旧布尔字段 rustEngine，保持两字段同步。 */
+    fun setRustEngineKind(kind: RustEngineKind?) {
+        rustEngineKind = kind
+        rustEngine = kind != null
     }
 
     fun copy(): VersionConfig = VersionConfig(
@@ -194,6 +237,7 @@ class VersionConfig(
         touchVibrateKind,
         rustEngine,
         getStringNotNull(nativeModBuild),
+        rustEngineKind,
     )
 
     /**
@@ -220,6 +264,7 @@ class VersionConfig(
                 touchVibrateDuration != other.touchVibrateDuration ||
                 touchVibrateKind != other.touchVibrateKind ||
                 rustEngine != other.rustEngine ||
+                rustEngineKind != other.rustEngineKind ||
                 getStringNotNull(nativeModBuild) != getStringNotNull(other.nativeModBuild)
     }
 

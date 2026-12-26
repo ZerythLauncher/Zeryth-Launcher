@@ -39,6 +39,7 @@ import android.zeryth.launcher.game.addons.modloader.forgelike.forge.ForgeVersio
 import android.zeryth.launcher.game.addons.modloader.forgelike.neoforge.NeoForgeVersion
 import android.zeryth.launcher.game.addons.modloader.modlike.ModVersion
 import android.zeryth.launcher.game.addons.modloader.optifine.OptiFineVersion
+import android.zeryth.launcher.game.rustengine.RustEngineKind
 import android.zeryth.launcher.game.version.installed.utils.isBiggerVer
 import android.zeryth.launcher.ui.androidText
 import android.zeryth.launcher.utils.logging.Logger
@@ -78,8 +79,12 @@ class CurrentAddon {
     var quiltVersion = mutableStateOf<QuiltVersion?>(null)
     var quiltAPIVersion = mutableStateOf<ModVersion?>(null)
 
-    /** 是否选择了 Rust 引擎（选择后与其它 Java 加载器互斥） */
-    var rustEngineSelected = mutableStateOf(false)
+    /** 选择的 Rust 引擎（Starling/Horizon），null = 未选择（选择后与其它 Java 加载器互斥） */
+    var rustEngineKind = mutableStateOf<RustEngineKind?>(null)
+
+    /** 是否选择了 Rust 引擎（任一引擎），由 [rustEngineKind] 派生 */
+    val rustEngineSelected: Boolean
+        get() = rustEngineKind.value != null
 
     /** 清除所有 Java 加载器选择（Rust 引擎与它们互斥） */
     fun clearAllLoaderSelections() {

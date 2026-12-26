@@ -63,5 +63,13 @@
 # Libraries
 -keep class com.github.steveice10.opennbt.** { *; }
 
+# RustEngineKind is persisted in version.config by Gson (rustEngineKind).
+# Its @SerializedName constants pin the JSON names; this rule also keeps the
+# enum constant fields themselves so Gson's EnumTypeAdapter (which enumerates
+# them reflectively) never sees a missing constant after R8 shrinking.
+-keepclassmembers,allowobfuscation enum android.zeryth.launcher.game.rustengine.RustEngineKind {
+    <fields>;
+}
+
 # SoraEditor language-textmate
 -keep class org.jcodings.** { *; }
