@@ -98,7 +98,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: horizon-src/target
-          key: horizon-f9633b47-arm64-v1
+          key: horizon-f9633b47-arm64-v2
           restore-keys: |
             horizon-f9633b47-arm64-
 
@@ -118,11 +118,12 @@ jobs:
       - name: Patch Horizon for Android NativeActivity (Zeryth spike shim)
         run: python3 .github/scripts/patch_horizon_android.py horizon-src
 
-      # Mirrors horizon's .github/workflows/android-arm64.yml check
-      # (cargo check --target aarch64-linux-android --no-default-features ...
-      # -p horizon-client): --no-default-features drops audio/controllers/
-      # horizon-extras (gilrs/sdl3/ALSA are desktop-only), upstream's own
-      # buildable Android feature set.
+      # H4: the cdylib is horizon-game (full game composition: give_menu_look +
+      # horizon_mod_host::main_with + entry::prepare/start). --no-default-
+      # features drops audio/controllers/horizon-extras (gilrs/sdl3/ALSA are
+      # desktop-only; horizon-game's default features are exactly those plus
+      # horizon-client/client-lib-default), matching upstream's
+      # android-arm64.yml --no-default-features feature set.
       - name: Build libhorizon.so for arm64-v8a (release, spike)
         working-directory: horizon-src
         env:
@@ -132,7 +133,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo ndk --version
-          cargo ndk -t arm64-v8a --platform 26 build --locked --release --no-default-features -p horizon-client
+          cargo ndk -t arm64-v8a --platform 26 build --locked --release --no-default-features -p horizon-game
           sccache --show-stats || true
 
       - name: Collect libhorizon.so (arm64-v8a)

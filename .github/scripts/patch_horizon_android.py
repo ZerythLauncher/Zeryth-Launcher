@@ -7,12 +7,12 @@ missing/duplicated anchor fails loudly (pin drift). Idempotent: a second
 run changes nothing.
 
 Edits:
-1. crates/horizon-client/Cargo.toml: add [lib] name = "horizon"
-   (matches AndroidManifest.xml android.app.lib_name="horizon") and
-   crate-type = ["cdylib"].
-2. crates/horizon-client/src/android_main.rs (new): winit/android-activity
-   `android_main(app: AndroidApp)` entry point plus the args helper and the
-   `new_event_loop()` helper.
+1. crates/horizon-game/Cargo.toml: add [lib] name = "horizon" (matches
+   AndroidManifest.xml android.app.lib_name="horizon") and
+   crate-type = ["cdylib"]; horizon-client stays a normal rlib dependency.
+2. crates/horizon-client/src/android_main.rs (new): helpers for the Android
+   entry (resolve_and_store of the AndroidApp + args, bootlog milestone
+   logger, `new_event_loop()`), exported for horizon-game's android_main.
    - Args: the launcher writes <engineHome>/horizon-args.txt and a private
      copy <filesDir>/horizon-args.txt. The shim reads that file (no JNI
      intent read: horizon-client is #![forbid(unsafe_code)] and has no jni
@@ -33,10 +33,7 @@ Edits:
      empty Runtime and empty StartupPackages (spike: no native/wasm mods;
      horizon-mod-host is not linked here and cannot be, it depends on this
      crate).
-3. crates/horizon-client/src/lib.rs: expose pub(crate) mod android_main;
-   relax #![forbid(unsafe_code)] to #![deny(unsafe_code)] so the single
-   #[unsafe(no_mangle)] export can carry #[allow(unsafe_code)] (Rust 2024
-   unsafe attributes; no unsafe blocks are added).
+3. crates/horizon-client/src/lib.rs: expose pub mod android_main.
 4. crates/horizon-client/src/entry.rs: replace std::env::args_os().skip(1)
    with the stored tokens on Android. LaunchArguments::parse reads args
    without a program name (Command::get_args()), so no dummy argv[0] is
@@ -51,7 +48,15 @@ No home_dir()/dirs::home_dir() assumptions were found in the startup path:
 LaunchArguments::parse defaults home to data_dir_with(env)/horizon (HOME,
 XDG_DATA_HOME, else temp_dir) and the launcher now passes --home, so no
 home fallback patch is needed.
-6. Black-screen diagnosis (H2-diag): android_main.rs gains a best-effort
+6. H4: horizon-client's android_main.rs keeps the helpers (bootlog, args,
+   statics, new_event_loop) and exposes resolve_and_store(app); the cdylib is
+   now horizon-game ([lib] name=horizon, crate-type=cdylib) with its own
+   src/android_main.rs: panic hook -> horizon_client::android_main::
+   resolve_and_store -> horizon_game::main() (give_menu_look + mod-host
+   registrations + entry::prepare/start). horizon-game's main() skips
+   horizon_guest_stack::prepare_main/exit_if_compile_child on Android
+   (GuestStackUnavailable: stack inspection is unsupported there).
+7. Black-screen diagnosis (H2-diag): android_main.rs gains a best-effort
    file milestone logger `bootlog(msg)` (elapsed ms since android_main entry,
    append to <external_data_path>/horizon-boot.log, <internal_data_path>/
    horizon-boot.log and <--game-dir>/horizon-boot.log), plus bootlog calls
@@ -90,28 +95,6 @@ def replace_once(path: pathlib.Path, old: str, new: str, marker: str) -> None:
     print(f"patch: {path.relative_to(ROOT)}: patched ({marker!r})")
 
 
-# --- 1. horizon-client Cargo.toml: cdylib named horizon -------------------
-cargo = CLIENT / "Cargo.toml"
-cargo_text = read(cargo)
-LIB_BLOCK = (
-    "\n[lib]\n"
-    "# Zeryth Android spike: NativeActivity loads android.app.lib_name=\"horizon\".\n"
-    'name = "horizon"\n'
-    'crate-type = ["cdylib"]\n'
-)
-if "\n[lib]\n" not in cargo_text:
-    anchor = "\n[build-dependencies]\n"
-    if cargo_text.count(anchor) != 1:
-        raise SystemExit(
-            f"patch: Cargo.toml [build-dependencies] anchor not unique/found in {cargo} (pin drift?)"
-        )
-    cargo.write_text(cargo_text.replace(anchor, LIB_BLOCK + anchor, 1), encoding="utf-8")
-    print(f"patch: {cargo.relative_to(ROOT)}: [lib] name=horizon crate-type=cdylib")
-else:
-    if 'name = "horizon"' not in cargo_text or 'crate-type = ["cdylib"]' not in cargo_text:
-        raise SystemExit(f"patch: {cargo} has an unexpected [lib] section (pin drift?)")
-    print(f"patch: {cargo.relative_to(ROOT)}: [lib] already patched")
-
 # --- 2. android_main.rs ----------------------------------------------------
 ANDROID_MAIN = r'''//! Zeryth Android spike entry point for libhorizon.so (NativeActivity).
 //!
@@ -131,7 +114,7 @@ use std::path::PathBuf;
 #[cfg(target_os = "android")]
 use std::sync::OnceLock;
 #[cfg(target_os = "android")]
-use winit::platform::android::activity::AndroidApp;
+pub use winit::platform::android::activity::AndroidApp;
 
 #[cfg(target_os = "android")]
 static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
@@ -146,7 +129,7 @@ static BOOT_START: OnceLock<std::time::Instant> = OnceLock::new();
 /// <internal_data_path>/horizon-boot.log, and once args are stored
 /// <--game-dir>/horizon-boot.log. Best effort: errors are ignored, never
 /// panics, no unsafe code. Non-Android builds: no-op.
-pub(crate) fn bootlog(msg: &str) {
+pub fn bootlog(msg: &str) {
     #[cfg(target_os = "android")]
     {
         use std::io::Write;
@@ -291,12 +274,10 @@ fn resolve_args(app: &AndroidApp) -> Vec<String> {
     ]
 }
 
-/// winit/android-activity entry point (NativeActivity thread): exported,
-/// unmangled, "Rust" ABI `fn android_main(app: AndroidApp)`.
+/// Store the AndroidApp and resolve the launcher's args (called by the
+/// horizon-game cdylib's android_main before horizon_game::main()).
 #[cfg(target_os = "android")]
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub fn android_main(app: AndroidApp) {
+pub fn resolve_and_store(app: AndroidApp) {
     let _ = BOOT_START.set(std::time::Instant::now());
     let app_for_args = app.clone();
     let _ = ANDROID_APP.set(app);
@@ -308,22 +289,6 @@ pub fn android_main(app: AndroidApp) {
         display_args(&tokens)
     ));
     let _ = ANDROID_ARGS.set(tokens);
-    // Same engine flow as horizon-game::main(), without horizon-mod-host
-    // (spike: no native or wasm mods; Runtime/StartupPackages are empty).
-    bootlog("calling entry::prepare");
-    let startup = crate::entry::prepare();
-    bootlog("prepare returned");
-    bootlog("calling entry::start");
-    crate::entry::start(
-        horizon_mod_package::runtime::Runtime::default(),
-        |_native, _launch| (horizon_mod_package::selection::StartupPackages::read(&[]), ()),
-        crate::entry::CodeRuntime {
-            refusal: |_| None,
-            startup_refused: |_| false,
-        },
-        startup,
-    );
-    bootlog("entry::start returned");
 }
 
 /// Event loop for the loading and no-resources screens. Android requires the
@@ -368,28 +333,9 @@ lib_rs = CLIENT / "src" / "lib.rs"
 replace_once(
     lib_rs,
     "pub mod entry;\n",
-    "pub mod entry;\npub(crate) mod android_main;\n",
-    "pub(crate) mod android_main;",
+    "pub mod entry;\npub mod android_main;\n",
+    "pub mod android_main;",
 )
-lib_text = read(lib_rs)
-if "#![forbid(unsafe_code)]" in lib_text:
-    if lib_text.count("#![forbid(unsafe_code)]") != 1:
-        raise SystemExit(f"patch: forbid(unsafe_code) not unique in {lib_rs} (pin drift?)")
-    lib_rs.write_text(
-        lib_text.replace(
-            "#![forbid(unsafe_code)]",
-            "// Zeryth Android spike: deny (not forbid) so the one exported\n"
-            "// android_main can carry #[allow(unsafe_code)] for #[unsafe(no_mangle)].\n"
-            "#![deny(unsafe_code)]",
-            1,
-        ),
-        encoding="utf-8",
-    )
-    print(f"patch: {lib_rs.relative_to(ROOT)}: forbid(unsafe_code) -> deny(unsafe_code)")
-elif "#![deny(unsafe_code)]" in lib_text:
-    print(f"patch: {lib_rs.relative_to(ROOT)}: deny(unsafe_code) already present")
-else:
-    raise SystemExit(f"patch: unsafe_code lint attribute not found in {lib_rs} (pin drift?)")
 
 # --- 4. entry.rs: stored args on Android -----------------------------------
 entry_rs = CLIENT / "src" / "entry.rs"
@@ -710,5 +656,170 @@ replace_once(
     "    if game.options.headless {\n",
     "loading_screen::run_event_loop entered",
 )
+
+
+# --- 7. H4: post-check diagnostics anchors ---------------------------------
+# The shim now runs horizon_game::main() (mod-host included), so the H3
+# "engine platform socket is not installed" exit is fixed there. These extra
+# milestones and error logs cover the remaining post-check failures.
+replace_once(
+    entry_rs,
+    "    let (launch, options) = result.unwrap_or_else(|error| {\n"
+    "        eprintln!(\"Horizon: {error}\");\n"
+    "        std::process::exit(game::exit_code::USAGE);\n"
+    "    });\n",
+    "    let (launch, options) = result.unwrap_or_else(|error| {\n"
+    "        crate::android_main::bootlog(&format!(\"entry::prepare: error: {error}\"));\n"
+    "        eprintln!(\"Horizon: {error}\");\n"
+    "        std::process::exit(game::exit_code::USAGE);\n"
+    "    });\n",
+    "entry::prepare: error:",
+)
+replace_once(
+    entry_rs,
+    "    if let Err(error) = game::run_with(options, native, packages) {\n",
+    "    if let Err(error) = game::run_with(options, native, packages) {\n"
+    "        crate::android_main::bootlog(&format!(\"entry::start: run_with error: {error}\"));\n",
+    "entry::start: run_with error:",
+)
+replace_once(
+    game_rs,
+    '    crate::android_main::bootlog("game: missing_resources=None");\n',
+    '    crate::android_main::bootlog("game: missing_resources=None");\n'
+    '    crate::android_main::bootlog("game: post-check start (settings, mods, registration)");\n',
+    "game: post-check start (settings, mods, registration)",
+)
+replace_once(
+    game_rs,
+    "    if !synchronous_startup(&options) {\n"
+    "        return run_loading(options, early_settings, vanilla_root, None, started);\n"
+    "    }\n",
+    '    crate::android_main::bootlog("game: post-check done; entering loading path");\n'
+    "    if !synchronous_startup(&options) {\n"
+    "        return run_loading(options, early_settings, vanilla_root, None, started);\n"
+    "    }\n",
+    "game: post-check done; entering loading path",
+)
+
+# --- 8. H4: horizon-game as the Android cdylib (full game composition) -----
+# horizon-client's shim only called entry::prepare/start with an empty Runtime
+# and no mod-host registrations, so game::run_with exited at
+# mods::install_registration_data -> horizon_engine_slots::platform()?
+# ("engine platform socket is not installed"). horizon-game::main() composes
+# the real entry: give_menu_look() (bundled Geist fonts + design tokens via
+# menu_style::install), horizon_guest_stack, horizon_mod_host::main_with
+# (pack formats, chunk-native, mod instrumentation, engine platform slots,
+# mod_render/antidupe/chat_filter installs) and entry::prepare/start.
+GAME = CRATES / "horizon-game"
+
+# 8a. horizon-game Cargo.toml: [lib] name = "horizon", crate-type = ["cdylib"].
+game_cargo = GAME / "Cargo.toml"
+game_cargo_text = read(game_cargo)
+GAME_LIB_BLOCK = (
+    "\n[lib]\n"
+    "# Zeryth Android spike: zip the full game entry (give_menu_look + mod_host\n"
+    "# registrations + entry::start) as libhorizon.so for NativeActivity.\n"
+    'name = "horizon"\n'
+    'crate-type = ["cdylib"]\n'
+)
+if "\n[lib]\n" not in game_cargo_text:
+    anchor = "\n[dependencies]\n"
+    if game_cargo_text.count(anchor) != 1:
+        raise SystemExit(
+            f"patch: horizon-game Cargo.toml [dependencies] anchor not unique/found (pin drift?)"
+        )
+    game_cargo.write_text(game_cargo_text.replace(anchor, GAME_LIB_BLOCK + anchor, 1), encoding="utf-8")
+    print(f"patch: {game_cargo.relative_to(ROOT)}: [lib] name=horizon crate-type=cdylib")
+else:
+    if 'name = "horizon"' not in game_cargo_text or 'crate-type = ["cdylib"]' not in game_cargo_text:
+        raise SystemExit(f"patch: {game_cargo} has an unexpected [lib] section (pin drift?)")
+    print(f"patch: {game_cargo.relative_to(ROOT)}: [lib] already patched")
+
+# 8b. horizon-game lib.rs: module + relax forbid for the exported symbol;
+#     skip the desktop-only guest-stack/compile-child steps on Android.
+game_lib_rs = GAME / "src" / "lib.rs"
+replace_once(
+    game_lib_rs,
+    "mod look;\n",
+    "mod look;\n#[cfg(target_os = \"android\")]\nmod android_main;\n",
+    "mod android_main;",
+)
+game_lib_text = read(game_lib_rs)
+if "#![forbid(unsafe_code)]" in game_lib_text:
+    if game_lib_text.count("#![forbid(unsafe_code)]") != 1:
+        raise SystemExit(f"patch: forbid(unsafe_code) not unique in {game_lib_rs} (pin drift?)")
+    game_lib_rs.write_text(
+        game_lib_text.replace(
+            "#![forbid(unsafe_code)]",
+            "// Zeryth Android spike: deny (not forbid) so the exported\n"
+            "// android_main can carry #[allow(unsafe_code)] for #[unsafe(no_mangle)].\n"
+            "#![deny(unsafe_code)]",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    print(f"patch: {game_lib_rs.relative_to(ROOT)}: forbid(unsafe_code) -> deny(unsafe_code)")
+elif "#![deny(unsafe_code)]" in game_lib_text:
+    print(f"patch: {game_lib_rs.relative_to(ROOT)}: deny(unsafe_code) already present")
+else:
+    raise SystemExit(f"patch: unsafe_code lint attribute not found in {game_lib_rs} (pin drift?)")
+replace_once(
+    game_lib_rs,
+    "    horizon_guest_stack::prepare_main();\n"
+    "    horizon_mod_host::exit_if_compile_child();\n",
+    "    // Zeryth Android: horizon-guest-stack cannot inspect an Android thread's\n"
+    "    // stack (GuestStackUnavailable) and exits; skip the guest stack reservation\n"
+    "    // and the native-mod compile-child spawn on Android.\n"
+    "    #[cfg(not(target_os = \"android\"))]\n"
+    "    horizon_guest_stack::prepare_main();\n"
+    "    #[cfg(not(target_os = \"android\"))]\n"
+    "    horizon_mod_host::exit_if_compile_child();\n",
+    "Zeryth Android: horizon-guest-stack cannot inspect",
+)
+
+# 8c. horizon-game/src/android_main.rs: exported entry + panic hook + game main.
+GAME_ANDROID_MAIN = r"""//! Zeryth Android entry point for libhorizon.so (NativeActivity).
+//!
+//! Built as the horizon-game cdylib so the full game composition runs:
+//! give_menu_look() (bundled Geist fonts / design tokens), horizon_guest_stack,
+//! horizon_mod_host::main_with's registrations (pack formats, chunk-native, mod
+//! instrumentation, engine platform slots, hooks) and entry::prepare/start.
+//! Generated by .github/scripts/patch_horizon_android.py (spike).
+
+use horizon_client::android_main::{bootlog, resolve_and_store, AndroidApp};
+
+/// winit/android-activity entry point: exported, unmangled, "Rust" ABI
+/// `fn android_main(app: AndroidApp)` (android-activity 0.6).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub fn android_main(app: AndroidApp) {
+    // Panic hook FIRST: the Android spike has no visible stderr, so every
+    // panic is appended to the same horizon-boot.log files as the milestones.
+    std::panic::set_hook(Box::new(|info| {
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_owned());
+        let payload = if let Some(text) = info.payload().downcast_ref::<&str>() {
+            (*text).to_owned()
+        } else if let Some(text) = info.payload().downcast_ref::<String>() {
+            text.clone()
+        } else {
+            "non-string panic payload".to_owned()
+        };
+        bootlog(&format!("PANIC {location}: {payload}"));
+    }));
+    resolve_and_store(app);
+    bootlog("game android_main: calling horizon_game::main");
+    crate::main();
+    bootlog("game android_main: horizon_game::main returned");
+}
+"""
+game_am_path = GAME / "src" / "android_main.rs"
+if game_am_path.is_file() and game_am_path.read_text(encoding="utf-8") == GAME_ANDROID_MAIN:
+    print(f"patch: {game_am_path.relative_to(ROOT)}: already present")
+else:
+    game_am_path.write_text(GAME_ANDROID_MAIN, encoding="utf-8")
+    print(f"patch: {game_am_path.relative_to(ROOT)}: written")
 
 print("patch: done")
