@@ -90,6 +90,17 @@ home fallback patch is needed.
    mapped_key/mouse_mapping/debug_key/mapped_key_event, held tokens fold into
    the PadState as Starling's does; playing/FPS are published per frame; reload
    rereads horizon-touch.json.
+12. C4 (overlay host + zeryth suppression): the launcher hosts
+   ZerythControlsOverlay on HorizonActivity (same NativeActivity hosting as
+   StarlingActivity: onResume sync/resume, onPause pause, onDestroy destroy)
+   and the engine mirrors Starling's zeryth_controls() gate: touch.rs gains
+   set_zeryth_controls/zeryth_controls; draw(), control_at(),
+   control_at_point() and custom_at() suppress the in-engine MCPE controls
+   while the marker is present; update() keeps running so look, hotbar taps
+   and fingers still work; Game::zeryth_overlay_refresh mirrors the marker
+   into the static and bootlogs transitions (`zeryth suppression on/off`).
+   Horizon's crosshair is always drawn (no touch_hides_crosshair equivalent)
+   and the vendored touch draw has no hub button (BALL stays stored-only).
 8. H7 touch: android_main.rs gains touch_events() (first 5 touches logged to
    horizon-boot.log, Touch -> CursorMoved + MouseInput Left synthesis) called
    from loading_screen::App, window_handler::Game and no_resources::Missing.
@@ -3038,6 +3049,143 @@ replace_once(
         self.input_frame();
 """,
     "self.title.is_none()\n                && !self.pause",
+)
+
+
+# --- 13. C4: Zeryth controls suppression gate (overlay owns touch) ----------
+# Mirrors Starling's android_controls zeryth_controls() patch
+# (patch_starling_display_name.py: layout.rs flag + draw/control_at/
+# control_at_point/custom_at gates + crosshair): with zeryth-controls.json
+# present the launcher's Compose overlay draws the ZL2/ZL1 controls over the
+# game; the engine keeps look, hotbar and menus but draws and hit-tests no
+# touch controls of its own. Horizon's HUD always draws the crosshair (hud.rs
+# has no touch_hides_crosshair equivalent) and the vendored touch draw has no
+# hub button (ZERYTH_BALL stays stored-only from C3).
+touch_rs = CRATES / "horizon-client-render" / "src" / "touch.rs"
+replace_once(
+    touch_rs,
+    "use std::time::{Duration, Instant};\n",
+    "use std::time::{Duration, Instant};\n\n"
+    "/// Zeryth C4: the hosting launcher's Compose controls are drawn over the\n"
+    "/// game (ZL2/ZL1); the engine keeps look, hotbar and menus but draws and\n"
+    "/// hit-tests no touch controls of its own (mirrors Starling's\n"
+    "/// android_controls::zeryth_controls).\n"
+    "pub static ZERYTH_CONTROLS: std::sync::atomic::AtomicBool =\n"
+    "    std::sync::atomic::AtomicBool::new(false);\n\n"
+    "pub fn set_zeryth_controls(on: bool) {\n"
+    "    ZERYTH_CONTROLS.store(on, std::sync::atomic::Ordering::SeqCst);\n"
+    "}\n\n"
+    "pub fn zeryth_controls() -> bool {\n"
+    "    ZERYTH_CONTROLS.load(std::sync::atomic::Ordering::SeqCst)\n"
+    "}\n",
+    "pub static ZERYTH_CONTROLS:",
+)
+
+# 13a. touch.rs control_at(): no built-in button under a finger while the
+# launcher's overlay owns the buttons. update() keeps running: land() sees
+# control_at() == None and makes every finger a Look gesture (camera delta,
+# short tap, hold) exactly as Starling's pointer() does with control_at gated;
+# held fingers stay tracked so look never sticks.
+replace_once(
+    touch_rs,
+    "    pub fn control_at(&self, point: [f32; 2]) -> Option<Control> {\n"
+    "        Control::ALL.into_iter().rev().find(|&c| {\n",
+    "    pub fn control_at(&self, point: [f32; 2]) -> Option<Control> {\n"
+    "        // Zeryth C4: the launcher's overlay controls own the buttons.\n"
+    "        if zeryth_controls() {\n"
+    "            return None;\n"
+    "        }\n"
+    "        Control::ALL.into_iter().rev().find(|&c| {\n",
+    "Zeryth C4: the launcher's overlay controls own the buttons.",
+)
+
+# 13b. custom.rs custom_at()/control_at_point(): the launcher's layer owns
+# custom buttons too; neither a hit-test nor a press can come from the engine.
+custom_rs = CRATES / "horizon-client-render" / "src" / "touch" / "custom.rs"
+replace_once(
+    custom_rs,
+    "    pub fn custom_at(&self, point: [f32; 2]) -> Option<usize> {\n"
+    "        (0..self.settings.custom_buttons.len())\n",
+    "    pub fn custom_at(&self, point: [f32; 2]) -> Option<usize> {\n"
+    "        // Zeryth C4: the launcher's overlay controls own the buttons.\n"
+    "        if super::zeryth_controls() {\n"
+    "            return None;\n"
+    "        }\n"
+    "        (0..self.settings.custom_buttons.len())\n",
+    "Zeryth C4: the launcher's overlay controls own the buttons.\n        if super::zeryth_controls() {",
+)
+replace_once(
+    custom_rs,
+    "    pub fn control_at_point(&self, point: [f32; 2]) -> bool {\n"
+    "        self.custom_at(point).is_some() || self.control_at(point).is_some()\n",
+    "    pub fn control_at_point(&self, point: [f32; 2]) -> bool {\n"
+    "        // Zeryth C4: the launcher's overlay controls own the buttons.\n"
+    "        if super::zeryth_controls() {\n"
+    "            return false;\n"
+    "        }\n"
+    "        self.custom_at(point).is_some() || self.control_at(point).is_some()\n",
+    "            return false;\n        }\n        self.custom_at(point).is_some()",
+)
+
+# 13c. draw.rs draw(): the launcher's overlay draws ZL2/ZL1 over the game;
+# the engine draws no touch controls (buttons, joystick, custom, tap marker).
+draw_rs = CRATES / "horizon-client-render" / "src" / "touch" / "draw.rs"
+replace_once(
+    draw_rs,
+    "    pub fn draw(&self, b: &mut HudBatch, a: &HudAtlas) {\n"
+    "        let state = self.state();\n",
+    "    pub fn draw(&self, b: &mut HudBatch, a: &HudAtlas) {\n"
+    "        // Zeryth C4: the launcher's overlay draws the controls over the game.\n"
+    "        if super::zeryth_controls() {\n"
+    "            return;\n"
+    "        }\n"
+    "        let state = self.state();\n",
+    "the launcher's overlay draws the controls over the game.",
+)
+
+# 13d. game.rs init: seed the gate static with the initial marker state (the
+# suppression static mirrors Game.zeryth_overlay from the first frame). Log
+# only when the overlay is active at launch.
+replace_once(
+    game_rs,
+    "            zeryth_overlay: crate::android_main::zeryth_controls_present(&Self::game_dir()),\n",
+    "            // Zeryth C4: the render suppression gate mirrors the marker\n"
+    "            // from the first frame; refresh keeps it in sync after that.\n"
+    "            zeryth_overlay: {\n"
+    "                let present =\n"
+    "                    crate::android_main::zeryth_controls_present(&Self::game_dir());\n"
+    "                horizon_client_render::touch::set_zeryth_controls(present);\n"
+    "                if present {\n"
+    "                    crate::android_main::bootlog(\"zeryth suppression on\");\n"
+    "                }\n"
+    "                present\n"
+    "            },\n",
+    "set_zeryth_controls(present);",
+)
+
+# 13e. pad/mod.rs zeryth_overlay_refresh: edge-triggered bootlog of the
+# suppression transitions and mirror the marker into the render gate.
+replace_once(
+    pad_rs,
+    "        self.zeryth_overlay_checked = Instant::now();\n"
+    "        self.zeryth_overlay = crate::android_main::zeryth_controls_present(&Self::game_dir());\n"
+    "    }\n",
+    "        self.zeryth_overlay_checked = Instant::now();\n"
+    "        let present = crate::android_main::zeryth_controls_present(&Self::game_dir());\n"
+    "        if present != self.zeryth_overlay {\n"
+    "            // Zeryth C4: edge-triggered bootlog (marker added/removed).\n"
+    "            crate::android_main::bootlog(if present {\n"
+    "                \"zeryth suppression on\"\n"
+    "            } else {\n"
+    "                \"zeryth suppression off\"\n"
+    "            });\n"
+    "        }\n"
+    "        self.zeryth_overlay = present;\n"
+    "        // Zeryth C4: single source of truth - the render touch gate mirrors\n"
+    "        // the marker field (overlay present = launcher controls own touch).\n"
+    "        horizon_client_render::touch::set_zeryth_controls(present);\n"
+    "    }\n",
+    "\"zeryth suppression off\"",
 )
 
 print("patch: done")
