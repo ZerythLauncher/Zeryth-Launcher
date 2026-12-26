@@ -31,8 +31,8 @@ object HorizonEngineLauncher {
     /** Intent extra: Horizon 私有 home 目录（预留给后续 JNI 使用）。 */
     const val EXTRA_HORIZON_ENGINE_HOME = "horizon_engine_home"
 
-    /** 清单中声明的 NativeActivity 组件类名（android:name="android.app.NativeActivity"）。 */
-    private const val HORIZON_ACTIVITY_CLASS = "android.app.NativeActivity"
+    /** 清单中声明的 Horizon NativeActivity 子类（仅沉浸式全屏，无游戏逻辑）。 */
+    private const val HORIZON_ACTIVITY_CLASS = "android.zeryth.launcher.engine.HorizonActivity"
 
     private const val ARGS_FILE_NAME = "horizon-args.txt"
 

@@ -176,16 +176,19 @@
                 android:value="starling_on_create" />
         </activity>
 
-        <!-- Horizon engine spike (batch 1): plain NativeActivity hosting libhorizon.so,
-             arm64-v8a only (enforced in HorizonEngineLauncher). No android.app.func_name
+        <!-- Horizon engine spike: NativeActivity subclass hosting libhorizon.so,
+             arm64-v8a only (enforced in HorizonEngineLauncher). The subclass only
+             applies immersive fullscreen (hidden system bars, transient by swipe,
+             shortEdges cutout) like StarlingActivity. No android.app.func_name
              meta-data: winit's default android_main entry point. -->
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="android.zeryth.launcher.engine.HorizonActivity"
             android:exported="false"
             android:process=":horizon"
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:resizeableActivity="false"
+            android:windowLayoutInDisplayCutoutMode="shortEdges"
             android:theme="@style/Starling.Game"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender">
             <meta-data
