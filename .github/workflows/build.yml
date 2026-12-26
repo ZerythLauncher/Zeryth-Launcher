@@ -128,10 +128,21 @@ jobs:
         working-directory: horizon-src
         env:
           RUSTC_BOOTSTRAP: "1"
-          RUSTFLAGS: "-Zthreads=8 -C link-arg=-Wl,-z,max-page-size=16384"
           CARGO_INCREMENTAL: "0"
         run: |
           set -euo pipefail
+          # Android's rustc target uses pthread-key based TLS (has_thread_local =
+          # false in rustc_target base/android.rs), and bionic allows only 128
+          # pthread keys (PTHREAD_KEYS_MAX). Horizon's crate graph uses more than
+          # that many `thread_local!` statics; the 129th first-touch on the newly
+          # spawned "Server thread" aborts inside std LazyKey::lazy_init with
+          # "fatal runtime error: out of TLS keys" (SIGABRT, not a Rust panic).
+          # Mirror Starling's Android build: -Z has-thread-local=yes makes the
+          # crates use emulated ELF TLS instead of pthread keys, and the NDK
+          # builtins archive provides the __emutls_* runtime.
+          EMUTLS_A=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/*/lib/linux/libclang_rt.builtins-aarch64-android.a | sort -V | tail -1)
+          test -f "$EMUTLS_A"
+          export RUSTFLAGS="-Zthreads=8 -Z has-thread-local=yes -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=$EMUTLS_A"
           cargo ndk --version
           cargo ndk -t arm64-v8a --platform 26 build --lib --locked --release --no-default-features -p horizon-game
           sccache --show-stats || true
