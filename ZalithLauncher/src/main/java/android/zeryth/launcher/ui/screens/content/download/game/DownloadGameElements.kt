@@ -365,6 +365,7 @@ fun RustEngineCard(
                         kind = kind,
                         selected = selectedKind == kind,
                         supported = kind in supportedKinds,
+                        contentColor = contentColor,
                         onClick = {
                             onSelectedKindChange(if (selectedKind == kind) null else kind)
                         }
@@ -385,6 +386,7 @@ private fun RustEngineOption(
     kind: RustEngineKind,
     selected: Boolean,
     supported: Boolean,
+    contentColor: Color,
     onClick: () -> Unit
 ) {
     val name = when (kind) {
