@@ -168,6 +168,129 @@ jobs:
           path: horizon-build/arm64-v8a
           if-no-files-found: error
 
+      # Prepared Horizon resources (H3): horizon-prepare --prepare from Mojang's
+      # pinned 26.4.1 inputs (research-lock.json: manifest 2e78ccd2, client
+      # c51ee711, server 20079a47, java_major 25). Libraries and the non-sound
+      # asset objects are cached; sounds (~380MB) stay out (optional, silent).
+      - name: Set up JDK 25 for horizon-prepare exporters
+        uses: actions/setup-java@v6
+        with:
+          distribution: "temurin"
+          java-version: "25"
+
+      - name: Cache Horizon prepare inputs (libraries + assets)
+        id: prepare-input-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            horizon-prepare-cache/libraries
+            horizon-prepare-cache/assets
+          key: horizon-prepare-inputs-26.4.1-2e78ccd2-0ce67b61-${{ hashFiles('.github/workflows/build.yml') }}
+
+      - name: Download Horizon prepare inputs (version JSON, jars, libraries, non-sound assets)
+        run: |
+          set -euo pipefail
+          MC="$RUNNER_TEMP/horizon-mc"
+          BASE="$PWD/horizon-prepare-cache"
+          mkdir -p "$MC" "$BASE/libraries" "$BASE/assets/indexes" "$BASE/assets/objects"
+          # Version JSON URL from Mojang's manifest; pin the JSON's SHA-1.
+          curl -fsSL --retry 3 https://launchermeta.mojang.com/mc/game/version_manifest_v2.json -o "$MC/version_manifest.json"
+          url=$(jq -r '.versions[] | select(.id == "26.4.1") | .url' "$MC/version_manifest.json" | head -1)
+          test -n "$url" -a "$url" != "null"
+          curl -fsSL --retry 3 "$url" -o "$MC/26.4.1.json"
+          manifest_sha1=$(sha1sum "$MC/26.4.1.json" | cut -d' ' -f1)
+          test "$manifest_sha1" = "2e78ccd27d8b41f8450ba452a9d47689ee544578" || { echo "::error::26.4.1.json sha1 $manifest_sha1 != research-lock.json pin"; exit 1; }
+          client_url=$(jq -r '.downloads.client.url' "$MC/26.4.1.json")
+          client_sha1=$(jq -r '.downloads.client.sha1' "$MC/26.4.1.json")
+          server_url=$(jq -r '.downloads.server.url' "$MC/26.4.1.json")
+          server_sha1=$(jq -r '.downloads.server.sha1' "$MC/26.4.1.json")
+          test "$client_sha1" = "c51ee711a01fe08367403248f57ab6be85b372ac" || { echo "::error::client sha1 $client_sha1 != research-lock.json pin"; exit 1; }
+          test "$server_sha1" = "20079a472e74225dc17f924ae69eb7710b372f58" || { echo "::error::server sha1 $server_sha1 != research-lock.json pin"; exit 1; }
+          curl -fsSL --retry 3 "$client_url" -o "$MC/client.jar"
+          test "$(sha1sum "$MC/client.jar" | cut -d' ' -f1)" = "$client_sha1" || { echo "::error::client.jar sha1 mismatch"; exit 1; }
+          curl -fsSL --retry 3 "$server_url" -o "$MC/server.jar"
+          test "$(sha1sum "$MC/server.jar" | cut -d' ' -f1)" = "$server_sha1" || { echo "::error::server.jar sha1 mismatch"; exit 1; }
+          echo "HORIZON_MC_INPUTS=$MC" >> "$GITHUB_ENV"
+          if [ "${{ steps.prepare-input-cache.outputs.cache-hit }}" = "true" ]; then
+            echo "prepare inputs cache hit"
+            exit 0
+          fi
+          export BASE
+          # Libraries: every artifact in the pinned version JSON at its Maven path, sha1-checked.
+          jq -r '.libraries[] | .downloads.artifact | select(. != null) | [.path, .url, .sha1] | @tsv' "$MC/26.4.1.json" > "$RUNNER_TEMP/libs.tsv"
+          echo "libraries: $(wc -l < "$RUNNER_TEMP/libs.tsv")"
+          xargs -P 8 -n 3 bash -c '
+            path="$0"; url="$1"; sha="$2"
+            out="$BASE/libraries/$path"
+            if [ -f "$out" ] && [ "$(sha1sum "$out" | cut -d" " -f1)" = "$sha" ]; then exit 0; fi
+            mkdir -p "$(dirname "$out")"
+            curl -fsSL --retry 3 --retry-delay 2 "$url" -o "$out.tmp"
+            got=$(sha1sum "$out.tmp" | cut -d" " -f1)
+            if [ "$got" != "$sha" ]; then echo "sha1 mismatch $out: $got != $sha" >&2; exit 1; fi
+            mv "$out.tmp" "$out"
+          ' < "$RUNNER_TEMP/libs.tsv"
+          # Assets: index + every non-sound object (sounds are ~380MB and optional).
+          idx_url=$(jq -r '.assetIndex.url' "$MC/26.4.1.json")
+          idx_sha=$(jq -r '.assetIndex.sha1' "$MC/26.4.1.json")
+          idx_id=$(jq -r '.assetIndex.id' "$MC/26.4.1.json")
+          curl -fsSL --retry 3 "$idx_url" -o "$BASE/assets/indexes/$idx_id.json"
+          test "$(sha1sum "$BASE/assets/indexes/$idx_id.json" | cut -d' ' -f1)" = "$idx_sha" || { echo "::error::asset index sha1 mismatch"; exit 1; }
+          jq -r '.objects | to_entries[] | select(.key != "minecraft/sounds.json" and (.key | startswith("minecraft/sounds/") | not)) | [.value.hash, .value.size] | @tsv' "$BASE/assets/indexes/$idx_id.json" > "$RUNNER_TEMP/objects.tsv"
+          echo "asset objects (non-sound): $(wc -l < "$RUNNER_TEMP/objects.tsv")"
+          xargs -P 8 -n 2 bash -c '
+            hash="$0"; size="$1"
+            out="$BASE/assets/objects/${hash:0:2}/$hash"
+            if [ -f "$out" ] && [ "$(stat -c %s "$out")" = "$size" ] && [ "$(sha1sum "$out" | cut -d" " -f1)" = "$hash" ]; then exit 0; fi
+            mkdir -p "$(dirname "$out")"
+            curl -fsSL --retry 3 --retry-delay 2 "https://resources.download.minecraft.net/${hash:0:2}/$hash" -o "$out.tmp"
+            got=$(sha1sum "$out.tmp" | cut -d" " -f1)
+            if [ "$got" != "$hash" ]; then echo "sha1 mismatch $out: $got != $hash" >&2; exit 1; fi
+            mv "$out.tmp" "$out"
+          ' < "$RUNNER_TEMP/objects.tsv"
+          du -sh "$BASE/libraries" "$BASE/assets"
+
+      - name: Prepare Horizon resources for 26.4.1 (horizon-prepare)
+        run: |
+          set -euo pipefail
+          MC="$HORIZON_MC_INPUTS"
+          BASE="$PWD/horizon-prepare-cache"
+          OUT="$PWD/horizon-prepared/26.4.1"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          cd horizon-src
+          cargo run --release --locked -p horizon-prepare -- \
+            --prepare \
+            --root . \
+            --version-json "$MC/26.4.1.json" \
+            --client-jar "$MC/client.jar" \
+            --server-jar "$MC/server.jar" \
+            --libraries-dir "$BASE/libraries" \
+            --assets-dir "$BASE/assets" \
+            --output "$OUT" 2>&1 | tee /tmp/horizon-prepare.log
+          test -f "$OUT/horizon-resources.json"
+
+      - name: Measure prepared Horizon resources
+        run: |
+          set -euo pipefail
+          OUT="$PWD/horizon-prepared/26.4.1"
+          echo "prepared top-level:"
+          find "$OUT" -maxdepth 1 -mindepth 1 | sort
+          echo "files: $(find "$OUT" -type f | wc -l)"
+          du -sh "$OUT"
+          du -sh "$OUT"/* | sort -h | tail -20
+          compressed=$(tar -C "$OUT" -czf - . | wc -c)
+          echo "compressed_bytes: $compressed"
+          echo "compressed_mib: $((compressed / 1024 / 1024))"
+          echo "tree listing head:"
+          find "$OUT" -maxdepth 3 -type f | sort | head -30
+
+      - name: Upload Horizon prepared resources (26.4.1)
+        uses: actions/upload-artifact@v7
+        with:
+          name: horizon-resources-26.4.1
+          path: horizon-prepared/26.4.1
+          if-no-files-found: error
+
   build:
     if: github.event_name != 'pull_request'
     needs: engine-libs-horizon
