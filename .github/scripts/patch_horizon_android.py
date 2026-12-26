@@ -68,6 +68,18 @@ home fallback patch is needed.
    synthesis at loading_screen::App and Game::window_event is skipped while
    TouchControls own play.
    Bootlog: first 5 `mcpe touch`, first `mcpe pad`, first `mcpe draw`.
+10. C2 (complete MCPE scheme surface): the Options > Controls page gains an
+   Android-only "Touch Controls..." button opening Page::Touch (all four
+   Mode::SCHEMES in Starling's order/labels, the toggles and sliders
+   touch::Settings shares with Starling's options page); changes edit
+   Settings::touch, and options.rs saves the live layout to horizon-touch.json
+   and updates TouchControls; a changed layout saves to horizon-touch.json on the
+   options' Changed/Close (bootlog `touch settings saved mode=.. split=..`).
+   Hotbar taps select the slot via the number-key path (`mcpe hotbar slot=n`);
+   Chat/Settings/Debug/Perspective buttons dispatch as their key shortcuts
+   (`mcpe button ...`); tap schemes aim a tap at its surface point
+   (`mcpe_tap_aim` consumed by Game::aim for that tick); touch look gets
+   Starling's 1.75x/0.15-floor mobile sensitivity ratio.
 8. H7 touch: android_main.rs gains touch_events() (first 5 touches logged to
    horizon-boot.log, Touch -> CursorMoved + MouseInput Left synthesis) called
    from loading_screen::App, window_handler::Game and no_resources::Missing.
@@ -337,6 +349,31 @@ pub(crate) fn mcpe_log_draw() {
     static LOGGED: AtomicBool = AtomicBool::new(false);
     if !LOGGED.swap(true, Ordering::Relaxed) {
         bootlog("mcpe draw first call");
+    }
+}
+
+/// Zeryth C2: bootlog the first in-world MCPE hotbar tap (slot 0..8).
+pub(crate) fn mcpe_log_hotbar(slot: usize) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        bootlog(&format!("mcpe hotbar slot={slot}"));
+    }
+}
+
+/// Zeryth C2: bootlog the first use of each on-screen icon button.
+pub(crate) fn mcpe_log_button(name: &'static str) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static SEEN: AtomicU32 = AtomicU32::new(0);
+    let bit = match name {
+        "chat" => 1,
+        "settings" => 2,
+        "debug" => 4,
+        "perspective" => 8,
+        _ => return,
+    };
+    if SEEN.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+        bootlog(&format!("mcpe button {name}"));
     }
 }
 
@@ -1187,63 +1224,108 @@ replace_once(
     "        if matches!(event, WindowEvent::Touch(_)) && !self.scripted_run() {\n"
     "            self.last_input = Instant::now();\n"
     "        }\n",
-    "        if let WindowEvent::Touch(touch) = &event\n"
-    "            && !self.scripted_run()\n"
-    "        {\n"
-    "            self.last_input = Instant::now();\n"
-    "            // Zeryth C1: in-world MCPE touch controls. The H7 menu synthesis\n"
-    "            // is skipped for this touch while mcpe_touch_active(), so the\n"
-    "            // controls are the single consumer; menus keep synthesis because\n"
-    "            // mcpe_touch_active() is Playing-only.\n"
-    "            if self.mcpe_touch_active() {\n"
-    "                let size = self\n"
-    "                    .window\n"
-    "                    .as_ref()\n"
-    "                    .map(|w| w.inner_size())\n"
-    "                    .unwrap_or_default();\n"
-    "                let (width, height) = (size.width.max(1), size.height.max(1));\n"
-    "                self.touch_controls.viewport(width, height);\n"
-    "                let point = [\n"
-    "                    touch.location.x as f32 / width as f32,\n"
-    "                    touch.location.y as f32 / height as f32,\n"
-    "                ];\n"
-    "                let started = touch.phase == winit::event::TouchPhase::Started;\n"
-    "                // Mirror Starling's Android controls: Cancelled lifts the\n"
-    "                // finger as Ended does (touch.rs lift() removes its role).\n"
-    "                let ended = matches!(\n"
-    "                    touch.phase,\n"
-    "                    winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled\n"
-    "                );\n"
-    "                // Read when the finger lands (touch.rs snapshots it in land()):\n"
-    "                // whether a hold on the world uses the held item.\n"
-    "                self.touch_controls.hold_uses_item = self\n"
-    "                    .inventory\n"
-    "                    .get(self.selected)\n"
-    "                    .and_then(|stack| stack.as_ref())\n"
-    "                    .is_some_and(|stack| {\n"
-    "                        horizon_client_render::touch::item_uses_on_tap(&stack.item)\n"
-    "                    });\n"
-    "                let delta = self.touch_controls.update(touch.id, point, started, ended);\n"
-    "                crate::android_main::mcpe_log_touch(touch.id, touch.phase, point, delta);\n"
-    "                if delta != [0.0, 0.0] {\n"
-    "                    // Camera turn in degrees (touch sensitivity included);\n"
-    "                    // 0.15 deg per mouse unit, so the frame's apply_mouse_look\n"
-    "                    // turns it with exactly the mouse path's sensitivity,\n"
-    "                    // invert, smooth camera, scoping and zoom, bypassing only\n"
-    "                    // its captured/focused gate for mcpe_touch_active().\n"
-    "                    let turn = horizon_client_render::touch::camera_delta(\n"
-    "                        delta,\n"
-    "                        width,\n"
-    "                        height,\n"
-    "                        &self.touch_controls.settings,\n"
-    "                    );\n"
-    "                    if turn != [0.0, 0.0] {\n"
-    "                        self.mouse\n"
-    "                            .add_motion(f64::from(turn[0]) / 0.15, f64::from(turn[1]) / 0.15);\n"
-    "                    }\n"
-    "                }\n"
-    "            }\n"
-    "        }\n",
+    r"""        if let WindowEvent::Touch(touch) = &event
+            && !self.scripted_run()
+        {
+            self.last_input = Instant::now();
+            // Zeryth C1: in-world MCPE touch controls. The H7 menu synthesis
+            // is skipped for this touch while mcpe_touch_active(), so the
+            // controls are the single consumer; menus keep synthesis because
+            // mcpe_touch_active() is Playing-only.
+            if self.mcpe_touch_active() {
+                let size = self
+                    .window
+                    .as_ref()
+                    .map(|w| w.inner_size())
+                    .unwrap_or_default();
+                let (width, height) = (size.width.max(1), size.height.max(1));
+                self.touch_controls.viewport(width, height);
+                let point = [
+                    touch.location.x as f32 / width as f32,
+                    touch.location.y as f32 / height as f32,
+                ];
+                let started = touch.phase == winit::event::TouchPhase::Started;
+                // Mirror Starling's Android controls: Cancelled lifts the
+                // finger as Ended does (touch.rs lift() removes its role).
+                let ended = matches!(
+                    touch.phase,
+                    winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
+                );
+                // Read when the finger lands (touch.rs snapshots it in land()):
+                // whether a hold on the world uses the held item.
+                self.touch_controls.hold_uses_item = self
+                    .inventory
+                    .get(self.selected)
+                    .and_then(|stack| stack.as_ref())
+                    .is_some_and(|stack| {
+                        horizon_client_render::touch::item_uses_on_tap(&stack.item)
+                    });
+                // Zeryth C2: a tap on the hotbar selects its slot (Starling's
+                // pointer() hotbar handling: Started, no control under the
+                // finger, the GUI-pixel hotbar rect) through the number-key
+                // path; the finger is ignored so it never becomes a world tap.
+                let mut hotbar_tap = None;
+                if started && self.touch_controls.control_at(point).is_none() {
+                    let gui =
+                        Self::gui_metrics([width, height], self.settings.gui_scale_inputs());
+                    let gui_point = [
+                        touch.location.x as f32 / gui.scale,
+                        touch.location.y as f32 / gui.scale,
+                    ];
+                    if let Some(slot) = horizon_client_render::touch::hotbar_slot(
+                        gui.width,
+                        gui.height,
+                        gui_point,
+                    ) {
+                        self.touch_controls.ignore(touch.id);
+                        hotbar_tap = Some(slot);
+                    }
+                }
+                let delta = if hotbar_tap.is_some() {
+                    [0.0, 0.0]
+                } else {
+                    self.touch_controls.update(touch.id, point, started, ended)
+                };
+                crate::android_main::mcpe_log_touch(touch.id, touch.phase, point, delta);
+                if let Some(slot) = hotbar_tap {
+                    self.mcpe_hotbar_tap(slot);
+                    crate::android_main::mcpe_log_hotbar(slot);
+                }
+                if delta != [0.0, 0.0] {
+                    // Camera turn in degrees (touch sensitivity included);
+                    // 0.15 deg per mouse unit, so the frame's apply_mouse_look
+                    // turns it with exactly the mouse path's sensitivity,
+                    // invert, smooth camera, scoping and zoom, bypassing only
+                    // its captured/focused gate for mcpe_touch_active().
+                    let mut turn = horizon_client_render::touch::camera_delta(
+                        delta,
+                        width,
+                        height,
+                        &self.touch_controls.settings,
+                    );
+                    if turn != [0.0, 0.0] {
+                        // Starling's mobile touch look carries its 1.75x
+                        // thumb-turn boost and 0.15 mouse floor (`mouse_scale` in
+                        // crates/sunrise-client-render/src/android_controls.rs:125);
+                        // MouseLook applies the bare vanilla curve, so scale by
+                        // the same ratio here (touch look only) to match it.
+                        let m = f64::from(self.settings.sensitivity.clamp(0.0, 1.0));
+                        let ss = m * 0.6 + 0.2;
+                        let vanilla = ss * ss * ss * 8.0;
+                        let boost = vanilla.max(0.15) * 1.75 / vanilla;
+                        turn = [
+                            (f64::from(turn[0]) * boost) as f32,
+                            (f64::from(turn[1]) * boost) as f32,
+                        ];
+                        self.mouse.add_motion(
+                            f64::from(turn[0]) / 0.15,
+                            f64::from(turn[1]) / 0.15,
+                        );
+                    }
+                }
+            }
+        }
+""",
     "crate::android_main::mcpe_log_touch",
 )
 
@@ -1401,52 +1483,67 @@ replace_once(
     "        for button in std::mem::take(&mut self.pad.taps) {\n"
     "            self.pad.injected.set(button, false);\n"
     "        }\n",
-    "        let mut state = hardware.merge(&self.pad.injected);\n"
-    "        for button in std::mem::take(&mut self.pad.taps) {\n"
-    "            self.pad.injected.set(button, false);\n"
-    "        }\n"
-    "        // Zeryth C1: in-world MCPE touch controls (Android, Playing, no\n"
-    "        // zeryth-controls.json marker). poll_state/key_events/take_tap are\n"
-    "        // consumed exactly once here, once per loop iteration before the pad\n"
-    "        // edges and the tick, as Starling's mobile_frame does. C4 formalizes\n"
-    "        // the marker gate; the marker stat is the interim equivalent.\n"
-    "        let (touch_keys, touch_tap): (Vec<(String, bool)>, Option<bool>) =\n"
-    "            if self.mcpe_touch_active() {\n"
-    "                let touch = self.touch_controls.poll_state();\n"
-    "                crate::android_main::mcpe_log_pad(&touch, self.touch_controls.aim);\n"
-    "                // Merge into the controller state the game already reads: buttons\n"
-    "                // OR and triggers clamp-add (PadState::merge); a touch stick wins\n"
-    "                // its axis pair only when its magnitude exceeds the pad's\n"
-    "                // (Starling's touch/pad fold).\n"
-    "                let base_left = state.left;\n"
-    "                let base_right = state.right;\n"
-    "                state = state.merge(&touch);\n"
-    "                state.left = if touch.left[0].hypot(touch.left[1])\n"
-    "                    > base_left[0].hypot(base_left[1])\n"
-    "                {\n"
-    "                    touch.left\n"
-    "                } else {\n"
-    "                    base_left\n"
-    "                };\n"
-    "                state.right = if touch.right[0].hypot(touch.right[1])\n"
-    "                    > base_right[0].hypot(base_right[1])\n"
-    "                {\n"
-    "                    touch.right\n"
-    "                } else {\n"
-    "                    base_right\n"
-    "                };\n"
-    "                (\n"
-    "                    self.touch_controls.key_events(),\n"
-    "                    self.touch_controls.take_tap(),\n"
-    "                )\n"
-    "            } else {\n"
-    "                // Off play (menus, prompts, pause, overlay marker): release every\n"
-    "                // touch finger/button so nothing stays held while a menu owns the\n"
-    "                // screen, and let any custom-button releases go out.\n"
-    "                self.touch_controls.clear();\n"
-    "                (self.touch_controls.key_events(), None)\n"
-    "            };\n",
-    "let (touch_keys, touch_tap): (Vec<(String, bool)>, Option<bool>) =",
+    r"""        let mut state = hardware.merge(&self.pad.injected);
+        for button in std::mem::take(&mut self.pad.taps) {
+            self.pad.injected.set(button, false);
+        }
+        // Zeryth C1/C2: in-world MCPE touch controls (Android, Playing, no
+        // zeryth-controls.json marker). poll_state/key_events/take_tap and the
+        // icon-button requests are consumed exactly once here, once per loop
+        // iteration before the pad edges and the tick, as Starling's
+        // mobile_frame does. C4 formalizes the marker gate; the marker stat is
+        // the interim equivalent.
+        let (touch_keys, touch_tap, touch_aim, touch_requests): (
+            Vec<(String, bool)>,
+            Option<bool>,
+            Option<[f32; 2]>,
+            [bool; 4],
+        ) = if self.mcpe_touch_active() {
+            let touch = self.touch_controls.poll_state();
+            crate::android_main::mcpe_log_pad(&touch, self.touch_controls.aim);
+            // Merge into the controller state the game already reads: buttons
+            // OR and triggers clamp-add (PadState::merge); a touch stick wins
+            // its axis pair only when its magnitude exceeds the pad's
+            // (Starling's touch/pad fold).
+            let base_left = state.left;
+            let base_right = state.right;
+            state = state.merge(&touch);
+            state.left = if touch.left[0].hypot(touch.left[1])
+                > base_left[0].hypot(base_left[1])
+            {
+                touch.left
+            } else {
+                base_left
+            };
+            state.right = if touch.right[0].hypot(touch.right[1])
+                > base_right[0].hypot(base_right[1])
+            {
+                touch.right
+            } else {
+                base_right
+            };
+            // Zeryth C2: the on-screen Chat/Settings/Debug/Perspective buttons.
+            let requests = [
+                std::mem::take(&mut self.touch_controls.chat_requested),
+                std::mem::take(&mut self.touch_controls.settings_requested),
+                std::mem::take(&mut self.touch_controls.debug_requested),
+                std::mem::take(&mut self.touch_controls.perspective_requested),
+            ];
+            let keys = self.touch_controls.key_events();
+            let tap = self.touch_controls.take_tap();
+            let aim = self.touch_controls.aim;
+            (keys, tap, aim, requests)
+        } else {
+            // Off play (menus, prompts, pause, overlay marker): release every
+            // touch finger/button so nothing stays held while a menu owns the
+            // screen, let any custom-button releases go out, and drop a pending
+            // tap aim.
+            self.touch_controls.clear();
+            self.mcpe_tap_aim.set(None);
+            (self.touch_controls.key_events(), None, None, [false; 4])
+        };
+""",
+    "Zeryth C2: the on-screen Chat/Settings/Debug/Perspective buttons.",
 )
 
 # 10k. poll_pads: dispatch the tokens and the tap after the state is committed.
@@ -1456,17 +1553,26 @@ replace_once(
     "        self.pad_radial_frame();\n"
     "        self.pad_drop_frame();\n"
     "        self.pad_output_frame();\n",
-    "        self.pad.state = state;\n"
-    "        // Zeryth C1: touch tokens (custom buttons, offhand swap) and a short\n"
-    "        // world tap go through the physical-input mapping dispatch.\n"
-    "        self.mcpe_dispatch_touch_tokens(touch_keys);\n"
-    "        if let Some(held_use) = touch_tap {\n"
-    "            self.mcpe_dispatch_tap(held_use);\n"
-    "        }\n"
-    "        self.pad_radial_frame();\n"
-    "        self.pad_drop_frame();\n"
-    "        self.pad_output_frame();\n",
-    "self.mcpe_dispatch_touch_tokens(touch_keys);",
+    r"""        self.pad.state = state;
+        // Zeryth C1/C2: touch tokens (custom buttons, offhand swap), a short
+        // world tap (with tap-scheme aim) and the icon buttons go through the
+        // physical-input mapping dispatch after the state is committed.
+        self.mcpe_dispatch_touch_tokens(touch_keys);
+        if let Some(held_use) = touch_tap {
+            // Zeryth C2: tap-mode aiming: a non-crosshair tap aims the click at
+            // the tapped surface point (`mcpe_tap_aim`, read by `aim()` for the
+            // tick that acts on it, cleared in `release_tick_targets`); the
+            // default Crosshair scheme keeps the crosshair ray untouched.
+            self.mcpe_tap_aim
+                .set(if self.touch_controls.crosshair() { None } else { touch_aim });
+            self.mcpe_dispatch_tap(held_use);
+        }
+        self.mcpe_dispatch_button_requests(touch_requests);
+        self.pad_radial_frame();
+        self.pad_drop_frame();
+        self.pad_output_frame();
+""",
+    "self.mcpe_dispatch_button_requests(touch_requests);",
 )
 
 # 10l. idle(): refresh the marker stat at most once a second.
@@ -1479,6 +1585,699 @@ replace_once(
     "        self.zeryth_overlay_refresh();\n"
     "        self.input_frame();\n",
     "self.zeryth_overlay_refresh();\n        self.input_frame();",
+)
+
+
+# --- 11. C2: complete MCPE scheme surface -----------------------------------
+# Settings page (Android only, Starling's placement: Options > Controls >
+# "Touch Controls..."), hotbar tap, icon buttons, tap-scheme aiming and the
+# Starling touch-look sensitivity ratio.
+settings_rs = CRATES / "horizon-client-render" / "src" / "settings.rs"
+opt_rs = CRATES / "horizon-client-render" / "src" / "options_ui.rs"
+options_rs = CLIENT / "src" / "game" / "interface" / "options.rs"
+play_keys_rs = CLIENT / "src" / "game" / "interface" / "play_keys.rs"
+hand_rs = CLIENT / "src" / "game" / "items" / "hand.rs"
+remote_input_rs = CLIENT / "src" / "game" / "network" / "remote" / "input.rs"
+
+# 11a. render Settings: the touch layout lives in Settings for the options UI.
+replace_once(
+    settings_rs,
+    r"""    pub packs_override_leaves: Option<bool>,
+}
+""",
+    r"""    pub packs_override_leaves: Option<bool>,
+    /// The touch controls layout (`horizon-touch.json`), edited by the Touch
+    /// Controls options page (Zeryth C2; loaded/saved by the game, not options.txt).
+    pub touch: crate::touch::Settings,
+}
+""",
+    "pub touch: crate::touch::Settings,",
+)
+replace_once(
+    settings_rs,
+    r"""            running_pack: None,
+            packs_override_leaves: None,
+        }
+    }
+}
+fn put_f(f: &mut OptionsFile, key: &str, v: f32) {
+""",
+    r"""            running_pack: None,
+            packs_override_leaves: None,
+            touch: Default::default(),
+        }
+    }
+}
+fn put_f(f: &mut OptionsFile, key: &str, v: f32) {
+""",
+    "            touch: Default::default(),\n        }\n    }\n}\nfn put_f",
+)
+replace_once(
+    settings_rs,
+    r"""            packs_override_leaves: None,
+            auto_jump: f.bool("autoJump"),
+""",
+    r"""            packs_override_leaves: None,
+            touch: Default::default(),
+            auto_jump: f.bool("autoJump"),
+""",
+    "            touch: Default::default(),\n            auto_jump: f.bool(\"autoJump\"),",
+)
+replace_once(
+    settings_rs,
+    r"""    /// `Options.maxAnisotropyBit`.
+    MaxAnisotropy,
+}
+""",
+    r"""    /// `Options.maxAnisotropyBit`.
+    MaxAnisotropy,
+    /// Zeryth C2: the Touch Controls page (`touch::Settings`, `horizon-touch.json`).
+    TouchMode,
+    TouchCrosshairGestures,
+    TouchAttackButtonLook,
+    TouchOffhand,
+    TouchShield,
+    TouchLeftHand,
+    TouchSwapJumpSneak,
+    TouchSprintButton,
+    TouchSprintToggle,
+    TouchAutoSprint,
+    TouchInteract,
+    TouchDynamicJoystick,
+    TouchSensitivity,
+    TouchSensitivityHorizontal,
+    TouchSensitivityVertical,
+    TouchButtonScale,
+    TouchCircleSize,
+    TouchDynamicAreaX,
+    TouchDynamicAreaY,
+}
+""",
+    "    TouchDynamicAreaY,\n}",
+)
+
+# 11b. options_ui.rs: Page::Touch, the Controls button (Android only) and the
+# Touch Controls rows + Opt arms (captions/values/ranges/cycles from Starling's
+# options_ui.rs, with Horizon touch::Settings' fields).
+replace_once(
+    opt_rs,
+    r"""    Mouse,
+    Chat,
+""",
+    r"""    Mouse,
+    /// Touch Controls (Zeryth C2): the in-engine MCPE touch layout and scheme,
+    /// Android only (Starling's Page::Touch behind Controls' button).
+    Touch,
+    Chat,
+""",
+    "    /// Touch Controls (Zeryth C2)",
+)
+replace_once(
+    opt_rs,
+    r"""            Page::Mouse => "options.mouse_settings.title",
+""",
+    r"""            Page::Mouse => "options.mouse_settings.title",
+            Page::Touch => "Touch Controls",
+""",
+    '            Page::Touch => "Touch Controls",',
+)
+replace_once(
+    opt_rs,
+    r"""            Page::Controls => {
+                let mut rows = vec![Row::Buttons(
+                    button(
+                        0.0,
+                        0.0,
+                        150.0,
+                        tr("options.mouse_settings"),
+                        Act::Push(Page::Mouse),
+                    ),
+                    Some(button(
+                        0.0,
+                        0.0,
+                        150.0,
+                        tr("controls.keybinds"),
+                        Act::Push(Page::KeyBinds),
+                    )),
+                )];
+""",
+    r"""            Page::Controls => {
+                let mut rows = vec![Row::Buttons(
+                    button(
+                        0.0,
+                        0.0,
+                        150.0,
+                        tr("options.mouse_settings"),
+                        Act::Push(Page::Mouse),
+                    ),
+                    Some(button(
+                        0.0,
+                        0.0,
+                        150.0,
+                        tr("controls.keybinds"),
+                        Act::Push(Page::KeyBinds),
+                    )),
+                )];
+                // Zeryth C2: the in-engine MCPE touch controls page, Android only
+                // (Starling shows its Touch Controls button under
+                // `cfg!(target_os = "android")` on the Controls page).
+                if cfg!(target_os = "android") {
+                    rows.push(Row::Buttons(
+                        button(
+                            0.0,
+                            0.0,
+                            310.0,
+                            Text::literal("Touch Controls..."),
+                            Act::Push(Page::Touch),
+                        ),
+                        None,
+                    ));
+                }
+""",
+    'Text::literal("Touch Controls...")',
+)
+replace_once(
+    opt_rs,
+    r"""            Page::Mouse => pairs(MOUSE_OPTIONS),
+""",
+    r"""            Page::Touch => {
+                let mut rows = vec![Row::Header("Movement & Look Sensitivity")];
+                rows.push(Row::Big(Opt::TouchMode));
+                rows.extend(pairs(&[
+                    Opt::TouchCrosshairGestures,
+                    Opt::TouchAttackButtonLook,
+                    Opt::TouchSensitivity,
+                    Opt::TouchSensitivityHorizontal,
+                    Opt::TouchSensitivityVertical,
+                ]));
+                rows.push(Row::Header("HUD Buttons & Layout"));
+                rows.extend(pairs(&[
+                    Opt::TouchOffhand,
+                    Opt::TouchShield,
+                    Opt::TouchButtonScale,
+                    Opt::TouchCircleSize,
+                    Opt::TouchLeftHand,
+                    Opt::TouchSwapJumpSneak,
+                ]));
+                rows.push(Row::Header("Joystick & Actions"));
+                rows.extend(pairs(&[
+                    Opt::TouchSprintButton,
+                    Opt::TouchSprintToggle,
+                    Opt::TouchAutoSprint,
+                    Opt::TouchInteract,
+                    Opt::TouchDynamicJoystick,
+                    Opt::TouchDynamicAreaX,
+                    Opt::TouchDynamicAreaY,
+                ]));
+                // No search box on this page (not in `settings_search_active`):
+                // rows stay unfiltered, so a query left on Controls can't hide them.
+                rows
+            }
+            Page::Mouse => pairs(MOUSE_OPTIONS),
+""",
+    "            Page::Touch => {",
+)
+replace_once(
+    opt_rs,
+    r"""            Opt::MusicToast => "options.musicToast",
+            Opt::Page(page, row) => pages::slider_caption(page, row),
+""",
+    r"""            Opt::MusicToast => "options.musicToast",
+            // Zeryth C2: the Touch Controls page's captions (Starling's option
+            // captions, English literals via lang's missing-key fallback).
+            Opt::TouchMode => "Control scheme",
+            Opt::TouchCrosshairGestures => "Touch gestures",
+            Opt::TouchAttackButtonLook => "Look while interacting",
+            Opt::TouchSensitivity => "Touch sensitivity",
+            Opt::TouchSensitivityHorizontal => "Horizontal sensitivity",
+            Opt::TouchSensitivityVertical => "Vertical sensitivity",
+            Opt::TouchOffhand => "Swap hands button",
+            Opt::TouchShield => "Raise shield with",
+            Opt::TouchButtonScale => "Control button size",
+            Opt::TouchCircleSize => "Touch circle size",
+            Opt::TouchLeftHand => "Left handed",
+            Opt::TouchSwapJumpSneak => "Swap jump / sneak",
+            Opt::TouchSprintButton => "Sprint button",
+            Opt::TouchSprintToggle => "Toggle sprint button",
+            Opt::TouchAutoSprint => "Auto Sprint",
+            Opt::TouchInteract => "Interact button",
+            Opt::TouchDynamicJoystick => "Dynamic joystick",
+            Opt::TouchDynamicAreaX => "Dynamic joystick width",
+            Opt::TouchDynamicAreaY => "Dynamic joystick height",
+            Opt::Page(page, row) => pages::slider_caption(page, row),
+""",
+    '            Opt::TouchMode => "Control scheme",',
+)
+replace_once(
+    opt_rs,
+    r"""            Opt::Page(page, row) => pages::slider_kind(page, row),
+            _ => Kind::Cycle,
+        }
+    }
+    /// OptionInstance's static or value-dependent tooltip translation.
+""",
+    r"""            // Zeryth C2: Touch Controls sliders (Starling's ranges/steps).
+            Opt::TouchCircleSize => unit(s.touch.circle_size, 16.0, 64.0),
+            Opt::TouchDynamicAreaX => unit(s.touch.dynamic_area_x, 0.0, 1.0),
+            Opt::TouchDynamicAreaY => unit(s.touch.dynamic_area_y, 0.0, 1.0),
+            Opt::TouchSensitivity => unit(s.touch.sensitivity, 0.1, 3.0),
+            Opt::TouchSensitivityHorizontal => unit(s.touch.sensitivity_horizontal, 0.1, 3.0),
+            Opt::TouchSensitivityVertical => unit(s.touch.sensitivity_vertical, 0.1, 3.0),
+            Opt::TouchButtonScale => unit(s.touch.button_scale, 0.5, 2.0),
+            Opt::Page(page, row) => pages::slider_kind(page, row),
+            _ => Kind::Cycle,
+        }
+    }
+    /// OptionInstance's static or value-dependent tooltip translation.
+""",
+    "            Opt::TouchSensitivity => unit(s.touch.sensitivity, 0.1, 3.0),",
+)
+replace_once(
+    opt_rs,
+    r"""        let c = self.caption();
+        match self {
+            Opt::ChatDelay => chat_delay_label(s),
+""",
+    r"""        let c = self.caption();
+        // Zeryth C2: the Touch Controls page's rows (Starling's option captions
+        // and value wording; English literals, the same fallback the page title
+        // uses).
+        let touch_value = match self {
+            Opt::TouchMode => Some(
+                crate::touch::Mode::SCHEMES
+                    .iter()
+                    .find(|(mode, split, _)| {
+                        *mode == s.touch.mode
+                            && (!matches!(
+                                mode,
+                                crate::touch::Mode::Dpad | crate::touch::Mode::Tap
+                            ) || *split == s.touch.split_controls)
+                    })
+                    .map_or("Joystick & aim crosshair", |(_, _, label)| *label)
+                    .to_owned(),
+            ),
+            Opt::TouchCircleSize => Some(format!("{} px", s.touch.circle_size.round())),
+            Opt::TouchSensitivity => Some(format!("{:.0}%", s.touch.sensitivity * 100.0)),
+            Opt::TouchSensitivityHorizontal => {
+                Some(format!("{:.0}%", s.touch.sensitivity_horizontal * 100.0))
+            }
+            Opt::TouchSensitivityVertical => {
+                Some(format!("{:.0}%", s.touch.sensitivity_vertical * 100.0))
+            }
+            Opt::TouchButtonScale => Some(format!("{:.0}%", s.touch.button_scale * 100.0)),
+            Opt::TouchDynamicAreaX => Some(format!("{:.0}%", s.touch.dynamic_area_x * 100.0)),
+            Opt::TouchDynamicAreaY => Some(format!("{:.0}%", s.touch.dynamic_area_y * 100.0)),
+            Opt::TouchAttackButtonLook => {
+                Some((if s.touch.attack_button_look { "ON" } else { "OFF" }).into())
+            }
+            Opt::TouchCrosshairGestures => {
+                Some((if s.touch.crosshair_gestures { "ON" } else { "OFF" }).into())
+            }
+            Opt::TouchOffhand => Some((if s.touch.offhand_button { "ON" } else { "OFF" }).into()),
+            Opt::TouchShield => Some((if s.touch.shield_button { "Button" } else { "Sneak" }).into()),
+            Opt::TouchLeftHand => Some((if s.touch.left_handed { "ON" } else { "OFF" }).into()),
+            Opt::TouchSwapJumpSneak => {
+                Some((if s.touch.swap_jump_sneak { "ON" } else { "OFF" }).into())
+            }
+            Opt::TouchSprintButton => {
+                Some((if s.touch.sprint_button { "ON" } else { "OFF" }).into())
+            }
+            Opt::TouchSprintToggle => {
+                Some((if s.touch.sprint_toggle { "ON" } else { "OFF" }).into())
+            }
+            Opt::TouchAutoSprint => {
+                Some((if s.touch.sprint_with_joystick { "ON" } else { "OFF" }).into())
+            }
+            Opt::TouchInteract => {
+                Some((if s.touch.contextual_interact { "ON" } else { "OFF" }).into())
+            }
+            Opt::TouchDynamicJoystick => {
+                Some((if s.touch.dynamic_joystick { "ON" } else { "OFF" }).into())
+            }
+            _ => None,
+        };
+        if let Some(value) = touch_value {
+            return Text::literal(format!("{c}: {value}"));
+        }
+        match self {
+            Opt::ChatDelay => chat_delay_label(s),
+""",
+    "        let touch_value = match self {",
+)
+replace_once(
+    opt_rs,
+    r"""            Opt::Page(page, row) => pages::slide(page, row, v),
+            _ => {}
+        }
+        if self.affects_preset() {
+""",
+    r"""            // Zeryth C2: Touch Controls sliders (Starling's ranges/steps).
+            Opt::TouchCircleSize => s.touch.circle_size = step(16.0, 64.0),
+            Opt::TouchDynamicAreaX => s.touch.dynamic_area_x = (v * 100.0).round() / 100.0,
+            Opt::TouchDynamicAreaY => s.touch.dynamic_area_y = (v * 100.0).round() / 100.0,
+            Opt::TouchSensitivity => s.touch.sensitivity = 0.1 + v * 2.9,
+            Opt::TouchSensitivityHorizontal => s.touch.sensitivity_horizontal = 0.1 + v * 2.9,
+            Opt::TouchSensitivityVertical => s.touch.sensitivity_vertical = 0.1 + v * 2.9,
+            Opt::TouchButtonScale => s.touch.button_scale = 0.5 + v * 1.5,
+            Opt::Page(page, row) => pages::slide(page, row, v),
+            _ => {}
+        }
+        if self.affects_preset() {
+""",
+    "            Opt::TouchSensitivity => s.touch.sensitivity = 0.1 + v * 2.9,",
+)
+replace_once(
+    opt_rs,
+    r"""            Opt::PadRadialMode | Opt::PadRadialStick => self.radial_step(s, back),
+            _ => {}
+        }
+        if self.affects_preset() {
+""",
+    r"""            Opt::PadRadialMode | Opt::PadRadialStick => self.radial_step(s, back),
+            // Zeryth C2: Touch Controls scheme (4 Mode::SCHEMES in Starling's
+            // order/labels) and toggles.
+            Opt::TouchMode => {
+                let i = crate::touch::Mode::SCHEMES
+                    .iter()
+                    .position(|(mode, split, _)| {
+                        *mode == s.touch.mode
+                            && (!matches!(
+                                mode,
+                                crate::touch::Mode::Dpad | crate::touch::Mode::Tap
+                            ) || *split == s.touch.split_controls)
+                    })
+                    .unwrap_or(0);
+                let (mode, split, _) = crate::touch::Mode::SCHEMES[usize::from(next(
+                    i as u8,
+                    crate::touch::Mode::SCHEMES.len() as u8,
+                ))];
+                s.touch.mode = mode;
+                s.touch.split_controls = split;
+            }
+            Opt::TouchCrosshairGestures => s.touch.crosshair_gestures ^= true,
+            Opt::TouchAttackButtonLook => s.touch.attack_button_look ^= true,
+            Opt::TouchOffhand => s.touch.offhand_button ^= true,
+            Opt::TouchShield => s.touch.shield_button ^= true,
+            Opt::TouchLeftHand => s.touch.left_handed ^= true,
+            Opt::TouchSwapJumpSneak => s.touch.swap_jump_sneak ^= true,
+            Opt::TouchSprintButton => s.touch.sprint_button ^= true,
+            Opt::TouchSprintToggle => s.touch.sprint_toggle ^= true,
+            Opt::TouchAutoSprint => s.touch.sprint_with_joystick ^= true,
+            Opt::TouchInteract => s.touch.contextual_interact ^= true,
+            Opt::TouchDynamicJoystick => s.touch.dynamic_joystick ^= true,
+            _ => {}
+        }
+        if self.affects_preset() {
+""",
+    "            Opt::TouchMode => {",
+)
+
+# 11c. options.rs: seed Settings.touch when Options opens; save live layout to
+# horizon-touch.json on Changed (bootlog), apply on SliderDrag.
+replace_once(
+    options_rs,
+    r"""    /// Open the options screens (OptionsScreen) from the title or pause menu.
+    pub(super) fn open_options(&mut self, from_title: bool) {
+""",
+    r"""    /// Zeryth C2: pull the Touch Controls page's layout (`settings.touch`,
+    /// edited in place by the options UI) into the live controls, marking it
+    /// dirty for the next save.
+    fn sync_touch_settings_live(&mut self) {
+        if self.settings.touch != self.touch_settings {
+            self.touch_settings = self.settings.touch.clone();
+            self.touch_controls.settings = self.touch_settings.clone();
+            self.touch_settings_dirty = true;
+        }
+    }
+    /// Zeryth C2: sync live, then save a dirty layout to `horizon-touch.json`
+    /// (`touch::Settings::save`; the file game.rs loads at client start) with a
+    /// bootlog line for the saved scheme.
+    fn sync_touch_settings_from_options(&mut self) {
+        self.sync_touch_settings_live();
+        if !self.touch_settings_dirty {
+            return;
+        }
+        self.touch_settings_dirty = false;
+        if let Err(error) = self.touch_settings.save(&Self::touch_settings_path()) {
+            log::warn!("Zeryth touch settings save: {error}");
+            return;
+        }
+        crate::android_main::bootlog(&format!(
+            "touch settings saved mode={:?} split={}",
+            self.touch_settings.mode, self.touch_settings.split_controls
+        ));
+    }
+    /// Open the options screens (OptionsScreen) from the title or pause menu.
+    pub(super) fn open_options(&mut self, from_title: bool) {
+""",
+    "    fn sync_touch_settings_from_options(&mut self) {",
+)
+replace_once(
+    options_rs,
+    r"""        self.options_from_title = from_title;
+        let minecart_improvements = self.minecart_improvements();
+""",
+    r"""        self.options_from_title = from_title;
+        // Zeryth C2: the Touch Controls page (Android) edits `horizon-touch.json`
+        // through `settings.touch`; seed it with the live layout.
+        self.settings.touch = self.touch_settings.clone();
+        let minecart_improvements = self.minecart_improvements();
+""",
+    "        self.settings.touch = self.touch_settings.clone();",
+)
+replace_once(
+    options_rs,
+    r"""                Event::Changed => {
+                    self.settings.save(&Self::options_path());
+                    self.settings.keys.sync_action_bindings();
+                    self.apply_settings();
+                    self.switch_mods();
+                    self.sync_native_switches();
+                    self.sync_pregen_option();
+                    self.sync_agent_control();
+                    self.ui.options.agent_status = self.agent_status_lines();
+                }
+                Event::SliderDrag => {
+                    self.apply_settings();
+                }
+""",
+    r"""                Event::Changed => {
+                    self.settings.save(&Self::options_path());
+                    self.settings.keys.sync_action_bindings();
+                    self.apply_settings();
+                    self.switch_mods();
+                    self.sync_native_switches();
+                    self.sync_pregen_option();
+                    self.sync_agent_control();
+                    self.ui.options.agent_status = self.agent_status_lines();
+                    // Zeryth C2: persist a Touch Controls page change (`horizon-touch.json`)
+                    // and update the live controls immediately.
+                    self.sync_touch_settings_from_options();
+                }
+                Event::SliderDrag => {
+                    self.apply_settings();
+                    // Zeryth C2: touch sliders apply live; the release emits Changed.
+                    self.sync_touch_settings_live();
+                }
+""",
+    "                    self.sync_touch_settings_from_options();",
+)
+replace_once(
+    options_rs,
+    r"""                    self.settings.save(&Self::options_path());
+                    let to_game = self.options_from_title;
+""",
+    r"""                    self.settings.save(&Self::options_path());
+                    self.sync_touch_settings_from_options();
+                    let to_game = self.options_from_title;
+""",
+    "                    self.sync_touch_settings_from_options();\n                    let to_game = self.options_from_title;",
+)
+
+# 11d. game.rs: mcpe_tap_aim field + init, and the tap ray in aim().
+replace_once(
+    game_rs,
+    r"""    zeryth_overlay_checked: Instant,
+    zeryth_overlay: bool,
+""",
+    r"""    zeryth_overlay_checked: Instant,
+    zeryth_overlay: bool,
+    /// Zeryth C2: a tap-scheme world tap's surface aim point (normalized), read
+    /// by `aim()` for the tick that acts on it and cleared after that tick.
+    mcpe_tap_aim: std::cell::Cell<Option<[f32; 2]>>,
+    /// Zeryth C2: the Touch Controls page changed the layout; save it on the
+    /// options' Changed/Close (a dragged slider saves once on release).
+    touch_settings_dirty: bool,
+""",
+    "    mcpe_tap_aim: std::cell::Cell<Option<[f32; 2]>>,",
+)
+replace_once(
+    game_rs,
+    r"""            zeryth_overlay: crate::android_main::zeryth_controls_present(&Self::game_dir()),
+""",
+    r"""            zeryth_overlay: crate::android_main::zeryth_controls_present(&Self::game_dir()),
+            mcpe_tap_aim: Default::default(),
+            touch_settings_dirty: false,
+""",
+    "            mcpe_tap_aim: Default::default(),",
+)
+replace_once(
+    game_rs,
+    r"""    fn aim(&self) -> Option<([f64; 3], [f64; 3])> {
+        // Minecraft.pick: from the camera entity's eyes along its view
+""",
+    r"""    fn aim(&self) -> Option<([f64; 3], [f64; 3])> {
+        // Zeryth C2: a world tap in the tap schemes aims through the tapped
+        // surface point (`aim::screen_direction`) instead of the crosshair for
+        // the tick that consumes it; cleared by `release_tick_targets`.
+        if let Some(point) = self.mcpe_tap_aim.get() {
+            let (origin, yaw, pitch) = if let Some(e) = self.spectated_camera_snapshot() {
+                let [x, y, z] = e.position;
+                ([x, y + f64::from(e.eye_height), z], e.y_rot, e.x_rot)
+            } else {
+                (self.eye_position()?, self.yaw, self.pitch)
+            };
+            let fov = self.fov_degrees(1.0, origin);
+            let [width, height] = self
+                .renderer
+                .as_ref()
+                .map_or([1, 1], |r| [r.config.width.max(1), r.config.height.max(1)]);
+            let dir = horizon_client_render::touch::screen_direction(
+                pick_view_vector(yaw, pitch),
+                pick_view_vector(yaw, pitch - 90.0),
+                point,
+                f64::from(width) / f64::from(height),
+                f64::from(fov),
+            );
+            return Some((origin, dir));
+        }
+        // Minecraft.pick: from the camera entity's eyes along its view
+""",
+    "// Zeryth C2: a world tap in the tap schemes aims through the tapped",
+)
+
+# 11e. hand.rs: a pending tap aim covers one tick's picks, then clears.
+replace_once(
+    hand_rs,
+    r"""    pub(super) fn release_tick_targets(&mut self) {
+        self.tick_hit.set(None);
+        self.tick_mob = None;
+        self.physical_hotbar_presses.end_tick();
+    }
+""",
+    r"""    pub(super) fn release_tick_targets(&mut self) {
+        self.tick_hit.set(None);
+        self.tick_mob = None;
+        // Zeryth C2: a tap's aim covered this tick's picks only.
+        self.mcpe_tap_aim.set(None);
+        self.physical_hotbar_presses.end_tick();
+    }
+""",
+    "self.mcpe_tap_aim.set(None);\n        self.physical_hotbar_presses.end_tick();",
+)
+replace_once(
+    hand_rs,
+    r"""            self.clicks.miss_time = 10000;
+            self.attack_clicks.clear();
+""",
+    r"""            self.clicks.miss_time = 10000;
+            self.mcpe_tap_aim.set(None);
+            self.attack_clicks.clear();
+""",
+    "self.clicks.miss_time = 10000;\n            self.mcpe_tap_aim.set(None);",
+)
+
+# 11f. remote input: a screen opening drops queued clicks and the tap aim with them.
+replace_once(
+    remote_input_rs,
+    r"""        if !ready {
+            // A screen's opening released the keys (`KeyMapping.releaseAll`).
+            self.hotbar_presses.clear();
+""",
+    r"""        if !ready {
+            // A screen's opening released the keys (`KeyMapping.releaseAll`).
+            self.mcpe_tap_aim.set(None);
+            self.hotbar_presses.clear();
+""",
+    "self.mcpe_tap_aim.set(None);\n            self.hotbar_presses.clear();",
+)
+
+# 11g. play_keys.rs: hotbar tap selects through the number-key path.
+replace_once(
+    play_keys_rs,
+    r"""    /// Handle a hotbar number key (`0..9`) while playing. Physical/gamepad presses queue into
+""",
+    r"""    /// Zeryth C2: an in-world MCPE hotbar tap selects `slot` through the same
+    /// path a number-key press takes (Starling's pointer() hotbar handling).
+    pub(in crate::game) fn mcpe_hotbar_tap(&mut self, slot: usize) {
+        self.press_hotbar_slot(slot);
+    }
+
+    /// Handle a hotbar number key (`0..9`) while playing. Physical/gamepad presses queue into
+""",
+    "pub(in crate::game) fn mcpe_hotbar_tap(&mut self, slot: usize) {",
+)
+
+# 11h. pad/mod.rs: the icon-button requests (Chat/Settings/Debug/Perspective).
+replace_once(
+    pad_rs,
+    r"""    fn pad_context(&self) -> Context {
+""",
+    r"""    /// Zeryth C2: consume the on-screen Chat/Settings/Debug/Perspective buttons
+    /// (TouchControls' `*_requested` flags), each through the same dispatch as
+    /// its keyboard shortcut: chat and perspective through `mapped_key_event`
+    /// with the mapping's own key (`key.chat`, `key.togglePerspective`), debug
+    /// through `debug_key`'s press/release pair on `key.debug.overlay`'s key
+    /// (as Starling's mobile_frame does), settings by opening Options as the
+    /// pause menu's Options button does.
+    fn mcpe_dispatch_button_requests(&mut self, requests: [bool; 4]) {
+        let [chat, settings, debug, perspective] = requests;
+        // The physical key a mapping is bound to now (so a rebound key still
+        // drives the button), else the mapping's default key.
+        let key_for = |keys: &horizon_client::keybinds::KeyBinds, mapping: &str| {
+            let bound = keys.get(mapping).to_owned();
+            horizon_client::keybinds::key_code(&bound).or_else(|| {
+                horizon_client::keybinds::key_code(
+                    horizon_client::keybinds::KeyBinds::default_of(mapping),
+                )
+            })
+        };
+        if chat {
+            crate::android_main::mcpe_log_button("chat");
+            if let Some(key) = key_for(&self.settings.keys, "key.chat") {
+                for pressed in [true, false] {
+                    if let Err(error) = self.mapped_key_event(key, pressed, false) {
+                        log::warn!("Zeryth MCPE chat key: {error}");
+                    }
+                }
+            }
+        }
+        if settings {
+            crate::android_main::mcpe_log_button("settings");
+            self.open_options(false);
+            self.capture(false);
+        }
+        if debug {
+            crate::android_main::mcpe_log_button("debug");
+            let key = key_for(&self.settings.keys, "key.debug.overlay").unwrap_or(KeyCode::F3);
+            let _ = self.debug_key(key, horizon_client::keymapping::KeyAction::Press);
+            let _ = self.debug_key(key, horizon_client::keymapping::KeyAction::Release);
+        }
+        if perspective {
+            crate::android_main::mcpe_log_button("perspective");
+            if let Some(key) = key_for(&self.settings.keys, "key.togglePerspective") {
+                for pressed in [true, false] {
+                    if let Err(error) = self.mapped_key_event(key, pressed, false) {
+                        log::warn!("Zeryth MCPE perspective key: {error}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn pad_context(&self) -> Context {
+""",
+    "    fn mcpe_dispatch_button_requests(&mut self, requests: [bool; 4]) {",
 )
 
 print("patch: done")
