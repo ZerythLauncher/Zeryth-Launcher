@@ -34,6 +34,9 @@ import android.widget.EditText
 import android.zeryth.launcher.game.engine.EngineBridgeHost
 import android.zeryth.launcher.game.engine.HorizonBridge
 import android.zeryth.launcher.game.engine.StarlingBridge
+import android.zeryth.launcher.game.rustengine.HorizonEngineLauncher
+import io.github.juanluci.starling.ZerythControlsOverlay
+import java.io.File
 
 /**
  * Horizon 引擎（libhorizon.so）的 NativeActivity 壳：只做沉浸式全屏（与
@@ -53,6 +56,9 @@ class HorizonActivity : NativeActivity() {
 
     /** 没有引擎文本框时的隐藏 1x1 输入锚点（等价 Starling 的 keyboard-only TextMirror）。 */
     private var imeAnchor: EditText? = null
+
+    /** ZL2/ZL1 controls overlay host (mirrors StarlingActivity's zerythControls). */
+    private var zerythControls: ZerythControlsOverlay? = null
 
     // --- Zeryth C3: JNI natives for EngineBridge (instance methods) ---------
 
@@ -107,6 +113,10 @@ class HorizonActivity : NativeActivity() {
             window.decorView.setOnApplyWindowInsetsListener { view, insets ->
                 imeHeight = insets.getInsets(WindowInsets.Type.ime()).bottom
                 softKeyboardWanted = imeHeight > 0
+                // Mirror StarlingActivity: the controls panel is a fullscreen
+                // touchable sub-window; while the keyboard is up it must not
+                // take any touch (keys would be dead).
+                zerythControls?.setImeVisible(imeHeight > 0)
                 if (insets.isVisible(WindowInsets.Type.navigationBars()) ||
                     insets.isVisible(WindowInsets.Type.statusBars())
                 ) {
@@ -125,13 +135,77 @@ class HorizonActivity : NativeActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // ZL2 controls overlay, hosted exactly as StarlingActivity does: created
+        // on first resume, synced to the routed game home (the --game-dir the
+        // engine uses; the marker lives in the same folder) and resumed once
+        // its panel window is attached.
+        try {
+            if (zerythControls == null) {
+                zerythControls = ZerythControlsOverlay(this)
+            }
+            val homeFile = overlayGameHome()
+            zerythControls?.sync(homeFile != null, homeFile)
+            zerythControls?.resume()
+        } catch (t: Throwable) {
+            // The controls are optional: a hosting failure must never take the
+            // game down with it. Remove anything half-added.
+            Log.e("ZerythControls", "overlay sync failed", t)
+            try {
+                zerythControls?.destroy()
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
+
+    override fun onPause() {
+        zerythControls?.pause()
+        super.onPause()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        val controls = zerythControls
+        if (controls != null && controls.isHubOpen) {
+            controls.closeHub()
+            return
+        }
+        super.onBackPressed()
+    }
+
     override fun onDestroy() {
+        zerythControls?.destroy()
+        zerythControls = null
         // Do not leave a destroyed activity behind in the shared bridge.
         if (EngineBridgeHost.active is HorizonBridge) {
             EngineBridgeHost.active = StarlingBridge
         }
         super.onDestroy()
     }
+
+    /**
+     * The routed game home for the overlay/hub: the same directory the Kotlin
+     * control-style marker writer uses (`Version.getGameDir()`, which equals
+     * `resolveEngineHome(gameHome, versionDir)` = the engine's --game-dir).
+     */
+    private fun overlayGameHome(): File? {
+        val extra = intent?.getStringExtra(HorizonEngineLauncher.EXTRA_HORIZON_GAME_DIR)
+        if (!extra.isNullOrEmpty()) return File(extra)
+        // Fallback: the private horizon-args.txt copy, which always holds
+        // `--game-dir` as its first pair of lines.
+        return runCatching {
+            val argsFile = intent?.getStringExtra(HorizonEngineLauncher.EXTRA_HORIZON_ARGS_FILE)
+                ?.takeIf { it.isNotEmpty() }?.let(::File)
+                ?: File(filesDir, "horizon-args.txt")
+            val tokens = argsFile.readLines()
+            val index = tokens.indexOf("--game-dir")
+            if (index >= 0 && index + 1 < tokens.size) File(tokens[index + 1]) else null
+        }.getOrNull()
+    }
+
+    /** Whether the IME is up (mirrors StarlingActivity.isImeVisible). */
+    fun isImeVisible(): Boolean = imeHeight > 0 || softKeyboardWanted
 
     /**
      * The controls overlay's IME button (mirrors StarlingActivity.toggleSoftKeyboard):
@@ -149,6 +223,10 @@ class HorizonActivity : NativeActivity() {
             Log.i("ZerythControls", "toggleSoftKeyboard: hide")
             imm?.hideSoftInputFromWindow(window.decorView.windowToken, 0)
             softKeyboardWanted = false
+            // Mirror StarlingActivity: let the panel take touches again (a real
+            // engine text field would keep it removed; Horizon has none yet).
+            zerythControls?.setImeVisible(false)
+            zerythControls?.setImeFieldOpen(false)
             return
         }
         Log.i("ZerythControls", "toggleSoftKeyboard: show keyboard-only=true")
@@ -169,6 +247,10 @@ class HorizonActivity : NativeActivity() {
         anchor.requestFocus()
         imm?.showSoftInput(anchor, InputMethodManager.SHOW_IMPLICIT)
         softKeyboardWanted = true
+        // Mirror StarlingActivity's keyboard-only mirror: the fullscreen panel
+        // is removed while the keyboard is up so keys receive touches.
+        zerythControls?.setImeVisible(true)
+        zerythControls?.setImeFieldOpen(true)
     }
 
     @Suppress("DEPRECATION")

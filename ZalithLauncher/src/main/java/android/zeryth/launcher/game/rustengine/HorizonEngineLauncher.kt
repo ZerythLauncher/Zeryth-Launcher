@@ -97,6 +97,9 @@ object HorizonEngineLauncher {
                 putExtra(EXTRA_HORIZON_ARGS_FILE, argsFile.absolutePath)
                 putExtra(EXTRA_HORIZON_GAME_DIR, engineHome.absolutePath)
                 putExtra(EXTRA_HORIZON_ENGINE_HOME, horizonHome.absolutePath)
+                // The controls overlay resolves the per-version layout override
+                // from this extra (same as StarlingActivity's launch intent).
+                putExtra(RustEngineLauncher.EXTRA_VERSION_DIR, versionDir.absolutePath)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
             context.startActivity(intent)

@@ -92,6 +92,8 @@ import android.zeryth.launcher.game.recorder.RecordingState
 import android.zeryth.launcher.game.recorder.RustRecorderHost
 import android.zeryth.launcher.game.engine.EngineBridge
 import android.zeryth.launcher.game.engine.EngineBridgeHost
+import android.zeryth.launcher.engine.HorizonActivity
+import android.app.Activity
 import android.zeryth.launcher.game.rustengine.RustEngineLauncher
 import android.zeryth.launcher.game.version.installed.VersionConfig
 import android.zeryth.launcher.game.version.installed.getZalithVersionPath
@@ -108,7 +110,21 @@ import java.io.File
  * the engine keeps look gestures and menus (its own touch controls are
  * suppressed while the `zeryth-controls.json` marker exists).
  */
-class ZerythControlsOverlay(private val activity: StarlingActivity) {
+class ZerythControlsOverlay(private val activity: Activity) {
+
+    /**
+     * Whether the IME is up: StarlingActivity's field/height/keyboard state,
+     * HorizonActivity's imeHeight/softKeyboardWanted (the hosting activity
+     * provides its equivalent; C4 widened the parameter from StarlingActivity).
+     */
+    private fun isImeVisible(): Boolean = when (val host = activity) {
+        is StarlingActivity -> host.isImeVisible()
+        is HorizonActivity -> host.isImeVisible()
+        else -> false
+    }
+
+    /** StarlingActivity hosts the Rust recorder; Horizon has no recorder host yet. */
+    private fun starlingHost(): StarlingActivity? = activity as? StarlingActivity
 
     private var host: ComposeView? = null
     private var owners: OverlayOwners? = null
@@ -209,22 +225,22 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                         },
                         onForceClose = { this@ZerythControlsOverlay.handleForceClose() },
                         onRecorderStart = {
-                            this@ZerythControlsOverlay.activity.startRustRecorder()
+                            this@ZerythControlsOverlay.starlingHost()?.startRustRecorder()
                         },
                         onRecorderPause = {
-                            this@ZerythControlsOverlay.activity.pauseRustRecorder()
+                            this@ZerythControlsOverlay.starlingHost()?.pauseRustRecorder()
                         },
                         onRecorderResume = {
-                            this@ZerythControlsOverlay.activity.resumeRustRecorder()
+                            this@ZerythControlsOverlay.starlingHost()?.resumeRustRecorder()
                         },
                         onRecorderStop = {
-                            this@ZerythControlsOverlay.activity.stopRustRecorder()
+                            this@ZerythControlsOverlay.starlingHost()?.stopRustRecorder()
                         },
                         onRecorderOpenRecordings = {
-                            this@ZerythControlsOverlay.activity.openRecordingsFromHub()
+                            this@ZerythControlsOverlay.starlingHost()?.openRecordingsFromHub()
                         },
                         onRecorderCountdownCancel = {
-                            this@ZerythControlsOverlay.activity.cancelRustRecorderStart()
+                            this@ZerythControlsOverlay.starlingHost()?.cancelRustRecorderStart()
                         },
                         onSubmitError = { message ->
                             val text = message.message.toAndroidString(activity)
@@ -272,7 +288,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                 }
                 // The IME hides over ~200-300 ms; keep waiting instead of
                 // refusing the add permanently (the panel used to stay gone).
-                if (activity.isImeVisible()) {
+                if (isImeVisible()) {
                     if (!imeWaited) {
                         Log.i("ZerythControls", "panel add waiting for IME to hide")
                         imeWaited = true
@@ -301,7 +317,7 @@ class ZerythControlsOverlay(private val activity: StarlingActivity) {
                 or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 // A panel added while a field/IME is already up must not
                 // take touches from the keyboard either.
-                or (if (activity.isImeVisible()) {
+                or (if (isImeVisible()) {
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 } else {
                     0
