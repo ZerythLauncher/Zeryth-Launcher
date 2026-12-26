@@ -51,7 +51,8 @@ home fallback patch is needed.
 6. H4: horizon-client's android_main.rs keeps the helpers (bootlog, args,
    statics, new_event_loop) and exposes resolve_and_store(app); the cdylib is
    now horizon-game ([lib] name=horizon, crate-type=cdylib) with its own
-   src/android_main.rs: panic hook -> horizon_client::android_main::
+   src/android_main.rs: JNI_OnLoad sets RUST_MIN_STACK=64MiB for the glue
+   android_main thread, panic hook -> horizon_client::android_main::
    resolve_and_store -> horizon_game::main() (give_menu_look + mod-host
    registrations + entry::prepare/start). horizon-game's main() skips
    horizon_guest_stack::prepare_main/exit_if_compile_child on Android
@@ -788,6 +789,48 @@ GAME_ANDROID_MAIN = r"""//! Zeryth Android entry point for libhorizon.so (Native
 
 use horizon_client::android_main::{bootlog, resolve_and_store, AndroidApp};
 
+/// JNI entry point: the JVM calls this when NativeActivity loads libhorizon.so,
+/// before Activity.onCreate lets android-activity spawn the android_main thread.
+/// android-activity 0.6.1 spawns it with plain `std::thread::spawn`
+/// (src/native_activity/glue.rs:908): no stack-size knob, and no metadata
+/// config. `std::thread::spawn` honors the documented `RUST_MIN_STACK`
+/// environment variable (Rust std reads it once, on the first spawned thread),
+/// so setting it here gives the glue thread itself a 64 MiB stack. Keeping the
+/// game on the glue thread matters: android-activity's poll_events asserts
+/// `ALooper_forThread() == self.looper` ("Application tried to poll events
+/// from non-main thread", src/native_activity/mod.rs:205), and the looper is
+/// bound to the glue thread, so a worker-thread game would panic there.
+/// JNI_OnLoad runs before android-activity's stdio-to-logcat thread spawns
+/// (init.rs:33, before android_on_create at glue.rs:896), which would
+/// otherwise freeze RUST_MIN_STACK at the 2 MiB default.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnLoad(
+    _vm: *mut std::ffi::c_void,
+    _reserved: *mut std::ffi::c_void,
+) -> i32 {
+    // SAFETY: called by the JVM during System.loadLibrary on the Java main
+    // thread; no thread of this cdylib has spawned yet (the first
+    // std::thread::spawn happens later, in NativeActivity.onCreate).
+    unsafe {
+        std::env::set_var("RUST_MIN_STACK", "67108864");
+    }
+    0x0001_0006 // JNI_VERSION_1_6
+}
+
+/// "Max stack size" from /proc/self/limits (the RLIMIT_STACK line, which is
+/// not the android_main thread's actual stack) for the boot log.
+fn main_stack_limit() -> String {
+    std::fs::read_to_string("/proc/self/limits")
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find(|line| line.starts_with("Max stack size"))
+                .map(|line| line.trim().to_owned())
+        })
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
 /// winit/android-activity entry point: exported, unmangled, "Rust" ABI
 /// `fn android_main(app: AndroidApp)` (android-activity 0.6).
 #[allow(unsafe_code)]
@@ -810,6 +853,11 @@ pub fn android_main(app: AndroidApp) {
         bootlog(&format!("PANIC {location}: {payload}"));
     }));
     resolve_and_store(app);
+    bootlog(&format!(
+        "main thread stack limit: {}; RUST_MIN_STACK={:?}; android_main glue thread stack requested=64MiB",
+        main_stack_limit(),
+        std::env::var("RUST_MIN_STACK")
+    ));
     bootlog("game android_main: calling horizon_game::main");
     crate::main();
     bootlog("game android_main: horizon_game::main returned");
