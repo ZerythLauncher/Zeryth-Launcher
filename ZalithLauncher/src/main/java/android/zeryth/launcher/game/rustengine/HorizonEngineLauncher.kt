@@ -56,12 +56,15 @@ object HorizonEngineLauncher {
             return@withContext "Horizon Engine is only available on arm64-v8a devices (detected: ${primaryAbi ?: "unknown"})"
         }
         Logger.info(TAG, "Launching Horizon engine (spike)")
+        val resourcesDir = File(File(context.filesDir, "horizon-resources"), vanillaId)
+        ensurePreparedResources(context, vanillaId, resourcesDir)?.let { error ->
+            return@withContext error
+        }
         runCatching {
             val engineHome = RustEngineLauncher.resolveEngineHome(gameHome, versionDir)
             RustEngineLauncher.stageVanillaLayout(gameHome, engineHome, versionDir, versionName, vanillaId)
 
             val privateDir = context.filesDir
-            val resourcesDir = File(File(privateDir, "horizon-resources"), vanillaId).apply { mkdirs() }
             // 私有 home（prompt 建议的 filesDir/horizon_home；resolveEngineHome 无子目录参数）。
             val horizonHome = File(privateDir, "horizon_home").apply { mkdirs() }
 
@@ -102,4 +105,82 @@ object HorizonEngineLauncher {
             Logger.error(TAG, "Failed to launch Horizon engine", it)
         }?.let { it.message ?: "Failed to launch Horizon Engine" }
     }
+
+    /**
+     * Ensure the prepared Horizon resources tree exists in filesDir from the APK
+     * assets (`assets/horizon-resources/<vanillaId>/**`). The tree is baked by CI
+     * (horizon-prepare) and extracted on first launch; existing files are kept
+     * (cheap resume). Returns an error message on failure (launch must not
+     * continue without resources), null on success.
+     */
+    private fun ensurePreparedResources(
+        context: Context,
+        vanillaId: String,
+        targetDir: File
+    ): String? {
+        val manifest = File(targetDir, "horizon-resources.json")
+        if (manifest.isFile) {
+            return null
+        }
+        return runCatching {
+            val started = System.currentTimeMillis()
+            val existing = countFiles(targetDir)
+            targetDir.mkdirs()
+            val copied = extractAssetTree(context, "horizon-resources/$vanillaId", targetDir)
+            if (!manifest.isFile) {
+                throw IllegalStateException(
+                    "horizon-resources.json missing after extracting assets/horizon-resources/$vanillaId (copied=$copied)"
+                )
+            }
+            val total = countFiles(targetDir)
+            Logger.info(
+                TAG,
+                "Extracted Horizon resources $vanillaId: copied=$copied before=$existing total=$total " +
+                    "in ${System.currentTimeMillis() - started}ms -> ${targetDir.absolutePath}"
+            )
+            null
+        }.exceptionOrNull()?.also {
+            Logger.error(TAG, "Failed to extract Horizon resources for $vanillaId", it)
+        }?.let { "Failed to extract Horizon resources for Minecraft $vanillaId: ${it.message ?: it::class.simpleName}" }
+    }
+
+    /** Recursively copies an APK asset folder tree; returns the number of files written. */
+    private fun extractAssetTree(context: Context, assetPath: String, destDir: File): Int {
+        val assets = context.assets
+        val entries = assets.list(assetPath) ?: return 0
+        destDir.mkdirs()
+        var written = 0
+        for (name in entries) {
+            val childAsset = "$assetPath/$name"
+            val childDest = File(destDir, name)
+            val nested = assets.list(childAsset)
+            if (!nested.isNullOrEmpty()) {
+                written += extractAssetTree(context, childAsset, childDest)
+                continue
+            }
+            val stream = runCatching { assets.open(childAsset) }.getOrNull()
+            if (stream == null) {
+                // Empty directory (or no children): create it and move on.
+                childDest.mkdirs()
+                continue
+            }
+            stream.use { input ->
+                // Cheap resume: an existing file is kept (extracted trees are immutable).
+                if (!childDest.isFile) {
+                    childDest.parentFile?.mkdirs()
+                    val part = File(childDest.parentFile, childDest.name + ".part")
+                    part.outputStream().buffered().use { output -> input.copyTo(output) }
+                    if (!part.renameTo(childDest)) {
+                        part.copyTo(childDest, overwrite = true)
+                        part.delete()
+                    }
+                    written++
+                }
+            }
+        }
+        return written
+    }
+
+    private fun countFiles(dir: File): Int =
+        if (dir.isDirectory) dir.walkTopDown().count { it.isFile } else 0
 }

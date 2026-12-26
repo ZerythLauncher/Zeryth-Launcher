@@ -584,6 +584,25 @@ jobs:
           cp horizon-libs-arm64/libhorizon.so "$OUT/libhorizon.so"
           ls -lh "$OUT/libhorizon.so"
 
+      # Prepared Horizon resources (horizon-prepare output, ~334 MB raw /
+      # ~36 MiB compressed): HorizonEngineLauncher extracts
+      # assets/horizon-resources/<vanillaId>/** into filesDir on first launch.
+      - name: Download Horizon prepared resources (arm64 spike)
+        if: matrix.arch == 'arm64' || matrix.arch == 'all'
+        uses: actions/download-artifact@v8
+        with:
+          name: horizon-resources-26.4.1
+          path: ZalithLauncher/src/main/assets/horizon-resources/26.4.1
+
+      - name: Verify Horizon prepared resources in APK assets (arm64 spike)
+        if: matrix.arch == 'arm64' || matrix.arch == 'all'
+        run: |
+          set -euo pipefail
+          DIR="ZalithLauncher/src/main/assets/horizon-resources/26.4.1"
+          test -f "$DIR/horizon-resources.json" || { echo "::error::horizon-resources.json missing in $DIR"; exit 1; }
+          du -sh "$DIR"
+          echo "files: $(find "$DIR" -type f | wc -l)"
+
       - name: Build APK for ${{ matrix.arch }}
         run: |
           chmod +x gradlew
