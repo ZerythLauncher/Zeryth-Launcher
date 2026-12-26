@@ -58,6 +58,16 @@ home fallback patch is needed.
    registrations + entry::prepare/start). horizon-game's main() skips
    horizon_guest_stack::prepare_main/exit_if_compile_child on Android
    (GuestStackUnavailable: stack inspection is unsupported there).
+9. C1 (MCPE touch wiring): Game gains touch_controls (TouchControls),
+   zeryth_overlay_checked/zeryth_overlay (the launcher's zeryth-controls.json
+   marker, refreshed <= once a second; missing = MCPE); Touch events in play
+   feed TouchControls (look through MouseLook::add_motion with only the
+   captured/focused gate bypassed), poll_pads merges poll_state() into the
+   controller state and dispatches key_events()/take_tap(); the HUD draws the
+   controls while mcpe_touch_active(); Resized updates the viewport; the H7
+   synthesis at loading_screen::App and Game::window_event is skipped while
+   TouchControls own play.
+   Bootlog: first 5 `mcpe touch`, first `mcpe pad`, first `mcpe draw`.
 8. H7 touch: android_main.rs gains touch_events() (first 5 touches logged to
    horizon-boot.log, Touch -> CursorMoved + MouseInput Left synthesis) called
    from loading_screen::App, window_handler::Game and no_resources::Missing.
@@ -264,6 +274,69 @@ pub(crate) fn touch_events(event: &winit::event::WindowEvent) -> Vec<winit::even
             },
         ],
         TouchPhase::Cancelled => Vec::new(),
+    }
+}
+
+/// Zeryth C1 (MCPE touch wiring): the launcher's control-style marker
+/// `zeryth-controls.json` lives in the game dir (Kotlin `gameHome`; the
+/// engine's cwd is `--game-dir`, the same folder). Present = the ZL2/ZL1
+/// overlay owns controls; absent = the in-engine MCPE touch controls do.
+pub(crate) fn zeryth_controls_present(game_dir: &std::path::Path) -> bool {
+    game_dir.join("zeryth-controls.json").is_file()
+}
+
+/// Zeryth C1: bootlog the first in-world MCPE touch updates (first 5), with
+/// normalized position and the look delta TouchControls returned.
+pub(crate) fn mcpe_log_touch(
+    id: u64,
+    phase: winit::event::TouchPhase,
+    point: [f32; 2],
+    delta: [f32; 2],
+) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let n = COUNT.fetch_add(1, Ordering::Relaxed);
+    if n >= 5 {
+        return;
+    }
+    let phase = match phase {
+        winit::event::TouchPhase::Started => "Started",
+        winit::event::TouchPhase::Moved => "Moved",
+        winit::event::TouchPhase::Ended => "Ended",
+        winit::event::TouchPhase::Cancelled => "Cancelled",
+    };
+    bootlog(&format!(
+        "mcpe touch #{n} id={id} phase={phase} pos=({:.4},{:.4}) delta=({:.5},{:.5})",
+        point[0], point[1], delta[0], delta[1]
+    ));
+}
+
+/// Zeryth C1: bootlog the first merged touch PadState (buttons/axes).
+pub(crate) fn mcpe_log_pad(state: &crate::gamepad::PadState, aim: Option<[f32; 2]>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if LOGGED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    bootlog(&format!(
+        "mcpe pad buttons=0x{:x} triggers=({:.2},{:.2}) left=({:.2},{:.2}) right=({:.2},{:.2}) aim={:?}",
+        state.buttons,
+        state.triggers[0],
+        state.triggers[1],
+        state.left[0],
+        state.left[1],
+        state.right[0],
+        state.right[1],
+        aim
+    ));
+}
+
+/// Zeryth C1: bootlog the first in-world MCPE controls draw.
+pub(crate) fn mcpe_log_draw() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        bootlog("mcpe draw first call");
     }
 }
 
@@ -982,10 +1055,24 @@ replace_once(
     "    }\n",
     "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
     "        if matches!(event, WindowEvent::Touch(_)) {\n"
-    "            for synthetic in crate::android_main::touch_events(&event) {\n"
-    "                self.window_event(event_loop, id, synthetic);\n"
+    "            // Zeryth C1: once the game is Ready, in-play MCPE touches go to\n"
+    "            // Game's own Touch handling (TouchControls) instead of the H7\n"
+    "            // mouse synthesis; Loading and every other state keep synthesis\n"
+    "            // (as do menus in Game::window_event).\n"
+    "            let mcpe = match self {\n"
+    "                App::Ready(game) => {\n"
+    "                    let game = game.game();\n"
+    "                    game.zeryth_overlay_refresh();\n"
+    "                    game.mcpe_touch_active()\n"
+    "                }\n"
+    "                App::Loading(_) => false,\n"
+    "            };\n"
+    "            if !mcpe {\n"
+    "                for synthetic in crate::android_main::touch_events(&event) {\n"
+    "                    self.window_event(event_loop, id, synthetic);\n"
+    "                }\n"
+    "                return;\n"
     "            }\n"
-    "            return;\n"
     "        }\n"
     "        match self {\n"
     "            App::Loading(loading) => loading.window_event(event_loop, id, event),\n"
@@ -1004,10 +1091,18 @@ replace_once(
     "        let key = if self.window.as_ref().is_some_and(|w| w.id() == id)\n",
     "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
     "        if matches!(event, WindowEvent::Touch(_)) {\n"
-    "            for synthetic in crate::android_main::touch_events(&event) {\n"
-    "                self.window_event(event_loop, id, synthetic);\n"
+    "            // Zeryth C1: in play the in-engine MCPE touch controls (when\n"
+    "            // active: Android, no zeryth-controls.json marker) consume\n"
+    "            // touches in Game's own Touch handling (handle_window_event\n"
+    "            // -> handle_window_event_inner); menus, loading, prompts and\n"
+    "            // the ZL2/ZL1 overlay keep the H7 mouse synthesis.\n"
+    "            self.zeryth_overlay_refresh();\n"
+    "            if !self.mcpe_touch_active() {\n"
+    "                for synthetic in crate::android_main::touch_events(&event) {\n"
+    "                    self.window_event(event_loop, id, synthetic);\n"
+    "                }\n"
+    "                return;\n"
     "            }\n"
-    "            return;\n"
     "        }\n"
     "        let key = if self.window.as_ref().is_some_and(|w| w.id() == id)\n",
     "crate::android_main::touch_events",
@@ -1027,6 +1122,362 @@ replace_once(
     "        }\n"
     "        let Some(window) = self.window.clone().filter(|w| w.id() == id) else {\n",
     "crate::android_main::touch_events",
+)
+
+
+# --- 10. C1: wire the vendored TouchControls (MCPE touch/crosshair) ---------
+# Game already loads the touch layout (touch_settings: horizon-touch.json) and
+# owns a TouchControls now; while mcpe_touch_active() (Android, Playing, no
+# launcher marker zeryth-controls.json, no prompt/pause) winit Touch events
+# feed it, poll_pads merges its PadState into the controller state and routes
+# key_events()/take_tap() through the physical-input dispatch, the HUD draws
+# it, and the H7 menu synthesis at Game::window_event is skipped so each touch
+# has one consumer. Bootlog counters live in android_main.rs helpers.
+# 10a. android_main.rs helpers (zeryth_controls_present, mcpe_log_*) are part
+# of ANDROID_MAIN above.
+
+# 10b. Game struct: touch_controls + marker stat fields.
+replace_once(
+    game_rs,
+    "    /// This player's touch layout (`horizon-touch.json`), loaded at client start.\n"
+    "    touch_settings: horizon_client_render::touch::Settings,\n",
+    "    /// This player's touch layout (`horizon-touch.json`), loaded at client start.\n"
+    "    touch_settings: horizon_client_render::touch::Settings,\n"
+    "    /// Zeryth C1: in-engine MCPE touch controls (Android), fed from winit\n"
+    "    /// `Touch` in `handle_window_event_inner` while `mcpe_touch_active()`.\n"
+    "    touch_controls: horizon_client_render::touch::TouchControls,\n"
+    "    /// Zeryth C1: launcher `zeryth-controls.json` marker stat (present =\n"
+    "    /// the ZL2/ZL1 overlay owns controls, absent = MCPE), refreshed at most\n"
+    "    /// once a second by `zeryth_overlay_refresh`. C4 formalizes the gate.\n"
+    "    zeryth_overlay_checked: Instant,\n"
+    "    zeryth_overlay: bool,\n",
+    "touch_controls: horizon_client_render::touch::TouchControls,",
+)
+
+# 10c. Game constructor: initialise the controls from the same layout file
+# (the viewport aspect follows the first Resized/touch; TouchControls defaults
+# 16:9 until then) and stat the marker once at startup.
+replace_once(
+    game_rs,
+    "            // A missing or unreadable file gives the defaults; mod buttons are\n"
+    "            // merged at read time, never persisted.\n"
+    "            touch_settings: horizon_client_render::touch::Settings::load(\n"
+    "                &Self::touch_settings_path(),\n"
+    "            ),\n",
+    "            // A missing or unreadable file gives the defaults; mod buttons are\n"
+    "            // merged at read time, never persisted.\n"
+    "            touch_settings: horizon_client_render::touch::Settings::load(\n"
+    "                &Self::touch_settings_path(),\n"
+    "            ),\n"
+    "            touch_controls: {\n"
+    "                let mut controls = horizon_client_render::touch::TouchControls::default();\n"
+    "                controls.settings = horizon_client_render::touch::Settings::load(\n"
+    "                    &Self::touch_settings_path(),\n"
+    "                );\n"
+    "                controls\n"
+    "            },\n"
+    "            zeryth_overlay_checked: Instant::now(),\n"
+    "            zeryth_overlay: crate::android_main::zeryth_controls_present(&Self::game_dir()),\n",
+    "zeryth_overlay_checked: Instant::now(),",
+)
+
+# 10d. Game's Touch handling: feed TouchControls while MCPE owns play.
+replace_once(
+    game_rs,
+    "        if matches!(event, WindowEvent::Touch(_)) && !self.scripted_run() {\n"
+    "            self.last_input = Instant::now();\n"
+    "        }\n",
+    "        if let WindowEvent::Touch(touch) = &event\n"
+    "            && !self.scripted_run()\n"
+    "        {\n"
+    "            self.last_input = Instant::now();\n"
+    "            // Zeryth C1: in-world MCPE touch controls. The H7 menu synthesis\n"
+    "            // is skipped for this touch while mcpe_touch_active(), so the\n"
+    "            // controls are the single consumer; menus keep synthesis because\n"
+    "            // mcpe_touch_active() is Playing-only.\n"
+    "            if self.mcpe_touch_active() {\n"
+    "                let size = self\n"
+    "                    .window\n"
+    "                    .as_ref()\n"
+    "                    .map(|w| w.inner_size())\n"
+    "                    .unwrap_or_default();\n"
+    "                let (width, height) = (size.width.max(1), size.height.max(1));\n"
+    "                self.touch_controls.viewport(width, height);\n"
+    "                let point = [\n"
+    "                    touch.location.x as f32 / width as f32,\n"
+    "                    touch.location.y as f32 / height as f32,\n"
+    "                ];\n"
+    "                let started = touch.phase == winit::event::TouchPhase::Started;\n"
+    "                // Mirror Starling's Android controls: Cancelled lifts the\n"
+    "                // finger as Ended does (touch.rs lift() removes its role).\n"
+    "                let ended = matches!(\n"
+    "                    touch.phase,\n"
+    "                    winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled\n"
+    "                );\n"
+    "                // Read when the finger lands (touch.rs snapshots it in land()):\n"
+    "                // whether a hold on the world uses the held item.\n"
+    "                self.touch_controls.hold_uses_item = self\n"
+    "                    .inventory\n"
+    "                    .get(self.selected)\n"
+    "                    .and_then(|stack| stack.as_ref())\n"
+    "                    .is_some_and(|stack| {\n"
+    "                        horizon_client_render::touch::item_uses_on_tap(&stack.item)\n"
+    "                    });\n"
+    "                let delta = self.touch_controls.update(touch.id, point, started, ended);\n"
+    "                crate::android_main::mcpe_log_touch(touch.id, touch.phase, point, delta);\n"
+    "                if delta != [0.0, 2] {\n"
+    "                    // Camera turn in degrees (touch sensitivity included);\n"
+    "                    // 0.15 deg per mouse unit, so the frame's apply_mouse_look\n"
+    "                    // turns it with exactly the mouse path's sensitivity,\n"
+    "                    // invert, smooth camera, scoping and zoom, bypassing only\n"
+    "                    // its captured/focused gate for mcpe_touch_active().\n"
+    "                    let turn = horizon_client_render::touch::camera_delta(\n"
+    "                        delta,\n"
+    "                        width,\n"
+    "                        height,\n"
+    "                        &self.touch_controls.settings,\n"
+    "                    );\n"
+    "                    if turn != [0.0, 2] {\n"
+    "                        self.mouse\n"
+    "                            .add_motion(f64::from(turn[0]) / 0.15, f64::from(turn[1]) / 0.15);\n"
+    "                    }\n"
+    "                }\n"
+    "            }\n"
+    "        }\n",
+    "crate::android_main::mcpe_log_touch",
+)
+
+# 10e. Resized: keep the touch controls' aspect in sync with the surface.
+replace_once(
+    game_rs,
+    "                WindowEvent::Resized(size) => {\n"
+    "                    if let Some(r) = &mut self.renderer {\n"
+    "                        r.resize(size.width, size.height);\n"
+    "                    }\n"
+    "                    self.observe_fullscreen();\n"
+    "                }\n",
+    "                WindowEvent::Resized(size) => {\n"
+    "                    if let Some(r) = &mut self.renderer {\n"
+    "                        r.resize(size.width, size.height);\n"
+    "                    }\n"
+    "                    self.touch_controls.viewport(size.width, size.height);\n"
+    "                    self.observe_fullscreen();\n"
+    "                }\n",
+    "self.touch_controls.viewport(size.width, size.height);",
+)
+
+# 10f. apply_mouse_look: bypass only the captured/focused gate for touch look.
+pc_rs = CLIENT / "src" / "game" / "interface" / "pointer_capture.rs"
+replace_once(
+    pc_rs,
+    "        let pointer = self.captured || self.agent_pointer;\n"
+    "        let grabbed = pointer && self.screen == Screen::Playing && self.player.is_some();\n"
+    "        let active = self.focused || self.agent_pointer;\n",
+    "        // Zeryth C1: MCPE touch look accumulates in the same MouseLook\n"
+    "        // (`mouse.add_motion` in the Touch handler); bypass only its\n"
+    "        // captured/focused gate while the touch controls own play.\n"
+    "        let touch_look = self.mcpe_touch_active();\n"
+    "        let pointer = self.captured || self.agent_pointer || touch_look;\n"
+    "        let grabbed = pointer && self.screen == Screen::Playing && self.player.is_some();\n"
+    "        let active = self.focused || self.agent_pointer || touch_look;\n",
+    "let touch_look = self.mcpe_touch_active();",
+)
+
+# 10g. HUD: draw the controls over the world HUD while MCPE owns play.
+hud_rs = CLIENT / "src" / "game" / "interface" / "hud.rs"
+replace_once(
+    hud_rs,
+    "        self.draw_pad_over_hud(batch);\n    }\n",
+    "        self.draw_pad_over_hud(batch);\n"
+    "        // Zeryth C1: in-world MCPE touch controls over the world HUD.\n"
+    "        if self.mcpe_touch_active() && !self.ui.hide_gui {\n"
+    "            crate::android_main::mcpe_log_draw();\n"
+    "            self.touch_controls.draw(batch, &self.gui.atlas);\n"
+    "        }\n"
+    "    }\n",
+    "crate::android_main::mcpe_log_draw();",
+)
+
+# 10h. HUD throttle: never reuse a cached batch while touch controls draw.
+ht_rs = CLIENT / "src" / "game" / "interface" / "hud_throttle.rs"
+replace_once(
+    ht_rs,
+    "    pub(in crate::game) fn hud_reusable(&self) -> bool {\n"
+    "        use mod_api::{__private::listened, HookId};\n"
+    "        self.screen == Screen::Playing\n",
+    "    pub(in crate::game) fn hud_reusable(&self) -> bool {\n"
+    "        use mod_api::{__private::listened, HookId};\n"
+    "        // Zeryth C1: the MCPE touch controls are redrawn every frame.\n"
+    "        !self.mcpe_touch_active()\n"
+    "            && self.screen == Screen::Playing\n",
+    "!self.mcpe_touch_active()\n            && self.screen == Screen::Playing",
+)
+
+# 10i. pad/mod.rs: marker refresh + mcpe_touch_active + token/tap dispatch.
+pad_rs = CLIENT / "src" / "game" / "interface" / "pad" / "mod.rs"
+replace_once(
+    pad_rs,
+    "    fn pad_context(&self) -> Context {\n",
+    "    /// Zeryth C1: refresh the launcher's control-style marker\n"
+    "    /// (`<game dir>/zeryth-controls.json`, written/deleted by the launcher's\n"
+    "    /// control-style picker; `game_dir()` is the cwd set by `--game-dir`,\n"
+    "    /// the same folder as Kotlin's gameHome) at most once a second. Present\n"
+    "    /// = the ZL2/ZL1 overlay owns controls; absent = the in-engine MCPE\n"
+    "    /// touch controls are active. C4 formalizes this marker gate through\n"
+    "    /// `zeryth_controls`; the marker stat is the interim equivalent.\n"
+    "    pub(in crate::game) fn zeryth_overlay_refresh(&mut self) {\n"
+    "        if self.zeryth_overlay_checked.elapsed() < Duration::from_secs(1) {\n"
+    "            return;\n"
+    "        }\n"
+    "        self.zeryth_overlay_checked = Instant::now();\n"
+    "        self.zeryth_overlay = crate::android_main::zeryth_controls_present(&Self::game_dir());\n"
+    "    }\n"
+    "\n"
+    "    /// Zeryth C1: whether the in-engine MCPE touch controls own in-world\n"
+    "    /// touches: Android only, no `zeryth-controls.json` marker, in play with\n"
+    "    /// no screen, prompt or pause over the world and a local player.\n"
+    "    pub(in crate::game) fn mcpe_touch_active(&self) -> bool {\n"
+    "        cfg!(target_os = \"android\")\n"
+    "            && !self.zeryth_overlay\n"
+    "            && !self.pause\n"
+    "            && !self.pad_in_menu()\n"
+    "            && self.screen == Screen::Playing\n"
+    "            && self.player.is_some()\n"
+    "    }\n"
+    "\n"
+    "    /// Zeryth C1: dispatch TouchControls key/action tokens through the same\n"
+    "    /// mapping paths as physical input (`mapped_key_event` for the mapping's\n"
+    "    /// default key, `mouse_mapping` for its default mouse button).\n"
+    "    fn mcpe_dispatch_touch_tokens(&mut self, tokens: Vec<(String, bool)>) {\n"
+    "        for (token, down) in tokens {\n"
+    "            if let Some(mapping) = token.strip_prefix(\"action:\") {\n"
+    "                let default = horizon_client::keybinds::KeyBinds::default_of(mapping);\n"
+    "                if let Some(key) = horizon_client::keybinds::key_code(default) {\n"
+    "                    if let Err(error) = self.mapped_key_event(key, down, false) {\n"
+    "                        log::warn!(\"Zeryth MCPE key {token}: {error}\");\n"
+    "                    }\n"
+    "                } else if let Some(button) =\n"
+    "                    horizon_client::keybinds::mouse_button(default)\n"
+    "                {\n"
+    "                    if let Err(error) = self.mouse_mapping(button, down, Source::Keyboard) {\n"
+    "                        log::warn!(\"Zeryth MCPE mouse {token}: {error}\");\n"
+    "                    }\n"
+    "                }\n"
+    "            } else if let Some(key) = horizon_client::keybinds::key_code(&token) {\n"
+    "                if let Err(error) = self.mapped_key_event(key, down, false) {\n"
+    "                    log::warn!(\"Zeryth MCPE key {token}: {error}\");\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    /// Zeryth C1: route a world tap (`TouchControls::take_tap`) through the\n"
+    "    /// mouse-click-in-world dispatch (`mouse_mapping` -> `play_mouse`): a tap\n"
+    "    /// without a held use item is the attack button (left), with one the use\n"
+    "    /// button (right), pressed and released once. Horizon aims world actions\n"
+    "    /// along the crosshair; in the default Crosshair scheme TouchControls::aim\n"
+    "    /// is (0.5, 0.5).\n"
+    "    fn mcpe_dispatch_tap(&mut self, held_use: bool) {\n"
+    "        let button = if held_use {\n"
+    "            MouseButton::Right\n"
+    "        } else {\n"
+    "            MouseButton::Left\n"
+    "        };\n"
+    "        for pressed in [true, false] {\n"
+    "            if let Err(error) = self.mouse_mapping(button, pressed, Source::Keyboard) {\n"
+    "                log::warn!(\"Zeryth MCPE tap: {error}\");\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    fn pad_context(&self) -> Context {\n",
+    "pub(in crate::game) fn mcpe_touch_active(&self) -> bool {",
+)
+
+# 10j. poll_pads: poll_state + merge into the pad state; release off play.
+replace_once(
+    pad_rs,
+    "        let mut state = hardware.merge(&self.pad.injected);\n"
+    "        for button in std::mem::take(&mut self.pad.taps) {\n"
+    "            self.pad.injected.set(button, false);\n"
+    "        }\n",
+    "        let mut state = hardware.merge(&self.pad.injected);\n"
+    "        for button in std::mem::take(&mut self.pad.taps) {\n"
+    "            self.pad.injected.set(button, false);\n"
+    "        }\n"
+    "        // Zeryth C1: in-world MCPE touch controls (Android, Playing, no\n"
+    "        // zeryth-controls.json marker). poll_state/key_events/take_tap are\n"
+    "        // consumed exactly once here, once per loop iteration before the pad\n"
+    "        // edges and the tick, as Starling's mobile_frame does. C4 formalizes\n"
+    "        // the marker gate; the marker stat is the interim equivalent.\n"
+    "        let mut touch_keys: Vec<(String, bool)> = Vec::new();\n"
+    "        let mut touch_tap: Option<bool> = None;\n"
+    "        if self.mcpe_touch_active() {\n"
+    "            let touch = self.touch_controls.poll_state();\n"
+    "            crate::android_main::mcpe_log_pad(&touch, self.touch_controls.aim);\n"
+    "            // Merge into the controller state the game already reads: buttons\n"
+    "            // OR and triggers clamp-add (PadState::merge); a touch stick wins\n"
+    "            // its axis pair only when its magnitude exceeds the pad's\n"
+    "            // (Starling's touch/pad fold).\n"
+    "            let base_left = state.left;\n"
+    "            let base_right = state.right;\n"
+    "            state = state.merge(&touch);\n"
+    "            state.left = if touch.left[0].hypot(touch.left[1])\n"
+    "                > base_left[0].hypot(base_left[1])\n"
+    "            {\n"
+    "                touch.left\n"
+    "            } else {\n"
+    "                base_left\n"
+    "            };\n"
+    "            state.right = if touch.right[0].hypot(touch.right[1])\n"
+    "                > base_right[0].hypot(base_right[1])\n"
+    "            {\n"
+    "                touch.right\n"
+    "            } else {\n"
+    "                base_right\n"
+    "            };\n"
+    "            touch_keys = self.touch_controls.key_events();\n"
+    "            touch_tap = self.touch_controls.take_tap();\n"
+    "        } else {\n"
+    "            // Off play (menus, prompts, pause, overlay marker): release every\n"
+    "            // touch finger/button so nothing stays held while a menu owns the\n"
+    "            // screen, and let any custom-button releases go out.\n"
+    "            self.touch_controls.clear();\n"
+    "            touch_keys = self.touch_controls.key_events();\n"
+    "        }\n",
+    "let mut touch_keys: Vec<(String, bool)> = Vec::new();",
+)
+
+# 10k. poll_pads: dispatch the tokens and the tap after the state is committed.
+replace_once(
+    pad_rs,
+    "        self.pad.state = state;\n"
+    "        self.pad_radial_frame();\n"
+    "        self.pad_drop_frame();\n"
+    "        self.pad_output_frame();\n",
+    "        self.pad.state = state;\n"
+    "        // Zeryth C1: touch tokens (custom buttons, offhand swap) and a short\n"
+    "        // world tap go through the physical-input mapping dispatch.\n"
+    "        self.mcpe_dispatch_touch_tokens(touch_keys);\n"
+    "        if let Some(held_use) = touch_tap {\n"
+    "            self.mcpe_dispatch_tap(held_use);\n"
+    "        }\n"
+    "        self.pad_radial_frame();\n"
+    "        self.pad_drop_frame();\n"
+    "        self.pad_output_frame();\n",
+    "self.mcpe_dispatch_touch_tokens(touch_keys);",
+)
+
+# 10l. idle(): refresh the marker stat at most once a second.
+replace_once(
+    wh_rs,
+    "        self.flush_dropped_files();\n"
+    "        self.input_frame();\n",
+    "        self.flush_dropped_files();\n"
+    "        // Zeryth C1: refresh the control-style marker stat (<= once a second).\n"
+    "        self.zeryth_overlay_refresh();\n"
+    "        self.input_frame();\n",
+    "self.zeryth_overlay_refresh();\n        self.input_frame();",
 )
 
 print("patch: done")
