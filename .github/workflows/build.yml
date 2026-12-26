@@ -187,7 +187,7 @@ jobs:
           echo "=== readelf -S (init_array) ==="
           "$NDK_BIN/llvm-readelf" -S "$OUT/libhorizon.so" | grep -i init_array
           echo "=== dyn-syms exports ==="
-          "$NDK_BIN/llvm-readelf" --dyn-syms "$OUT/libhorizon.so" | grep -E "android_main|JNI_OnLoad"
+          "$NDK_BIN/llvm-readelf" --dyn-syms "$OUT/libhorizon.so" | grep -E "android_main|JNI_OnLoad|Java_android_zeryth_launcher_engine_HorizonActivity"
 
       - name: Upload Horizon engine libs (arm64)
         uses: actions/upload-artifact@v7

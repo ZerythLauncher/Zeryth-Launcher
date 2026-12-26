@@ -80,6 +80,16 @@ home fallback patch is needed.
    (`mcpe button ...`); tap schemes aim a tap at its surface point
    (`mcpe_tap_aim` consumed by Game::aim for that tick); touch look gets
    Starling's 1.75x/0.15-floor mobile sensitivity ratio.
+11. C3 (JNI bridge): HorizonActivity's natives (HorizonActivity.kt) call
+   horizon-client android_main zeryth_* queues (touch, look, custom tokens,
+   held set, playing/FPS/ball/reload/editor); horizon-game's android_main.rs
+   exports the JNI symbols and adds jni 0.21.1 for the target. Game drains them
+   in poll_pads (zeryth_drain): synthetic touches replay as WindowEvent::Touch
+   (the C1 touch path in play via zeryth_jni_touch, H7 cursor/click synthesis in
+   menus), look drags go through C1's mcpe_apply_look, tokens through
+   mapped_key/mouse_mapping/debug_key/mapped_key_event, held tokens fold into
+   the PadState as Starling's does; playing/FPS are published per frame; reload
+   rereads horizon-touch.json.
 8. H7 touch: android_main.rs gains touch_events() (first 5 touches logged to
    horizon-boot.log, Touch -> CursorMoved + MouseInput Left synthesis) called
    from loading_screen::App, window_handler::Game and no_resources::Missing.
@@ -375,6 +385,189 @@ pub(crate) fn mcpe_log_button(name: &'static str) {
     if SEEN.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
         bootlog(&format!("mcpe button {name}"));
     }
+}
+
+/// Zeryth C3: JNI bridge from HorizonActivity's natives (the launcher's
+/// ZL1/ZL2 controls overlay) to the game loop. Mutexes are only held for a
+/// push/take, never across JNI or game logic; bounded so a stuck producer
+/// cannot grow them without bound.
+pub static ZERYTH_TOUCH: std::sync::Mutex<Vec<(i32, i32, f32, f32)>> =
+    std::sync::Mutex::new(Vec::new());
+pub static ZERYTH_TOUCH_LOOK: std::sync::Mutex<Vec<[f32; 2]>> =
+    std::sync::Mutex::new(Vec::new());
+pub static ZERYTH_CUSTOM_TAPS: std::sync::Mutex<Vec<String>> =
+    std::sync::Mutex::new(Vec::new());
+pub static ZERYTH_CUSTOM_STATES: std::sync::Mutex<Vec<(String, bool)>> =
+    std::sync::Mutex::new(Vec::new());
+pub static ZERYTH_HELD: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+pub static ZERYTH_PLAYING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+pub static ZERYTH_FPS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+pub static ZERYTH_BALL_VISIBLE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+pub static ZERYTH_TOUCH_RELOAD: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+pub static ZERYTH_EDITOR: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Synthetic touches from the overlay (action 0=down, 1=move, 2=up,
+/// 3=cursor move for menus; x/y are fractions of the drawable surface).
+pub fn zeryth_push_touch_event(action: i32, pointer: i32, x: f32, y: f32) {
+    if !(x.is_finite() && y.is_finite()) {
+        return;
+    }
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static FIRST: AtomicBool = AtomicBool::new(false);
+        if !FIRST.swap(true, Ordering::Relaxed) {
+            bootlog("zeryth jni first touch");
+        }
+    }
+    if let Ok(mut queue) = ZERYTH_TOUCH.lock() {
+        if queue.len() < 128 {
+            queue.push((action, pointer, x, y));
+        }
+    }
+}
+
+pub fn zeryth_take_touch_events() -> Vec<(i32, i32, f32, f32)> {
+    ZERYTH_TOUCH
+        .lock()
+        .map(|mut queue| std::mem::take(&mut *queue))
+        .unwrap_or_default()
+}
+
+/// Look drags from the overlay (surface fractions, as TouchControls::update
+/// returns them).
+pub fn zeryth_push_touch_look(dx: f32, dy: f32) {
+    if !(dx.is_finite() && dy.is_finite()) {
+        return;
+    }
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static FIRST: AtomicBool = AtomicBool::new(false);
+        if !FIRST.swap(true, Ordering::Relaxed) {
+            bootlog("zeryth jni first look");
+        }
+    }
+    if let Ok(mut queue) = ZERYTH_TOUCH_LOOK.lock() {
+        if queue.len() < 64 {
+            queue.push([dx, dy]);
+        }
+    }
+}
+
+pub fn zeryth_take_touch_look() -> Vec<[f32; 2]> {
+    ZERYTH_TOUCH_LOOK
+        .lock()
+        .map(|mut queue| std::mem::take(&mut *queue))
+        .unwrap_or_default()
+}
+
+/// One-shot custom-input tokens (taps) from the overlay/hub.
+pub fn zeryth_push_custom_input(token: String) {
+    if let Ok(mut queue) = ZERYTH_CUSTOM_TAPS.lock() {
+        if queue.len() < 256 {
+            queue.push(token);
+        }
+    }
+}
+
+pub fn zeryth_take_custom_inputs() -> Vec<String> {
+    ZERYTH_CUSTOM_TAPS
+        .lock()
+        .map(|mut queue| std::mem::take(&mut *queue))
+        .unwrap_or_default()
+}
+
+/// Held custom-input tokens: edge queue plus the held set folded into PadState.
+pub fn zeryth_push_custom_input_state(token: String, down: bool) {
+    if let Ok(mut held) = ZERYTH_HELD.lock() {
+        if down {
+            held.insert(token.clone());
+        } else {
+            held.remove(&token);
+        }
+    }
+    if let Ok(mut queue) = ZERYTH_CUSTOM_STATES.lock() {
+        if queue.len() < 512 {
+            queue.push((token, down));
+        }
+    }
+}
+
+pub fn zeryth_take_custom_input_states() -> Vec<(String, bool)> {
+    ZERYTH_CUSTOM_STATES
+        .lock()
+        .map(|mut queue| std::mem::take(&mut *queue))
+        .unwrap_or_default()
+}
+
+pub fn zeryth_held_tokens() -> Vec<String> {
+    ZERYTH_HELD
+        .lock()
+        .map(|held| held.iter().cloned().collect())
+        .unwrap_or_default()
+}
+
+pub fn zeryth_clear_held() {
+    if let Ok(mut held) = ZERYTH_HELD.lock() {
+        held.clear();
+    }
+}
+
+/// Zeryth C3: bootlog the first time each distinct overlay token reaches the
+/// engine (token names only, capped).
+pub fn zeryth_log_token(token: &str) {
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    if let Ok(mut seen) = SEEN.lock() {
+        if seen.len() >= 32 || seen.iter().any(|t| t == token) {
+            return;
+        }
+        seen.push(token.to_owned());
+        bootlog(&format!("zeryth jni first token {token}"));
+    }
+}
+
+pub fn zeryth_set_playing(playing: bool) {
+    ZERYTH_PLAYING.store(playing, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn zeryth_playing() -> bool {
+    ZERYTH_PLAYING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn zeryth_set_fps(fps: i32) {
+    ZERYTH_FPS.store(fps, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn zeryth_fps() -> i32 {
+    ZERYTH_FPS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn zeryth_set_ball_visible(visible: bool) {
+    ZERYTH_BALL_VISIBLE.store(visible, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn zeryth_ball_visible() -> bool {
+    ZERYTH_BALL_VISIBLE.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn zeryth_request_touch_reload() {
+    ZERYTH_TOUCH_RELOAD.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn zeryth_take_touch_reload() -> bool {
+    ZERYTH_TOUCH_RELOAD.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn zeryth_request_editor() {
+    ZERYTH_EDITOR.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn zeryth_take_editor() -> bool {
+    ZERYTH_EDITOR.swap(false, std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Tokens read from horizon-args.txt; entry::prepare feeds them to the
@@ -1066,6 +1259,116 @@ pub fn android_main(app: AndroidApp) {
     crate::main();
     bootlog("game android_main: horizon_game::main returned");
 }
+
+// --- Zeryth C3: JNI bridge for the launcher's controls overlay ---------------
+// Instance methods on android.zeryth.launcher.engine.HorizonActivity; the
+// standard JNI names need no RegisterNatives. NativeActivity's glue dlopens
+// libhorizon.so in onCreate before HorizonActivity's onCreate body sets the
+// bridge, so these symbols resolve by the time the overlay calls them.
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeSendTouchEvent(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+    action: jni::sys::jint,
+    pointer: jni::sys::jint,
+    x: jni::sys::jfloat,
+    y: jni::sys::jfloat,
+) {
+    horizon_client::android_main::zeryth_push_touch_event(action, pointer, x, y);
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeSendTouchLook(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+    dx: jni::sys::jfloat,
+    dy: jni::sys::jfloat,
+) {
+    horizon_client::android_main::zeryth_push_touch_look(dx, dy);
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeSendCustomInput(
+    mut env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+    token: jni::objects::JString,
+) {
+    if token.is_null() {
+        return;
+    }
+    if let Ok(token) = env.get_string(&token) {
+        horizon_client::android_main::zeryth_push_custom_input(String::from(token));
+    }
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeSendCustomInputState(
+    mut env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+    token: jni::objects::JString,
+    down: jni::sys::jboolean,
+) {
+    if token.is_null() {
+        return;
+    }
+    if let Ok(token) = env.get_string(&token) {
+        horizon_client::android_main::zeryth_push_custom_input_state(
+            String::from(token),
+            down != 0,
+        );
+    }
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeZerythPlaying(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+) -> jni::sys::jboolean {
+    jni::sys::jboolean::from(horizon_client::android_main::zeryth_playing())
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeGetZerythFps(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+) -> jni::sys::jint {
+    horizon_client::android_main::zeryth_fps()
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeSetZerythBallVisible(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+    visible: jni::sys::jboolean,
+) {
+    horizon_client::android_main::zeryth_set_ball_visible(visible != 0);
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeRequestTouchReload(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+) {
+    horizon_client::android_main::zeryth_request_touch_reload();
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeRequestHubEditor(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+) {
+    horizon_client::android_main::zeryth_request_editor();
+}
 """
 game_am_path = GAME / "src" / "android_main.rs"
 if game_am_path.is_file() and game_am_path.read_text(encoding="utf-8") == GAME_ANDROID_MAIN:
@@ -1362,7 +1665,7 @@ replace_once(
     "        let pointer = self.captured || self.agent_pointer || touch_look;\n"
     "        let grabbed = pointer && self.screen == Screen::Playing && self.player.is_some();\n"
     "        let active = self.focused || self.agent_pointer || touch_look;\n",
-    "let touch_look = self.mcpe_touch_active();",
+    "let touch_look = self.mcpe_touch_active()",
 )
 
 # 10g. HUD: draw the controls over the world HUD while MCPE owns play.
@@ -1584,7 +1887,7 @@ replace_once(
     "        // Zeryth C1: refresh the control-style marker stat (<= once a second).\n"
     "        self.zeryth_overlay_refresh();\n"
     "        self.input_frame();\n",
-    "self.zeryth_overlay_refresh();\n        self.input_frame();",
+    "        // Zeryth C1: refresh the control-style marker stat (<= once a second).\n        self.zeryth_overlay_refresh();",
 )
 
 
@@ -2281,6 +2584,460 @@ replace_once(
     fn pad_context(&self) -> Context {
 """,
     "    fn mcpe_dispatch_button_requests(&mut self, requests: [bool; 4]) {",
+)
+
+
+# --- 12. C3: JNI bridge for the launcher's ZL1/ZL2 overlay input -------------
+# The launcher's HorizonActivity natives feed the zeryth_* queues declared in
+# android_main.rs (above); the game consumes them here. The Kotlin side
+# (EngineBridge/HorizonBridge) is committed in the launcher sources.
+game_cargo = GAME / "Cargo.toml"
+
+# 12a. jni 0.21.1 for horizon-game on Android (already in the workspace lock via
+# cpal/hickory), matching Starling's android_lib.rs JNI style.
+replace_once(
+    game_cargo,
+    r"""[build-dependencies]
+winresource = "0.1"
+""",
+    r"""# Zeryth C3: JNI bridge for the launcher's controls overlay (HorizonActivity).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
+
+[build-dependencies]
+winresource = "0.1"
+""",
+    '[target.\'cfg(target_os = "android")\'.dependencies]',
+)
+
+# 12b. game.rs: the JNI flag field + init, the C1 touch gate accepts
+# JNI-dispatched touches, the look block calls the shared helper, and FPS is
+# published for nativeGetZerythFps.
+replace_once(
+    game_rs,
+    r"""    touch_settings_dirty: bool,
+""",
+    r"""    touch_settings_dirty: bool,
+    /// Zeryth C3: this synthetic WindowEvent::Touch came from the JNI bridge
+    /// (launcher overlay): take the in-play TouchControls path even with the
+    /// zeryth-controls.json marker present.
+    zeryth_jni_touch: std::cell::Cell<bool>,
+""",
+    "    zeryth_jni_touch: std::cell::Cell<bool>,",
+)
+replace_once(
+    game_rs,
+    r"""            touch_settings_dirty: false,
+""",
+    r"""            touch_settings_dirty: false,
+            zeryth_jni_touch: Default::default(),
+""",
+    "            zeryth_jni_touch: Default::default(),",
+)
+replace_once(
+    game_rs,
+    r"""            if self.mcpe_touch_active() {
+                let size = self
+                    .window
+                    .as_ref()
+                    .map(|w| w.inner_size())
+                    .unwrap_or_default();
+""",
+    r"""            // Zeryth C3: JNI overlay touches feed the same in-play touch
+            // path as real touches, even with the marker present.
+            if self.zeryth_jni_touch.replace(false) || self.mcpe_touch_active() {
+                let size = self
+                    .window
+                    .as_ref()
+                    .map(|w| w.inner_size())
+                    .unwrap_or_default();
+""",
+    "if self.zeryth_jni_touch.replace(false) || self.mcpe_touch_active() {",
+)
+_look_old = (
+    "                if delta != [0.0, 0.0] {\n"
+    "                    // Camera turn in degrees (touch sensitivity included);\n"
+    "                    // 0.15 deg per mouse unit, so the frame's apply_mouse_look\n"
+    "                    // turns it with exactly the mouse path's sensitivity,\n"
+    "                    // invert, smooth camera, scoping and zoom, bypassing only\n"
+    "                    // its captured/focused gate for mcpe_touch_active().\n"
+    "                    let mut turn = horizon_client_render::touch::camera_delta(\n"
+    "                        delta,\n"
+    "                        width,\n"
+    "                        height,\n"
+    "                        &self.touch_controls.settings,\n"
+    "                    );\n"
+    "                    if turn != [0.0, 0.0] {\n"
+    "                        // Starling's mobile touch look carries its 1.75x\n"
+    "                        // thumb-turn boost and 0.15 mouse floor (`mouse_scale` in\n"
+    "                        // crates/sunrise-client-render/src/android_controls.rs:125);\n"
+    "                        // MouseLook applies the bare vanilla curve, so scale by\n"
+    "                        // the same ratio here (touch look only) to match it.\n"
+    "                        let m = f64::from(self.settings.sensitivity.clamp(0.0, 1.0));\n"
+    "                        let ss = m * 0.6 + 0.2;\n"
+    "                        let vanilla = ss * ss * ss * 8.0;\n"
+    "                        let boost = vanilla.max(0.15) * 1.75 / vanilla;\n"
+    "                        turn = [\n"
+    "                            (f64::from(turn[0]) * boost) as f32,\n"
+    "                            (f64::from(turn[1]) * boost) as f32,\n"
+    "                        ];\n"
+    "                        self.mouse.add_motion(\n"
+    "                            f64::from(turn[0]) / 0.15,\n"
+    "                            f64::from(turn[1]) / 0.15,\n"
+    "                        );\n"
+    "                    }\n"
+    "                }\n"
+)
+_look_new = (
+    "                if delta != [0.0, 0.0] {\n"
+    "                    // Zeryth C1/C3: shared touch-look application (also used\n"
+    "                    // by the JNI overlay look queue).\n"
+    "                    self.mcpe_apply_look(delta, width, height);\n"
+    "                }\n"
+)
+replace_once(game_rs, _look_old, _look_new, "self.mcpe_apply_look(delta, width, height);")
+replace_once(
+    game_rs,
+    r"""                        if self.fps_at.elapsed() >= Duration::from_secs(1) {
+                            self.fps = self.fps_frames as f32 / self.fps_at.elapsed().as_secs_f32();
+                            self.fps_frames = 0;
+                            self.fps_at = Instant::now();
+                        }
+""",
+    r"""                        if self.fps_at.elapsed() >= Duration::from_secs(1) {
+                            self.fps = self.fps_frames as f32 / self.fps_at.elapsed().as_secs_f32();
+                            self.fps_frames = 0;
+                            self.fps_at = Instant::now();
+                            // Zeryth C3: nativeGetZerythFps reads the rolling FPS.
+                            crate::android_main::zeryth_set_fps(self.fps.round() as i32);
+                        }
+""",
+    "crate::android_main::zeryth_set_fps(self.fps.round() as i32);",
+)
+
+# 12c. pad/mod.rs: overlay marker-playing predicate, shared look helper, token
+# dispatch and the JNI queue drain; poll_pads drains first and folds held tokens.
+replace_once(
+    pad_rs,
+    r"""    fn pad_context(&self) -> Context {
+""",
+    r"""    /// Zeryth C3: the launcher's controls overlay marker is present while
+    /// playing (no menu/pause over the world): the overlay owns the buttons and
+    /// its JNI look/touches pass the touch gates like MCPE's do.
+    pub(in crate::game) fn zeryth_marker_playing(&self) -> bool {
+        cfg!(target_os = "android")
+            && self.zeryth_overlay
+            && self.title.is_none()
+            && !self.pause
+            && !self.pad_in_menu()
+            && self.screen == Screen::Playing
+            && self.player.is_some()
+    }
+
+    /// Zeryth C1/C3: apply a touch look delta (surface fractions, as
+    /// `TouchControls::update` returns) through the shared mouse-look sink:
+    /// `camera_delta` (touch sensitivity) times Starling's mouse curve with the
+    /// 1.75x/0.15 mobile ratio (`camera_delta_with_mouse`, Starling
+    /// android_controls.rs:106-136), fed to `MouseLook`'s accumulator so
+    /// `apply_mouse_look` applies sensitivity, invert, smooth camera, scoping
+    /// and zoom exactly as for a grabbed mouse.
+    pub(in crate::game) fn mcpe_apply_look(&mut self, delta: [f32; 2], width: u32, height: u32) {
+        let mut turn = horizon_client_render::touch::camera_delta(
+            delta,
+            width,
+            height,
+            &self.touch_controls.settings,
+        );
+        if turn == [0.0, 0.0] {
+            return;
+        }
+        // Starling's mobile touch look carries its 1.75x thumb-turn boost and
+        // 0.15 mouse floor (`mouse_scale` in crates/sunrise-client-render/src/
+        // android_controls.rs:125); MouseLook applies the bare vanilla curve,
+        // so scale by the same ratio here (touch look only) to match it.
+        let m = f64::from(self.settings.sensitivity.clamp(0.0, 1.0));
+        let ss = m * 0.6 + 0.2;
+        let vanilla = ss * ss * ss * 8.0;
+        let boost = vanilla.max(0.15) * 1.75 / vanilla;
+        turn = [
+            (f64::from(turn[0]) * boost) as f32,
+            (f64::from(turn[1]) * boost) as f32,
+        ];
+        self.mouse
+            .add_motion(f64::from(turn[0]) / 0.15, f64::from(turn[1]) / 0.15);
+    }
+
+    /// Zeryth C3: dispatch one overlay token as the physical input it names:
+    /// `action:<mapping>` through the mapping's default binding
+    /// (`mapped_key`/`mouse_mapping`), `key.mouse.*` as that mouse button,
+    /// `mouse.scroll.*` as a synthetic wheel event (menus/hotbar take it like a
+    /// mouse's), `key.keyboard.*` through `debug_key` then `mapped_key_event`
+    /// as a physical key (so F3/F5/F1 quick keys and rebinds work).
+    fn zeryth_dispatch_token(
+        &mut self,
+        event_loop: &dyn EventLoopCtl,
+        id: winit::window::WindowId,
+        token: &str,
+        down: bool,
+    ) {
+        crate::android_main::zeryth_log_token(token);
+        self.last_input = Instant::now();
+        if let Some(mapping) = token.strip_prefix("action:") {
+            let default = horizon_client::keybinds::KeyBinds::default_of(mapping);
+            if let Some(key) = horizon_client::keybinds::key_code(default) {
+                if let Err(error) = self.mapped_key(key, down, false, key, Source::Keyboard) {
+                    log::warn!("Zeryth token {token}: {error}");
+                }
+            } else if let Some(button) = horizon_client::keybinds::mouse_button(default) {
+                if let Err(error) = self.mouse_mapping(button, down, Source::Keyboard) {
+                    log::warn!("Zeryth token {token}: {error}");
+                }
+            }
+            return;
+        }
+        if let Some(button) = horizon_client::keybinds::mouse_button(token) {
+            if let Err(error) = self.mouse_mapping(button, down, Source::Keyboard) {
+                log::warn!("Zeryth token {token}: {error}");
+            }
+            return;
+        }
+        if token == "mouse.scroll.up" || token == "mouse.scroll.down" {
+            if down {
+                let delta = if token.ends_with(".up") { 1.0 } else { -1.0 };
+                self.handle_window_event(
+                    event_loop,
+                    id,
+                    winit::event::WindowEvent::MouseWheel {
+                        device_id: winit::event::DeviceId::dummy(),
+                        delta: winit::event::MouseScrollDelta::LineDelta(0.0, delta),
+                        phase: winit::event::TouchPhase::Moved,
+                    },
+                    super::input_trace::InputOrigin::User,
+                );
+            }
+            return;
+        }
+        if token == "mouse.look" || token == "mouse.virtual.toggle" {
+            return;
+        }
+        if let Some(key) = horizon_client::keybinds::key_code(token) {
+            let action = if down {
+                horizon_client::debug_keys::KeyAction::Press
+            } else {
+                horizon_client::debug_keys::KeyAction::Release
+            };
+            if self.debug_key(key, action) {
+                return;
+            }
+            if let Err(error) = self.mapped_key_event(key, down, false) {
+                log::warn!("Zeryth token {token}: {error}");
+            }
+        }
+    }
+
+    /// Zeryth C3: drain the JNI bridge queues (HorizonActivity's natives feed
+    /// them from the launcher overlay): touch-settings reload, editor request,
+    /// held/one-shot custom tokens, synthetic touches and look drags. Runs once
+    /// per loop iteration at the top of `poll_pads`; the queues live in
+    /// horizon-client::android_main and never hold a lock across JNI or game
+    /// logic.
+    fn zeryth_drain(&mut self, event_loop: &dyn EventLoopCtl) {
+        if crate::android_main::zeryth_take_touch_reload() {
+            let fresh =
+                horizon_client_render::touch::Settings::load(&Self::touch_settings_path());
+            self.touch_settings = fresh.clone();
+            self.touch_controls.settings = fresh;
+            self.touch_controls.clear();
+            self.mcpe_tap_aim.set(None);
+            crate::android_main::zeryth_clear_held();
+            crate::android_main::bootlog("zeryth touch reload applied");
+        }
+        if crate::android_main::zeryth_take_editor() {
+            // The Horizon touch stack has no layout editor yet (C5): record the
+            // request so device logs show the bridge reached the engine.
+            crate::android_main::bootlog("zeryth jni hub editor requested");
+        }
+        let window_id = self
+            .window
+            .as_ref()
+            .map(|w| w.id())
+            .unwrap_or_else(winit::window::WindowId::dummy);
+        for (token, down) in crate::android_main::zeryth_take_custom_input_states() {
+            self.zeryth_dispatch_token(event_loop, window_id, &token, down);
+        }
+        for token in crate::android_main::zeryth_take_custom_inputs() {
+            self.zeryth_dispatch_token(event_loop, window_id, &token, true);
+            if token != "mouse.scroll.up"
+                && token != "mouse.scroll.down"
+                && token != "mouse.virtual.toggle"
+            {
+                self.zeryth_dispatch_token(event_loop, window_id, &token, false);
+            }
+        }
+        let size = self
+            .window
+            .as_ref()
+            .map(|w| w.inner_size())
+            .unwrap_or_default();
+        let (width, height) = (size.width.max(1), size.height.max(1));
+        for (action, pointer, x, y) in crate::android_main::zeryth_take_touch_events() {
+            let position = winit::dpi::PhysicalPosition::new(
+                f64::from(x) * f64::from(width),
+                f64::from(y) * f64::from(height),
+            );
+            if action == 3 {
+                // Not a touch: menu hover cursor, as a desktop mouse's move.
+                self.handle_window_event(
+                    event_loop,
+                    window_id,
+                    winit::event::WindowEvent::CursorMoved {
+                        device_id: winit::event::DeviceId::dummy(),
+                        position,
+                    },
+                    super::input_trace::InputOrigin::User,
+                );
+                continue;
+            }
+            let phase = match action {
+                0 => winit::event::TouchPhase::Started,
+                1 => winit::event::TouchPhase::Moved,
+                2 => winit::event::TouchPhase::Ended,
+                _ => continue,
+            };
+            let touch = winit::event::WindowEvent::Touch(winit::event::Touch {
+                device_id: winit::event::DeviceId::dummy(),
+                phase,
+                location: position,
+                force: None,
+                id: pointer.max(0) as u64,
+            });
+            let gameplay = self.screen == Screen::Playing
+                && self.title.is_none()
+                && !self.pause
+                && !self.pad_in_menu();
+            if gameplay {
+                // In play the overlay's touches are the engine's control touches
+                // (look/hotbar/tap): the same C1 touch path, even with the
+                // zeryth-controls.json marker present (C4 adds button suppression).
+                self.zeryth_jni_touch.set(true);
+                self.handle_window_event(
+                    event_loop,
+                    window_id,
+                    touch,
+                    super::input_trace::InputOrigin::User,
+                );
+                self.zeryth_jni_touch.set(false);
+            } else {
+                // Menus/title/pause: replay as the H7 cursor + left-click events.
+                for event in crate::android_main::touch_events(&touch) {
+                    self.handle_window_event(
+                        event_loop,
+                        window_id,
+                        event,
+                        super::input_trace::InputOrigin::User,
+                    );
+                }
+            }
+        }
+        let look = crate::android_main::zeryth_take_touch_look();
+        if !look.is_empty() && (self.mcpe_touch_active() || self.zeryth_marker_playing()) {
+            for delta in look {
+                self.mcpe_apply_look(delta, width, height);
+            }
+        }
+    }
+
+    fn pad_context(&self) -> Context {
+""",
+    "pub(in crate::game) fn zeryth_marker_playing(&self) -> bool {",
+)
+replace_once(
+    pad_rs,
+    r"""    pub(super) fn poll_pads(&mut self, event_loop: &dyn EventLoopCtl) {
+        self.pad.virtual_input = self.pad.injected != PadState::default();
+""",
+    r"""    pub(super) fn poll_pads(&mut self, event_loop: &dyn EventLoopCtl) {
+        // Zeryth C3: consume the launcher overlay's JNI queues first (touch
+        // reload, tokens, synthetic touches, look drags) so this iteration's
+        // pad poll sees their state.
+        self.zeryth_drain(event_loop);
+        self.pad.virtual_input = self.pad.injected != PadState::default();
+""",
+    "        self.zeryth_drain(event_loop);\n        self.pad.virtual_input",
+)
+replace_once(
+    pad_rs,
+    r"""        ) = if self.mcpe_touch_active() {
+            let touch = self.touch_controls.poll_state();
+            crate::android_main::mcpe_log_pad(&touch, self.touch_controls.aim);
+""",
+    r"""        ) = if self.mcpe_touch_active() || self.zeryth_marker_playing() {
+            let mut touch = self.touch_controls.poll_state();
+            // Zeryth C3: held overlay tokens fold into the controller state
+            // exactly as Starling's TouchControls::state() does
+            // (android_controls.rs:1263-1286) while the overlay is active in
+            // gameplay (not in an inventory/menu).
+            if self.zeryth_marker_playing() {
+                for token in crate::android_main::zeryth_held_tokens() {
+                    match token.as_str() {
+                        "key.keyboard.space" | "action:key.jump" => {
+                            touch.set(Button::South, true);
+                        }
+                        "key.keyboard.w" | "action:key.forward" => {
+                            touch.left[1] = touch.left[1].max(1.0);
+                        }
+                        "key.keyboard.s" | "action:key.back" => {
+                            touch.left[1] = touch.left[1].min(-1.0);
+                        }
+                        "key.keyboard.a" | "action:key.left" => {
+                            touch.left[0] = touch.left[0].min(-1.0);
+                        }
+                        "key.keyboard.d" | "action:key.right" => {
+                            touch.left[0] = touch.left[0].max(1.0);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            crate::android_main::mcpe_log_pad(&touch, self.touch_controls.aim);
+""",
+    "Zeryth C3: held overlay tokens fold into the controller state",
+)
+
+# 12d. pointer_capture.rs: the mouse-look gate also lets the overlay marker's
+# JNI look through (as mcpe_touch_active does for MCPE touch).
+replace_once(
+    CLIENT / "src" / "game" / "interface" / "pointer_capture.rs",
+    r"""        let touch_look = self.mcpe_touch_active();
+""",
+    r"""        // Zeryth C3: the overlay's JNI look passes the same gate while its
+        // marker is active in gameplay.
+        let touch_look = self.mcpe_touch_active() || self.zeryth_marker_playing();
+""",
+    "let touch_look = self.mcpe_touch_active() || self.zeryth_marker_playing();",
+)
+
+# 12e. window_handler.rs idle(): publish the overlay's playing flag each loop.
+replace_once(
+    wh_rs,
+    r"""        // Zeryth C1: refresh the control-style marker stat (<= once a second).
+        self.zeryth_overlay_refresh();
+        self.input_frame();
+""",
+    r"""        // Zeryth C1: refresh the control-style marker stat (<= once a second).
+        self.zeryth_overlay_refresh();
+        // Zeryth C3: gameplay flag for the launcher's controls overlay
+        // (Starling's mobile_frame predicate: title closed, Playing, not paused,
+        // not in a pad menu).
+        crate::android_main::zeryth_set_playing(
+            self.title.is_none()
+                && !self.pause
+                && !self.pad_in_menu()
+                && self.screen == Screen::Playing,
+        );
+        self.input_frame();
+""",
+    "self.title.is_none()\n                && !self.pause",
 )
 
 print("patch: done")
