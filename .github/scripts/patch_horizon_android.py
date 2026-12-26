@@ -51,6 +51,16 @@ No home_dir()/dirs::home_dir() assumptions were found in the startup path:
 LaunchArguments::parse defaults home to data_dir_with(env)/horizon (HOME,
 XDG_DATA_HOME, else temp_dir) and the launcher now passes --home, so no
 home fallback patch is needed.
+6. Black-screen diagnosis (H2-diag): android_main.rs gains a best-effort
+   file milestone logger `bootlog(msg)` (elapsed ms since android_main entry,
+   append to <external_data_path>/horizon-boot.log, <internal_data_path>/
+   horizon-boot.log and <--game-dir>/horizon-boot.log), plus bootlog calls
+   inserted at anchored points in entry.rs (prepare/start), game.rs
+   (missing_resources branch), no_resources.rs (show/atlas/resumed/window/
+   renderer/draw), loading_screen.rs (run_event_loop) and new_event_loop.
+   Rust stderr is invisible on the device; the log file is the only channel.
+   No behavior changes: every insertion only logs and keeps the original
+   expressions/results.
 """
 import pathlib
 import sys
@@ -127,6 +137,86 @@ use winit::platform::android::activity::AndroidApp;
 static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
 #[cfg(target_os = "android")]
 static ANDROID_ARGS: OnceLock<Vec<String>> = OnceLock::new();
+#[cfg(target_os = "android")]
+static BOOT_START: OnceLock<std::time::Instant> = OnceLock::new();
+
+/// Boot milestone log for the Android spike (Rust stderr is invisible on the
+/// device). Appends "<elapsed_ms> <msg>\n" to every writable candidate:
+/// <external_data_path>/horizon-boot.log (the launcher's File Manager root),
+/// <internal_data_path>/horizon-boot.log, and once args are stored
+/// <--game-dir>/horizon-boot.log. Best effort: errors are ignored, never
+/// panics, no unsafe code. Non-Android builds: no-op.
+pub(crate) fn bootlog(msg: &str) {
+    #[cfg(target_os = "android")]
+    {
+        use std::io::Write;
+        static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let elapsed_ms = BOOT_START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_millis();
+        let line = format!("{elapsed_ms} {msg}\n");
+        for path in bootlog_paths() {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                let _ = file.write_all(line.as_bytes());
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = msg;
+    }
+}
+
+#[cfg(target_os = "android")]
+fn bootlog_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let Some(app) = ANDROID_APP.get() else {
+        return paths;
+    };
+    if let Some(external) = app.external_data_path() {
+        paths.push(external.join("horizon-boot.log"));
+    }
+    if let Some(internal) = app.internal_data_path() {
+        paths.push(internal.join("horizon-boot.log"));
+    }
+    if let Some(args) = ANDROID_ARGS.get() {
+        let mut iter = args.iter();
+        while let Some(tok) = iter.next() {
+            if tok == "--game-dir" {
+                if let Some(dir) = iter.next() {
+                    paths.push(PathBuf::from(dir).join("horizon-boot.log"));
+                }
+            }
+        }
+    }
+    paths
+}
+
+/// Args for the log line: the token after --session-file is shown as <path>.
+#[cfg(target_os = "android")]
+fn display_args(tokens: &[String]) -> String {
+    let mut out: Vec<String> = Vec::with_capacity(tokens.len());
+    let mut redact_next = false;
+    for token in tokens {
+        if redact_next {
+            out.push("<path>".to_owned());
+            redact_next = false;
+            continue;
+        }
+        out.push(token.clone());
+        redact_next = token == "--session-file";
+    }
+    out.join(" ")
+}
 
 /// Tokens read from horizon-args.txt; entry::prepare feeds them to the
 /// patched LaunchArguments parser on Android.
@@ -169,6 +259,7 @@ fn args_file_candidates(app: &AndroidApp) -> Vec<PathBuf> {
 #[cfg(target_os = "android")]
 fn resolve_args(app: &AndroidApp) -> Vec<String> {
     for path in args_file_candidates(app) {
+        bootlog(&format!("resolve_args: trying {}", path.display()));
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
@@ -179,6 +270,7 @@ fn resolve_args(app: &AndroidApp) -> Vec<String> {
             .map(str::to_owned)
             .collect();
         if !tokens.is_empty() {
+            bootlog(&format!("resolve_args: chosen {}", path.display()));
             eprintln!("Horizon spike: args from {}", path.display());
             return tokens;
         }
@@ -189,6 +281,7 @@ fn resolve_args(app: &AndroidApp) -> Vec<String> {
         .join("horizon_home");
     let _ = std::fs::create_dir_all(&fallback);
     let dir = fallback.to_string_lossy().into_owned();
+    bootlog("resolve_args: none, fallback args");
     eprintln!("Horizon spike: no horizon-args.txt; fallback game dir {dir}");
     vec![
         "--game-dir".to_owned(),
@@ -204,11 +297,23 @@ fn resolve_args(app: &AndroidApp) -> Vec<String> {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
-    let _ = ANDROID_ARGS.set(resolve_args(&app));
+    let _ = BOOT_START.set(std::time::Instant::now());
+    let app_for_args = app.clone();
     let _ = ANDROID_APP.set(app);
+    bootlog("android_main entered");
+    let tokens = resolve_args(&app_for_args);
+    bootlog(&format!(
+        "args tokens={}: {}",
+        tokens.len(),
+        display_args(&tokens)
+    ));
+    let _ = ANDROID_ARGS.set(tokens);
     // Same engine flow as horizon-game::main(), without horizon-mod-host
     // (spike: no native or wasm mods; Runtime/StartupPackages are empty).
+    bootlog("calling entry::prepare");
     let startup = crate::entry::prepare();
+    bootlog("prepare returned");
+    bootlog("calling entry::start");
     crate::entry::start(
         horizon_mod_package::runtime::Runtime::default(),
         |_native, _launch| (horizon_mod_package::selection::StartupPackages::read(&[]), ()),
@@ -218,6 +323,7 @@ pub fn android_main(app: AndroidApp) {
         },
         startup,
     );
+    bootlog("entry::start returned");
 }
 
 /// Event loop for the loading and no-resources screens. Android requires the
@@ -227,13 +333,22 @@ pub(crate) fn new_event_loop() -> Result<EventLoop<()>, EventLoopError> {
     #[cfg(target_os = "android")]
     {
         use winit::platform::android::EventLoopBuilderExtAndroid;
+        bootlog(&format!(
+            "new_event_loop: android app present={}",
+            ANDROID_APP.get().is_some()
+        ));
         let app = ANDROID_APP
             .get()
             .cloned()
             .expect("android_main stores the AndroidApp before the event loop");
         let mut builder = EventLoop::builder();
         builder.with_android_app(app);
-        builder.build()
+        let result = builder.build();
+        match &result {
+            Ok(_) => bootlog("new_event_loop: Ok"),
+            Err(e) => bootlog(&format!("new_event_loop: Err: {e}")),
+        }
+        result
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -312,5 +427,288 @@ for rel, old, new in [
     ),
 ]:
     replace_once(CLIENT / rel, old, new, "crate::android_main::new_event_loop()")
+
+# --- 6. Black-screen diagnosis: boot milestone logging (H2-diag) ----------
+# Every insertion below only calls crate::android_main::bootlog and keeps the
+# original expressions/results (diagnostic build: no behavior changes).
+
+# --- entry.rs: prepare() ----------------------------------------------------
+replace_once(
+    entry_rs,
+    "pub fn prepare() -> Startup {\n",
+    "pub fn prepare() -> Startup {\n"
+    '    crate::android_main::bootlog("entry::prepare entered");\n',
+    "entry::prepare entered",
+)
+replace_once(
+    entry_rs,
+    "        let launch = LaunchArguments::for_command(&command)?;\n",
+    "        let launch = LaunchArguments::for_command(&command)?;\n"
+    '        crate::android_main::bootlog(&format!(\n'
+    '            "entry::prepare: launch game_dir={} home={} dev_mods={}",\n'
+    "            launch.context.game_dir.display(),\n"
+    "            launch.context.home.display(),\n"
+    "            launch.context.dev_mods.len()\n"
+    "        ));\n",
+    "entry::prepare: launch game_dir=",
+)
+replace_once(
+    entry_rs,
+    "        let options = game::Options::validate(launch.clone())?;\n",
+    "        let options = game::Options::validate(launch.clone())?;\n"
+    '        crate::android_main::bootlog("entry::prepare: options validated");\n',
+    "entry::prepare: options validated",
+)
+replace_once(
+    entry_rs,
+    "    Startup {\n        launch,\n        options,\n        _capture: capture,\n    }\n",
+    '    crate::android_main::bootlog("entry::prepare: returning Startup");\n'
+    "    Startup {\n        launch,\n        options,\n        _capture: capture,\n    }\n",
+    "entry::prepare: returning Startup",
+)
+
+# --- entry.rs: start() ------------------------------------------------------
+replace_once(
+    entry_rs,
+    ") {\n"
+    "    // The startup spans count from here, before the allocator, hooks and languages are set up.\n"
+    "    let started = std::time::Instant::now();\n",
+    ") {\n"
+    '    crate::android_main::bootlog("entry::start entered");\n'
+    "    // The startup spans count from here, before the allocator, hooks and languages are set up.\n"
+    "    let started = std::time::Instant::now();\n",
+    "entry::start entered",
+)
+replace_once(
+    entry_rs,
+    "    runtime_environment::capture(&launch);\n"
+    "    horizon_threads::configure_allocator();\n",
+    "    runtime_environment::capture(&launch);\n"
+    "    horizon_threads::configure_allocator();\n"
+    '    crate::android_main::bootlog("entry::start: allocator configured");\n',
+    "entry::start: allocator configured",
+)
+replace_once(
+    entry_rs,
+    "    install_client_hooks();\n"
+    "    raise_open_file_limit();\n"
+    "    if let Err(error) = game::run_with(options, native, packages) {\n",
+    "    install_client_hooks();\n"
+    "    raise_open_file_limit();\n"
+    '    crate::android_main::bootlog("entry::start: entering game run");\n'
+    "    if let Err(error) = game::run_with(options, native, packages) {\n",
+    "entry::start: entering game run",
+)
+
+# --- game.rs: missing_resources branch --------------------------------------
+game_rs = CLIENT / "src" / "game.rs"
+replace_once(
+    game_rs,
+    '''    if let Some(error) = missing_resources(&vanilla_root, horizon_hooks::engine::get_the_game()) {
+        // The game build started by hand (the release's zip), not by the
+        // launcher: a window says where to get it. Scripts and servers get
+        // the error.
+        if !options.offscreen && !synchronous_startup(&options) {
+            log::error!("Horizon: {error}");
+            let settings = Settings::load(&Game::options_path());
+            return no_resources::show(&vanilla_root, &settings);
+        }
+        return Err(error.into());
+    }
+''',
+    '''    crate::android_main::bootlog(&format!(
+        "game: checking resources vanilla_root={} offscreen={}",
+        vanilla_root.display(),
+        options.offscreen
+    ));
+    if let Some(error) = missing_resources(&vanilla_root, horizon_hooks::engine::get_the_game()) {
+        crate::android_main::bootlog(&format!("game: missing_resources=Some: {error}"));
+        // The game build started by hand (the release's zip), not by the
+        // launcher: a window says where to get it. Scripts and servers get
+        // the error.
+        if !options.offscreen && !synchronous_startup(&options) {
+            crate::android_main::bootlog("game: branch=no_resources");
+            log::error!("Horizon: {error}");
+            let settings = Settings::load(&Game::options_path());
+            return no_resources::show(&vanilla_root, &settings);
+        }
+        crate::android_main::bootlog(
+            "game: branch=error return (offscreen or synchronous_startup)",
+        );
+        return Err(error.into());
+    }
+    crate::android_main::bootlog("game: missing_resources=None");
+''',
+    "game: missing_resources=",
+)
+
+# --- no_resources.rs: show / atlas build ------------------------------------
+nr_rs = CLIENT / "src" / "game" / "runtime" / "no_resources.rs"
+replace_once(
+    nr_rs,
+    "pub(super) fn show(looked_in: &std::path::Path, settings: &Settings) -> Result<()> {\n"
+    "    // The player's language, from the strings compiled in: there are no prepared ones.\n",
+    "pub(super) fn show(looked_in: &std::path::Path, settings: &Settings) -> Result<()> {\n"
+    '    crate::android_main::bootlog("no_resources::show entered");\n'
+    "    crate::android_main::bootlog(&format!(\n"
+    '        "no_resources: looked_in={}",\n'
+    "        looked_in.display()\n"
+    "    ));\n"
+    "    // The player's language, from the strings compiled in: there are no prepared ones.\n",
+    "no_resources::show entered",
+)
+replace_once(
+    nr_rs,
+    "            atlas: HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(\n"
+    "                looked_in.to_path_buf(),\n"
+    "            ))?,\n",
+    "            atlas: {\n"
+    "                let built = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(\n"
+    "                    looked_in.to_path_buf(),\n"
+    "                ));\n"
+    "                match &built {\n"
+    '                    Ok(_) => crate::android_main::bootlog("no_resources: atlas build ok"),\n'
+    "                    Err(e) => crate::android_main::bootlog(&format!(\n"
+    '                        "no_resources: atlas build err: {e}"\n'
+    "                    )),\n"
+    "                }\n"
+    "                built?\n"
+    "            },\n",
+    "no_resources: atlas build ok",
+)
+
+# --- no_resources.rs: Missing::resumed --------------------------------------
+replace_once(
+    nr_rs,
+    "    fn resumed(&mut self, event_loop: &ActiveEventLoop) {\n"
+    "        if self.window.is_some() {\n"
+    "            return;\n"
+    "        }\n",
+    "    fn resumed(&mut self, event_loop: &ActiveEventLoop) {\n"
+    "        crate::android_main::bootlog(&format!(\n"
+    '            "no_resources: resumed entered (window_some={})",\n'
+    "            self.window.is_some()\n"
+    "        ));\n"
+    "        if self.window.is_some() {\n"
+    "            return;\n"
+    "        }\n",
+    "no_resources: resumed entered",
+)
+replace_once(
+    nr_rs,
+    "            Ok(Arc::new(event_loop.create_window(attributes.clone())?))\n",
+    "            let window = event_loop.create_window(attributes.clone());\n"
+    "            match &window {\n"
+    '                Ok(_) => crate::android_main::bootlog("no_resources: create_window ok"),\n'
+    "                Err(e) => crate::android_main::bootlog(&format!(\n"
+    '                    "no_resources: create_window err: {e}"\n'
+    "                )),\n"
+    "            }\n"
+    "            Ok(Arc::new(window?))\n",
+    "no_resources: create_window ok",
+)
+replace_once(
+    nr_rs,
+    "            #[cfg(not(windows))]\n"
+    "            let window = window.into();\n"
+    "            let renderer = loading_renderer(\n",
+    "            #[cfg(not(windows))]\n"
+    "            let window = window.into();\n"
+    '            crate::android_main::bootlog("no_resources: loading_renderer starting");\n'
+    "            let renderer = loading_renderer(\n",
+    "no_resources: loading_renderer starting",
+)
+replace_once(
+    nr_rs,
+    '''        match made {
+            Ok((window, renderer)) => {
+                window.request_redraw();
+                self.window = Some(window);
+                self.renderer = Some(renderer);
+            }
+            Err(e) => {
+                self.error = Some(e);
+                event_loop.exit();
+            }
+        }
+''',
+    '''        match made {
+            Ok((window, renderer)) => {
+                crate::android_main::bootlog(&format!(
+                    "no_resources: loading_renderer ok (api={:?})",
+                    self.api
+                ));
+                window.request_redraw();
+                self.window = Some(window);
+                self.renderer = Some(renderer);
+            }
+            Err(e) => {
+                crate::android_main::bootlog(&format!(
+                    "no_resources: loading_renderer err: {e}"
+                ));
+                self.error = Some(e);
+                event_loop.exit();
+            }
+        }
+''',
+    "no_resources: loading_renderer ok",
+)
+
+# --- no_resources.rs: draw() first 5 results + first Err --------------------
+replace_once(
+    nr_rs,
+    '''        match renderer.render(&loading_frame(&batch)) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(e) => log::warn!("Horizon: frame failed: {e}"),
+        }
+''',
+    '''        static DRAW_LOG_COUNT: std::sync::atomic::AtomicU32 =
+            std::sync::atomic::AtomicU32::new(0);
+        static DRAW_ERR_LOGGED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        let draw_n = DRAW_LOG_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match renderer.render(&loading_frame(&batch)) {
+            Ok(true) => {
+                if draw_n < 5 {
+                    crate::android_main::bootlog(&format!(
+                        "no_resources: draw #{draw_n} ok shown"
+                    ));
+                }
+                return;
+            }
+            Ok(false) => {
+                if draw_n < 5 {
+                    crate::android_main::bootlog(&format!(
+                        "no_resources: draw #{draw_n} ok not-shown"
+                    ));
+                }
+            }
+            Err(e) => {
+                if draw_n < 5
+                    || !DRAW_ERR_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    crate::android_main::bootlog(&format!(
+                        "no_resources: draw #{draw_n} err: {e}"
+                    ));
+                }
+                log::warn!("Horizon: frame failed: {e}");
+            }
+        }
+''',
+    "no_resources: draw #",
+)
+
+# --- loading_screen.rs: run_event_loop entry --------------------------------
+ls_rs = CLIENT / "src" / "game" / "runtime" / "loading_screen.rs"
+replace_once(
+    ls_rs,
+    "pub(super) fn run_event_loop(mut game: Game<'_>) -> Result<()> {\n"
+    "    if game.options.headless {\n",
+    "pub(super) fn run_event_loop(mut game: Game<'_>) -> Result<()> {\n"
+    '    crate::android_main::bootlog("loading_screen::run_event_loop entered");\n'
+    "    if game.options.headless {\n",
+    "loading_screen::run_event_loop entered",
+)
 
 print("patch: done")
