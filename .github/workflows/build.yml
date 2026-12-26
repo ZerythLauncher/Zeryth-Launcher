@@ -30,8 +30,147 @@ on:
         required: false
 
 jobs:
+  # Horizon engine spike (batch 1 of 2): build libhorizon.so (arm64-v8a) from a
+  # pinned horizon-rust/horizon checkout with the small NativeActivity shim in
+  # .github/scripts/patch_horizon_android.py. LGPL-3.0-or-later: Horizon's source
+  # at the pin below plus that patch script are the corresponding source for
+  # the libhorizon.so shipped in the APK; keep both available (source offer).
+  # Spike status: arm64 only, no mod-host/wasm mod loading; replace once
+  # Horizon ships its own Android build or the full integration lands.
+  engine-libs-horizon:
+    if: github.event_name != 'pull_request'
+    name: Horizon engine libs (arm64 spike)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Checkout Horizon engine source (pinned f9633b47, horizon-rust/horizon)
+        uses: actions/checkout@v4
+        with:
+          repository: horizon-rust/horizon
+          ref: f9633b47a8d4066fca9b6a19e5ae49fc0c54a391
+          path: horizon-src
+          persist-credentials: false
+
+      - name: Install cargo-ndk
+        run: |
+          version="4.1.2"
+          curl -sL "https://github.com/bbqsrc/cargo-ndk/releases/download/v${version}/cargo-ndk-x86_64-unknown-linux-gnu-v${version}.tgz" |
+            tar xz -C "$HOME/.cargo/bin" --strip-components=1
+          chmod +x "$HOME/.cargo/bin"/cargo-ndk*
+          cargo ndk --version
+
+      - name: Install pinned Android NDK for Horizon (28.2.13676358)
+        run: |
+          if [ ! -d "$ANDROID_HOME/ndk/28.2.13676358" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          fi
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      # Horizon's own Android check pins rustc via tools/ci/rust-version (1.99.1,
+      # same as Starling's pin). Fail loudly if the pin moves under us.
+      - name: Check Horizon toolchain pin (tools/ci/rust-version)
+        run: |
+          version=$(cat horizon-src/tools/ci/rust-version)
+          echo "Horizon tools/ci/rust-version: $version"
+          if [ "$version" != "1.99.1" ]; then
+            echo "::error::Horizon tools/ci/rust-version is '$version', expected 1.99.1 (update dtolnay/rust-toolchain pin)"
+            exit 1
+          fi
+
+      - name: Setup pinned Rust toolchain for Horizon engine (1.99.1)
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install sccache for Rust builds
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Enable sccache GitHub backend
+        run: |
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+
+      - name: Cache Horizon Rust target
+        uses: actions/cache@v4
+        with:
+          path: horizon-src/target
+          key: horizon-f9633b47-arm64-v1
+          restore-keys: |
+            horizon-f9633b47-arm64-
+
+      - name: Make room for the Horizon build
+        run: |
+          sudo swapoff -a || true
+          where=/mnt; size=20G
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP; size=10G; fi
+          sudo fallocate -l "$size" "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          free -h
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+
+      - name: Patch Horizon for Android NativeActivity (Zeryth spike shim)
+        run: python3 .github/scripts/patch_horizon_android.py horizon-src
+
+      # Mirrors horizon's .github/workflows/android-arm64.yml check
+      # (cargo check --target aarch64-linux-android --no-default-features ...
+      # -p horizon-client): --no-default-features drops audio/controllers/
+      # horizon-extras (gilrs/sdl3/ALSA are desktop-only), upstream's own
+      # buildable Android feature set.
+      - name: Build libhorizon.so for arm64-v8a (release, spike)
+        working-directory: horizon-src
+        env:
+          RUSTC_BOOTSTRAP: "1"
+          RUSTFLAGS: "-Zthreads=8 -C link-arg=-Wl,-z,max-page-size=16384"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -euo pipefail
+          cargo ndk --version
+          cargo ndk -t arm64-v8a --platform 26 build --locked --release --no-default-features -p horizon-client
+          sccache --show-stats || true
+
+      - name: Collect libhorizon.so (arm64-v8a)
+        run: |
+          set -euo pipefail
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          OUT="$PWD/horizon-build/arm64-v8a"
+          mkdir -p "$OUT"
+          built="horizon-src/target/aarch64-linux-android/release/libhorizon.so"
+          test -f "$built" || { echo "::error::missing $built"; exit 1; }
+          "$NDK_BIN/llvm-strip" --strip-unneeded -o "$OUT/libhorizon.so" "$built"
+          # collect_engine_dylibs.py fails when no non-system DT_NEEDED exists
+          # (Starling's prefer-dynamic layout). libhorizon.so is one statically
+          # linked cdylib, so run the collector only when needed.
+          needed=$("$NDK_BIN/llvm-readelf" -d "$built" |
+            sed -n 's/.*(NEEDED).*Shared library: \[\(.*\)\]/\1/p' |
+            grep -vE '^(libc|libm|libdl|liblog|libandroid|libaaudio|libOpenSLES|libz|libEGL|libGLESv1_CM|libGLESv2|libGLESv3|libvulkan|libjnigraphics|libnativewindow|libc\+\+_shared|libsync|libamidi)\.so$' || true)
+          if [ -n "$needed" ]; then
+            echo "non-system DT_NEEDED: $needed"
+            python3 .github/scripts/collect_engine_dylibs.py "$built" "$OUT" "$NDK_BIN"
+          else
+            echo "libhorizon.so DT_NEEDED closure is system-only; no extra dylibs to collect"
+          fi
+          echo "=== horizon libs ==="
+          ls -lh "$OUT"
+          echo "=== readelf -d libhorizon.so (head -30) ==="
+          "$NDK_BIN/llvm-readelf" -d "$OUT/libhorizon.so" | head -30
+
+      - name: Upload Horizon engine libs (arm64)
+        uses: actions/upload-artifact@v7
+        with:
+          name: horizon-libs-arm64
+          path: horizon-build/arm64-v8a
+          if-no-files-found: error
+
   build:
     if: github.event_name != 'pull_request'
+    needs: engine-libs-horizon
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -302,6 +441,25 @@ jobs:
           done
           unzip -o -q /tmp/starling.apk 'assets/diagnostic-fonts/*' -d /tmp/starling-assets
           cp /tmp/starling-assets/assets/diagnostic-fonts/*.ttf ZalithLauncher/src/main/assets/diagnostic-fonts/
+
+      # Horizon spike: only the arm64-v8a APK ships libhorizon.so (HorizonEngineLauncher
+      # is arm64-only); 'all' in the release matrix builds arm64-v8a too.
+      - name: Download Horizon engine libs (arm64 spike)
+        if: matrix.arch == 'arm64' || matrix.arch == 'all'
+        uses: actions/download-artifact@v8
+        with:
+          name: horizon-libs-arm64
+          path: horizon-libs-arm64
+
+      - name: Install Horizon engine lib into jniLibs (arm64 spike)
+        if: matrix.arch == 'arm64' || matrix.arch == 'all'
+        run: |
+          set -euo pipefail
+          OUT="ZalithLauncher/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$OUT"
+          test -f horizon-libs-arm64/libhorizon.so || { echo "::error::libhorizon.so missing from horizon-libs-arm64 artifact"; exit 1; }
+          cp horizon-libs-arm64/libhorizon.so "$OUT/libhorizon.so"
+          ls -lh "$OUT/libhorizon.so"
 
       - name: Build APK for ${{ matrix.arch }}
         run: |
