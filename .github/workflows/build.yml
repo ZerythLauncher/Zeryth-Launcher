@@ -136,6 +136,15 @@ jobs:
           cargo ndk -t arm64-v8a --platform 26 build --lib --locked --release --no-default-features -p horizon-game
           sccache --show-stats || true
 
+      # Unstripped libhorizon.so (same build as the shipped one) for offline
+      # symbolication of native crash PCs with addr2line/llvm-symbolizer.
+      - name: Upload unstripped libhorizon.so (symbols for crash PCs)
+        uses: actions/upload-artifact@v7
+        with:
+          name: horizon-unstripped-arm64
+          path: horizon-src/target/aarch64-linux-android/release/libhorizon.so
+          if-no-files-found: error
+
       - name: Collect libhorizon.so (arm64-v8a)
         run: |
           set -euo pipefail
