@@ -2244,7 +2244,8 @@ replace_once(
         };
         if chat {
             crate::android_main::mcpe_log_button("chat");
-            if let Some(key) = key_for(&self.settings.keys, "key.chat") {
+            let key = key_for(&self.settings.keys, "key.chat");
+            if let Some(key) = key {
                 for pressed in [true, false] {
                     if let Err(error) = self.mapped_key_event(key, pressed, false) {
                         log::warn!("Zeryth MCPE chat key: {error}");
@@ -2259,13 +2260,15 @@ replace_once(
         }
         if debug {
             crate::android_main::mcpe_log_button("debug");
+            // `debug_key` takes the debug overlay's own KeyAction (debug_keys).
             let key = key_for(&self.settings.keys, "key.debug.overlay").unwrap_or(KeyCode::F3);
-            let _ = self.debug_key(key, horizon_client::keymapping::KeyAction::Press);
-            let _ = self.debug_key(key, horizon_client::keymapping::KeyAction::Release);
+            let _ = self.debug_key(key, horizon_client::debug_keys::KeyAction::Press);
+            let _ = self.debug_key(key, horizon_client::debug_keys::KeyAction::Release);
         }
         if perspective {
             crate::android_main::mcpe_log_button("perspective");
-            if let Some(key) = key_for(&self.settings.keys, "key.togglePerspective") {
+            let key = key_for(&self.settings.keys, "key.togglePerspective");
+            if let Some(key) = key {
                 for pressed in [true, false] {
                     if let Err(error) = self.mapped_key_event(key, pressed, false) {
                         log::warn!("Zeryth MCPE perspective key: {error}");
