@@ -58,6 +58,9 @@ home fallback patch is needed.
    registrations + entry::prepare/start). horizon-game's main() skips
    horizon_guest_stack::prepare_main/exit_if_compile_child on Android
    (GuestStackUnavailable: stack inspection is unsupported there).
+8. H7 touch: android_main.rs gains touch_events() (first 5 touches logged to
+   horizon-boot.log, Touch -> CursorMoved + MouseInput Left synthesis) called
+   from loading_screen::App, window_handler::Game and no_resources::Missing.
 7. Black-screen diagnosis (H2-diag): android_main.rs gains a best-effort
    file milestone logger `bootlog(msg)` (elapsed ms since android_main entry,
    append to <external_data_path>/horizon-boot.log, <internal_data_path>/
@@ -201,6 +204,67 @@ fn display_args(tokens: &[String]) -> String {
         redact_next = token == "--session-file";
     }
     out.join(" ")
+}
+
+/// Android delivers finger touches only as `WindowEvent::Touch`: winit
+/// 0.30.13's Android backend maps every MotionEvent to Touch
+/// (`platform_impl/android/mod.rs` handle_input_event; it never emits
+/// MouseInput/CursorMoved, and its `_ => None // TODO mouse events` arm drops
+/// other mouse actions). Horizon's menus/buttons are driven by CursorMoved +
+/// MouseInput Left, so translate a touch here: Started -> CursorMoved + left
+/// press, Moved -> CursorMoved, Ended -> CursorMoved + left release,
+/// Cancelled -> nothing. Callers consume the Touch and dispatch these through
+/// the same window_event handlers, so cursor, hover, drags and clicks use the
+/// single existing logic. Logs the first 5 touches (delivery + coordinates).
+pub(crate) fn touch_events(event: &winit::event::WindowEvent) -> Vec<winit::event::WindowEvent> {
+    use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
+    let WindowEvent::Touch(touch) = event else {
+        return Vec::new();
+    };
+    static TOUCH_LOG_COUNT: std::sync::atomic::AtomicU32 =
+        std::sync::atomic::AtomicU32::new(0);
+    let n = TOUCH_LOG_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let phase = match touch.phase {
+        TouchPhase::Started => "Started",
+        TouchPhase::Moved => "Moved",
+        TouchPhase::Ended => "Ended",
+        TouchPhase::Cancelled => "Cancelled",
+    };
+    if n < 5 {
+        bootlog(&format!(
+            "touch #{n} phase={phase} pos=({:.1},{:.1})",
+            touch.location.x, touch.location.y
+        ));
+    }
+    match touch.phase {
+        TouchPhase::Started => vec![
+            WindowEvent::CursorMoved {
+                device_id: touch.device_id,
+                position: touch.location,
+            },
+            WindowEvent::MouseInput {
+                device_id: touch.device_id,
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+            },
+        ],
+        TouchPhase::Moved => vec![WindowEvent::CursorMoved {
+            device_id: touch.device_id,
+            position: touch.location,
+        }],
+        TouchPhase::Ended => vec![
+            WindowEvent::CursorMoved {
+                device_id: touch.device_id,
+                position: touch.location,
+            },
+            WindowEvent::MouseInput {
+                device_id: touch.device_id,
+                state: ElementState::Released,
+                button: MouseButton::Left,
+            },
+        ],
+        TouchPhase::Cancelled => Vec::new(),
+    }
 }
 
 /// Tokens read from horizon-args.txt; entry::prepare feeds them to the
@@ -899,5 +963,70 @@ if game_am_path.is_file() and game_am_path.read_text(encoding="utf-8") == GAME_A
 else:
     game_am_path.write_text(GAME_ANDROID_MAIN, encoding="utf-8")
     print(f"patch: {game_am_path.relative_to(ROOT)}: written")
+
+
+# --- 9. H7: touch -> cursor + left-click synthesis (Android menus) ----------
+# winit's Android backend emits only WindowEvent::Touch for finger touches
+# (no MouseInput/CursorMoved synthesis), while Horizon's title, loading and
+# in-game screens click on CursorMoved/MouseInput. Each ApplicationHandler's
+# window_event consumes Touch and replays the synthesized events through the
+# same handler (recursion stops because synthetic events are not Touch).
+# 9a. loading_screen::App (Loading + Ready/Game on the game event loop).
+replace_once(
+    ls_rs,
+    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "        match self {\n"
+    "            App::Loading(loading) => loading.window_event(event_loop, id, event),\n"
+    "            App::Ready(game) => game.window_event(event_loop, id, event),\n"
+    "        }\n"
+    "    }\n",
+    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "        if matches!(event, WindowEvent::Touch(_)) {\n"
+    "            for synthetic in crate::android_main::touch_events(&event) {\n"
+    "                self.window_event(event_loop, id, synthetic);\n"
+    "            }\n"
+    "            return;\n"
+    "        }\n"
+    "        match self {\n"
+    "            App::Loading(loading) => loading.window_event(event_loop, id, event),\n"
+    "            App::Ready(game) => game.window_event(event_loop, id, event),\n"
+    "        }\n"
+    "    }\n",
+    "crate::android_main::touch_events",
+)
+
+# 9b. Game's ApplicationHandler (window_handler.rs; used by paths that call it
+# directly, e.g. split/repro handlers that bypass loading_screen::App).
+wh_rs = CLIENT / "src" / "game" / "runtime" / "window_handler.rs"
+replace_once(
+    wh_rs,
+    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "        let key = if self.window.as_ref().is_some_and(|w| w.id() == id)\n",
+    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "        if matches!(event, WindowEvent::Touch(_)) {\n"
+    "            for synthetic in crate::android_main::touch_events(&event) {\n"
+    "                self.window_event(event_loop, id, synthetic);\n"
+    "            }\n"
+    "            return;\n"
+    "        }\n"
+    "        let key = if self.window.as_ref().is_some_and(|w| w.id() == id)\n",
+    "crate::android_main::touch_events",
+)
+
+# 9c. Missing (no-resources screen) ApplicationHandler.
+replace_once(
+    nr_rs,
+    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "        let Some(window) = self.window.clone().filter(|w| w.id() == id) else {\n",
+    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "        if matches!(event, WindowEvent::Touch(_)) {\n"
+    "            for synthetic in crate::android_main::touch_events(&event) {\n"
+    "                self.window_event(event_loop, id, synthetic);\n"
+    "            }\n"
+    "            return;\n"
+    "        }\n"
+    "        let Some(window) = self.window.clone().filter(|w| w.id() == id) else {\n",
+    "crate::android_main::touch_events",
+)
 
 print("patch: done")
