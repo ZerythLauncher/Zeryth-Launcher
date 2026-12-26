@@ -108,7 +108,7 @@ object HorizonEngineLauncher {
 
     /**
      * Ensure the prepared Horizon resources tree exists in filesDir from the APK
-     * assets (`assets/horizon-resources/<vanillaId>/**`). The tree is baked by CI
+     * assets (`assets/horizon-resources/<vanillaId>/` tree). The tree is baked by CI
      * (horizon-prepare) and extracted on first launch; existing files are kept
      * (cheap resume). Returns an error message on failure (launch must not
      * continue without resources), null on success.
