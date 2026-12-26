@@ -223,7 +223,7 @@ pub fn android_main(app: AndroidApp) {
 /// Event loop for the loading and no-resources screens. Android requires the
 /// AndroidApp from android_main (EventLoopBuilderExtAndroid::with_android_app,
 /// winit 0.30.13); other targets keep EventLoop::new().
-pub(crate) fn new_event_loop() -> Result<EventLoop, EventLoopError> {
+pub(crate) fn new_event_loop() -> Result<EventLoop<()>, EventLoopError> {
     #[cfg(target_os = "android")]
     {
         use winit::platform::android::EventLoopBuilderExtAndroid;
