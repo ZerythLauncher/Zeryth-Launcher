@@ -247,12 +247,10 @@ object HorizonEngineLauncher {
         return count
     }
 
-    private companion object {
-        /** Zeryth H14: touch overlay root inside the prepared resources tree
-         *  (assets/minecraft/textures/gui/bedrock -> HUD sprites gui/bedrock/*). */
-        const val TOUCH_OVERLAY_ASSET_DIR = "assets/minecraft/textures/gui/bedrock"
+    /** Zeryth H14: touch overlay root inside the prepared resources tree
+     *  (assets/minecraft/textures/gui/bedrock -> HUD sprites gui/bedrock/*). */
+    private const val TOUCH_OVERLAY_ASSET_DIR = "assets/minecraft/textures/gui/bedrock"
 
-        /** Version marker written into the overlay by the CI fetch script. */
-        const val TOUCH_OVERLAY_MARKER = "zeryth-touch-overlay.txt"
-    }
+    /** Version marker written into the overlay by the CI fetch script. */
+    private const val TOUCH_OVERLAY_MARKER = "zeryth-touch-overlay.txt"
 }
