@@ -297,6 +297,20 @@ jobs:
             --output "$OUT" 2>&1 | tee /tmp/horizon-prepare.log
           test -f "$OUT/horizon-resources.json"
 
+      - name: Bundle Starling MCPE touch textures (bedrock overlay, ~75 KB)
+        run: |
+          set -euo pipefail
+          OUT="$PWD/horizon-prepared/26.4.1"
+          python3 .github/scripts/fetch_horizon_touch_textures.py "$OUT" 2>&1 | tee /tmp/horizon-touch-textures.log
+          DIR="$OUT/assets/minecraft/textures/gui/bedrock"
+          test -f "$DIR/ui/attack.png"
+          test -f "$DIR/ui/joystick_frame.png"
+          test -f "$DIR/gui.png"
+          test -f "$DIR/LICENSE.md"
+          echo "touch texture files: $(find "$DIR" -name '*.png' | wc -l)"
+          du -sh "$DIR"
+          find "$DIR" -name '*.png' | sort | head -10
+
       - name: Measure prepared Horizon resources
         run: |
           set -euo pipefail
