@@ -307,6 +307,7 @@ jobs:
           test -f "$DIR/ui/joystick_frame.png"
           test -f "$DIR/gui.png"
           test -f "$DIR/LICENSE.md"
+          test -f "$DIR/zeryth-touch-overlay.txt"
           echo "touch texture files: $(find "$DIR" -name '*.png' | wc -l)"
           du -sh "$DIR"
           find "$DIR" -name '*.png' | sort | head -10

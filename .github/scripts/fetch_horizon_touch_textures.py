@@ -129,7 +129,13 @@ def main() -> int:
         ok += 1
         total += size
         print(f"fetched {path} ({size} B)")
-    print(f"touch textures ok={ok} fetched={fetched} total_bytes={total}")
+    # Version marker for the Android launcher: existing installs whose
+    # horizon-resources.json is already present still need this overlay subtree
+    # copied from the APK; the marker makes that check cheap and lets an
+    # interrupted copy resume (missing files are re-copied, present ones kept).
+    marker = f"bedrock-{REVISION}\n"
+    (target / "zeryth-touch-overlay.txt").write_text(marker)
+    print(f"touch textures ok={ok} fetched={fetched} total_bytes={total} marker={marker.strip()}")
     return 0 if ok == len(FILES) else 1
 
 

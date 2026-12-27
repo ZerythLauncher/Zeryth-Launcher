@@ -125,6 +125,46 @@ object HorizonEngineLauncher {
         vanillaId: String,
         targetDir: File
     ): String? {
+        // Zeryth H14: the exact MCPE touch texture overlay (the bedrock pack
+        // under assets/minecraft/textures/gui/bedrock) is installed first and
+        // checked on every launch. Existing installs from before the overlay
+        // already have horizon-resources.json, so the old early return below
+        // skipped it and upgrades kept the H13 fallback art. Only the small
+        // overlay subtree is walked: missing files are copied (resumable,
+        // existing files kept, resources and user data untouched) and the
+        // overlay's version marker decides whether a pass is needed. An
+        // absent or incomplete overlay fails the launch loudly instead of
+        // silently rendering without textures.
+        val overlayAsset = "horizon-resources/$vanillaId/$TOUCH_OVERLAY_ASSET_DIR"
+        val overlayDest = File(targetDir, TOUCH_OVERLAY_ASSET_DIR)
+        val overlayVersion = runCatching {
+            context.assets.open("$overlayAsset/$TOUCH_OVERLAY_MARKER")
+                .bufferedReader().use { it.readText().trim() }
+        }.getOrNull()
+        if (overlayVersion.isNullOrEmpty()) {
+            return "Touch texture overlay missing from APK assets ($overlayAsset/$TOUCH_OVERLAY_MARKER)"
+        }
+        val expected = countAssetLeaves(context, overlayAsset)
+        val installedMarker = File(overlayDest, TOUCH_OVERLAY_MARKER)
+            .takeIf { it.isFile }?.readText()?.trim()
+        val have = countFiles(overlayDest)
+        if (installedMarker != overlayVersion || have < expected) {
+            val started = System.currentTimeMillis()
+            val copied = extractAssetTree(context, overlayAsset, overlayDest)
+            File(overlayDest, TOUCH_OVERLAY_MARKER).writeText(overlayVersion + "\n")
+            Logger.info(
+                TAG,
+                "Installed Horizon touch textures $vanillaId: copied=$copied before=$have expected=$expected " +
+                    "in ${System.currentTimeMillis() - started}ms -> ${overlayDest.absolutePath}"
+            )
+        }
+        val after = countFiles(overlayDest)
+        if (after < expected ||
+            !File(overlayDest, "ui/attack.png").isFile ||
+            !File(overlayDest, "gui.png").isFile
+        ) {
+            return "Touch texture overlay incomplete ($after/$expected files in ${overlayDest.absolutePath})"
+        }
         val manifest = File(targetDir, "horizon-resources.json")
         if (manifest.isFile) {
             return null
@@ -190,4 +230,29 @@ object HorizonEngineLauncher {
 
     private fun countFiles(dir: File): Int =
         if (dir.isDirectory) dir.walkTopDown().count { it.isFile } else 0
+
+    /** Counts leaf assets under an APK asset folder (recursive). */
+    private fun countAssetLeaves(context: Context, assetPath: String): Int {
+        val entries = context.assets.list(assetPath) ?: return 0
+        var count = 0
+        for (name in entries) {
+            val child = "$assetPath/$name"
+            val nested = context.assets.list(child)
+            if (!nested.isNullOrEmpty()) {
+                count += countAssetLeaves(context, child)
+            } else {
+                count++
+            }
+        }
+        return count
+    }
+
+    private companion object {
+        /** Zeryth H14: touch overlay root inside the prepared resources tree
+         *  (assets/minecraft/textures/gui/bedrock -> HUD sprites gui/bedrock/*). */
+        const val TOUCH_OVERLAY_ASSET_DIR = "assets/minecraft/textures/gui/bedrock"
+
+        /** Version marker written into the overlay by the CI fetch script. */
+        const val TOUCH_OVERLAY_MARKER = "zeryth-touch-overlay.txt"
+    }
 }
