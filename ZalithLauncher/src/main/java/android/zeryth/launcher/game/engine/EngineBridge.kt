@@ -189,46 +189,69 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
     @Volatile
     private var loggedFps = false
     @Volatile
-    private var loggedFpsErr = false
-    @Volatile
     private var loggedPlaying = false
+
+    /** Zeryth H12: methods whose first bridge/JNI failure was already reported. */
+    private val reportedFailures = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Zeryth H12: report the first failure of each bridge/JNI method to Logcat
+     * and to horizon-boot.log ("kotlin jni failure <method>: <error>"), so a
+     * device log names the exact native method and error that used to be
+     * swallowed silently. Later calls only pay a set lookup and keep the
+     * existing fallback values.
+     */
+    private fun failed(method: String, error: Throwable) {
+        if (!reportedFailures.add(method)) return
+        try {
+            Log.e(TAG, "$method failed", error)
+        } catch (ignored: Throwable) {
+        }
+        try {
+            activity.appendBootlog(
+                "kotlin jni failure $method: ${error.javaClass.name}: ${error.message}"
+            )
+        } catch (ignored: Throwable) {
+        }
+    }
 
     override fun sendTouchEvent(action: Int, pointer: Int, x: Float, y: Float) {
         try {
             activity.nativeSendTouchEvent(action, pointer, x, y)
-        } catch (e: UnsatisfiedLinkError) {
-            Log.w(TAG, "nativeSendTouchEvent missing", e)
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("sendTouchEvent", t)
         }
     }
 
     override fun sendTouchLook(dx: Float, dy: Float) {
         try {
             activity.nativeSendTouchLook(dx, dy)
-        } catch (e: UnsatisfiedLinkError) {
-            Log.w(TAG, "nativeSendTouchLook missing", e)
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("sendTouchLook", t)
         }
     }
 
     override fun sendCustomInputState(token: String, down: Boolean) {
         try {
             activity.nativeSendCustomInputState(token, down)
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("sendCustomInputState", t)
         }
     }
 
     override fun sendCustomInput(token: String) {
         try {
             activity.nativeSendCustomInput(token)
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("sendCustomInput", t)
         }
     }
 
     override fun toggleSoftKeyboard() {
         try {
             activity.toggleSoftKeyboard()
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("toggleSoftKeyboard", t)
         }
     }
 
@@ -241,34 +264,39 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
         // (ControlEditorActivity), the editor for the controls that play.
         try {
             activity.requestHubEditorFromBridge()
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("requestHubEditor", t)
         }
     }
 
     override fun openCatalog() {
         try {
             activity.openCatalogFromBridge()
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("openCatalog", t)
         }
     }
 
     override fun requestTouchSettings() {
         try {
             activity.requestTouchSettingsFromBridge()
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("requestTouchSettings", t)
         }
     }
 
     override fun currentAccountName(): String = try {
         activity.currentAccountName()
-    } catch (ignored: Throwable) {
+    } catch (t: Throwable) {
+        failed("currentAccountName", t)
         "Steve"
     }
 
     override fun requestTouchReload() {
         try {
             activity.nativeRequestTouchReload()
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("requestTouchReload", t)
         }
     }
 
@@ -279,7 +307,8 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
             Log.i(TAG, "ball playing first=true")
         }
         playing
-    } catch (ignored: Throwable) {
+    } catch (t: Throwable) {
+        failed("isZerythPlaying", t)
         true
     }
 
@@ -290,24 +319,16 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
             Log.i(TAG, "ball fps first nonzero=$value")
         }
         value
-    } catch (e: UnsatisfiedLinkError) {
-        if (!loggedFpsErr) {
-            loggedFpsErr = true
-            Log.w(TAG, "ball fps jni err (nativeGetZerythFps missing)", e)
-        }
-        null
     } catch (t: Throwable) {
-        if (!loggedFpsErr) {
-            loggedFpsErr = true
-            Log.w(TAG, "ball fps jni err", t)
-        }
+        failed("getZerythFps", t)
         null
     }
 
     override fun setZerythBallVisible(visible: Boolean) {
         try {
             activity.nativeSetZerythBallVisible(visible)
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("setZerythBallVisible", t)
         }
     }
 
@@ -322,28 +343,32 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
             activity.runOnUiThread {
                 if (!activity.isFinishing) activity.finish()
             }
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("finishCurrentGame", t)
         }
     }
 
     override fun startRustRecorder() {
         try {
             activity.startRustRecorder()
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("startRustRecorder", t)
         }
     }
 
     override fun confirmRustRecorderStart() {
         try {
             activity.confirmRustRecorderStart()
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("confirmRustRecorderStart", t)
         }
     }
 
     override fun cancelRustRecorderStart() {
         try {
             activity.cancelRustRecorderStart()
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("cancelRustRecorderStart", t)
         }
     }
 
@@ -355,14 +380,16 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
 
     override fun isRustRecorderActive(): Boolean = try {
         activity.isRustRecorderActive()
-    } catch (ignored: Throwable) {
+    } catch (t: Throwable) {
+        failed("isRustRecorderActive", t)
         false
     }
 
     override fun openRustRecordings() {
         try {
             activity.openRecordingsFromHub()
-        } catch (ignored: Throwable) {
+        } catch (t: Throwable) {
+            failed("openRustRecordings", t)
         }
     }
 

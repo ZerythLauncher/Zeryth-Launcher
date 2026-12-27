@@ -26,6 +26,17 @@
 # them away and the corresponding engine actions (keyboard, clipboard,
 # pickers) silently die in release builds.
 -keep class io.github.juanluci.starling.** { *; }
+
+# Zeryth H12: Horizon engine shell (libhorizon.so, NativeActivity). The Rust
+# engine calls HorizonActivity.openHubFromNative by name, and the launcher calls
+# HorizonActivity's JNI external funs (nativeSendTouchEvent, nativeGetZerythFps,
+# ...) whose symbols are named Java_android_zeryth_launcher_engine_HorizonActivity_*;
+# without keeping the class and its native members R8 renames/removes them in
+# release builds and every call throws UnsatisfiedLinkError.
+-keep class android.zeryth.launcher.engine.HorizonActivity { *; }
+-keepclasseswithmembernames class android.zeryth.launcher.engine.HorizonActivity {
+    native <methods>;
+}
 -keep class com.oracle.dalvik.VMLauncher {
     *;
 }

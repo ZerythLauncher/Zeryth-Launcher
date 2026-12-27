@@ -51,6 +51,33 @@ import java.io.File
  */
 class HorizonActivity : NativeActivity() {
 
+    companion object {
+        /**
+         * Zeryth H12: NativeActivity's glue dlopens libhorizon.so itself, which
+         * never registers the handle on this class's classloader (JNI_OnLoad
+         * never ran there), so ART's name lookup for the
+         * `Java_android_zeryth_launcher_engine_HorizonActivity_native*`
+         * symbols can throw UnsatisfiedLinkError (silently swallowed by
+         * HorizonBridge before). System.loadLibrary registers the already
+         * mapped library on the app classloader and runs JNI_OnLoad
+         * (idempotent env set); the Rust side also calls RegisterNatives.
+         */
+        @JvmStatic
+        fun loadEngineLibrary() {
+            try {
+                System.loadLibrary("horizon")
+                Log.i("ZerythControls", "loadLibrary(horizon) ok")
+            } catch (t: Throwable) {
+                Log.e("ZerythControls", "loadLibrary(horizon) failed", t)
+            }
+        }
+
+        init {
+            // Runs in HorizonActivity.<clinit>: before any instance uses the class.
+            loadEngineLibrary()
+        }
+    }
+
     /** 覆盖层 IME 按钮请求的软键盘状态（与 StarlingActivity 的 softKeyboardWanted 等价）。 */
     @Volatile
     private var softKeyboardWanted = false
@@ -108,6 +135,9 @@ class HorizonActivity : NativeActivity() {
     external fun nativeRequestTouchSettings()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Zeryth H12: make sure libhorizon.so is registered on this classloader
+        // before any JNI call (idempotent; class init normally already did).
+        loadEngineLibrary()
         super.onCreate(savedInstanceState)
         accountName = intent?.getStringExtra(HorizonEngineLauncher.EXTRA_HORIZON_ACCOUNT)
             ?.takeIf { it.isNotEmpty() } ?: "Steve"
@@ -346,6 +376,32 @@ class HorizonActivity : NativeActivity() {
 
     /** Zeryth H10b: the account username this game was launched with. */
     fun currentAccountName(): String = accountName
+
+    /**
+     * Zeryth H12: append a line to the same horizon-boot.log files the Rust
+     * bootlog writes (routed game dir, external files dir, internal files
+     * dir), so a Kotlin-side failure (HorizonBridge) lands in the device log.
+     */
+    fun appendBootlog(msg: String) {
+        val line = "${System.currentTimeMillis() % 1_000_000} $msg\n"
+        val targets = ArrayList<File>(3)
+        overlayGameHome()?.let { targets.add(File(it, "horizon-boot.log")) }
+        try {
+            getExternalFilesDir(null)?.let { targets.add(File(it, "horizon-boot.log")) }
+        } catch (ignored: Throwable) {
+        }
+        try {
+            targets.add(File(filesDir, "horizon-boot.log"))
+        } catch (ignored: Throwable) {
+        }
+        for (file in targets) {
+            try {
+                file.parentFile?.mkdirs()
+                file.appendText(line)
+            } catch (ignored: Throwable) {
+            }
+        }
+    }
 
     /** Zeryth H10b: open the launcher's catalog overlay (routed home + engine kind horizon). */
     fun openCatalogFromBridge() {
