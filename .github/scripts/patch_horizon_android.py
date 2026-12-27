@@ -513,6 +513,13 @@ pub fn zeryth_push_touch_event(action: i32, pointer: i32, x: f32, y: f32) {
         if !FIRST.swap(true, Ordering::Relaxed) {
             bootlog("zeryth jni first touch");
         }
+        if action == 3 {
+            // Zeryth H11: the launcher's virtual mouse cursor (CURSOR_MOVE).
+            static FIRST_CURSOR: AtomicBool = AtomicBool::new(false);
+            if !FIRST_CURSOR.swap(true, Ordering::Relaxed) {
+                bootlog("zeryth jni first cursor-move");
+            }
+        }
     }
     if let Ok(mut queue) = ZERYTH_TOUCH.lock() {
         if queue.len() < 128 {
@@ -630,6 +637,38 @@ pub fn zeryth_playing() -> bool {
 
 pub fn zeryth_set_fps(fps: i32) {
     ZERYTH_FPS.store(fps, std::sync::atomic::Ordering::Relaxed);
+    // Zeryth H11: bootlog the first nonzero store so a device log shows the
+    // engine side of the ball FPS (nativeGetZerythFps reads this atomic).
+    if fps > 0 {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static LOGGED: AtomicBool = AtomicBool::new(false);
+        if !LOGGED.swap(true, Ordering::Relaxed) {
+            bootlog(&format!("zeryth fps first={fps}"));
+        }
+    }
+}
+
+/// Zeryth H11: bootlog the first overlay look drag the engine actually
+/// applied (camera turn added), so a device log distinguishes "look deltas
+/// arrived" from "look deltas were dropped by a gate".
+pub(crate) fn zeryth_log_look_applied() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        bootlog("zeryth look first applied");
+    }
+}
+
+/// Zeryth H11: bootlog the first look drag the drain gate dropped, with the
+/// gate inputs, so a dead-look device log names the gate.
+pub(crate) fn zeryth_log_look_dropped(overlay: bool, marker_playing: bool) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        bootlog(&format!(
+            "zeryth look dropped overlay={overlay} marker_playing={marker_playing}"
+        ));
+    }
 }
 
 pub fn zeryth_fps() -> i32 {
@@ -3136,9 +3175,17 @@ replace_once(
             }
         }
         let look = crate::android_main::zeryth_take_touch_look();
-        if !look.is_empty() && (self.mcpe_touch_active() || self.zeryth_marker_playing()) {
-            for delta in look {
-                self.mcpe_apply_look(delta, width, height);
+        if !look.is_empty() {
+            if self.mcpe_touch_active() || self.zeryth_marker_playing() {
+                for delta in look {
+                    self.mcpe_apply_look(delta, width, height);
+                }
+            } else {
+                // Zeryth H11: first dropped drag (gate state in the bootlog).
+                crate::android_main::zeryth_log_look_dropped(
+                    self.zeryth_overlay,
+                    self.zeryth_marker_playing(),
+                );
             }
         }
     }
@@ -5148,17 +5195,17 @@ replace_once(
 )
 replace_once(
     pad_rs,
-    "        let look = crate::android_main::zeryth_take_touch_look();\n"
-    "        if !look.is_empty() && (self.mcpe_touch_active() || self.zeryth_marker_playing()) {\n"
-    "            for delta in look {\n"
-    "                self.mcpe_apply_look(delta, width, height);\n"
+    "                crate::android_main::zeryth_log_look_dropped(\n"
+    "                    self.zeryth_overlay,\n"
+    "                    self.zeryth_marker_playing(),\n"
+    "                );\n"
     "            }\n"
     "        }\n"
     "    }\n",
-    "        let look = crate::android_main::zeryth_take_touch_look();\n"
-    "        if !look.is_empty() && (self.mcpe_touch_active() || self.zeryth_marker_playing()) {\n"
-    "            for delta in look {\n"
-    "                self.mcpe_apply_look(delta, width, height);\n"
+    "                crate::android_main::zeryth_log_look_dropped(\n"
+    "                    self.zeryth_overlay,\n"
+    "                    self.zeryth_marker_playing(),\n"
+    "                );\n"
     "            }\n"
     "        }\n"
     "        // Zeryth C5: flush the layout editor's milestone notices.\n"
@@ -6385,6 +6432,12 @@ impl TouchControls {
         started: bool,
         ended: bool,
     ) -> bool {
+        // Zeryth H11: while the launcher's overlay owns controls no engine
+        // MCPE UI may swallow its touches (a drawer left open across a scheme
+        // switch must never eat ZL2 touches).
+        if super::zeryth_controls() {
+            return false;
+        }
         if !self.drawer_expanded || !started {
             return false;
         }
@@ -6447,6 +6500,20 @@ impl TouchControls {
     /// Zeryth H10a: the drawer was opened (`Some(true)`) or closed (`Some(false)`).
     pub fn take_drawer_change(&mut self) -> Option<bool> {
         self.drawer_announce.take()
+    }
+
+    /// Zeryth H11: close the drawer and release a latched HoldF3 (scheme
+    /// switches and the launcher overlay taking over; Starling closes its
+    /// menu on the same transitions).
+    pub fn close_drawer(&mut self) {
+        if self.drawer_expanded {
+            self.drawer_expanded = false;
+            self.drawer_announce = Some(false);
+        }
+        if self.f3_latched {
+            self.f3_latched = false;
+            self.key_events.push(("key.keyboard.f3".to_owned(), false));
+        }
     }
 
     /// Zeryth H10a: draw the open drawer (strip, key grid, HoldF3) over the
@@ -6683,6 +6750,184 @@ replace_once(
     "            crate::android_main::bootlog(\"touch page opened via hub\");\n"
     "        }\n",
     "touch page opened via hub",
+)
+
+
+# --- 18. H11: touch routing fixes, ZL2 crosshair semantics, ball FPS, bootlogs ---
+# 18a. loading_screen.rs: the active Android event handler must let the engine's
+# touch editor own touches (C5's window_handler hook was only on the unused-by-
+# Android Game ApplicationHandler; pause-open editors got H7 synthesis instead,
+# could not be dismissed and then swallowed all in-world touches).
+replace_once(
+    ls_rs,
+    "            let mcpe = match self {\n"
+    "                App::Ready(game) => {\n"
+    "                    let game = game.game();\n"
+    "                    game.zeryth_overlay_refresh();\n"
+    "                    game.mcpe_touch_active()\n"
+    "                }\n"
+    "                App::Loading(_) => false,\n"
+    "            };\n"
+    "            if !mcpe {\n",
+    "            // Zeryth H11: the engine's touch editor owns every touch while\n"
+    "            // open (it may be opened from the pause menu or the hub over\n"
+    "            // pause, where mcpe_touch_active() is false), so H7 synthesis\n"
+    "            // must not take them first; Game's Touch block routes them to\n"
+    "            // edit_touch (mirrors window_handler.rs's Game-level hook).\n"
+    "            let (mcpe, editor) = match self {\n"
+    "                App::Ready(game) => {\n"
+    "                    let game = game.game();\n"
+    "                    game.zeryth_overlay_refresh();\n"
+    "                    (game.mcpe_touch_active(), game.touch_controls.editor_active())\n"
+    "                }\n"
+    "                App::Loading(_) => (false, false),\n"
+    "            };\n"
+    "            if !mcpe && !editor {\n",
+    "Zeryth H11: the engine's touch editor owns every touch while",
+)
+
+# 18b. game.rs: fields for the touch-route bootlog and the Android ball FPS window.
+replace_once(
+    game_rs,
+    "    fps_frames: u64,\n"
+    "    fps_at: Instant,\n",
+    "    fps_frames: u64,\n"
+    "    fps_at: Instant,\n"
+    "    /// Zeryth H11: the launcher ball's 1 s frame window (window_handler::idle).\n"
+    "    zeryth_fps_frames: u64,\n"
+    "    zeryth_fps_at: std::time::Instant,\n",
+    "zeryth_fps_frames: u64,",
+)
+replace_once(
+    game_rs,
+    "            fps_frames: 0,\n"
+    "            fps_at: now,\n",
+    "            fps_frames: 0,\n"
+    "            fps_at: now,\n"
+    "            zeryth_fps_frames: 0,\n"
+    "            zeryth_fps_at: now,\n",
+    "zeryth_fps_frames: 0,",
+)
+replace_once(
+    game_rs,
+    "    zeryth_mcpe_active: bool,\n"
+    "    zeryth_touch_holding: bool,\n",
+    "    zeryth_mcpe_active: bool,\n"
+    "    zeryth_touch_holding: bool,\n"
+    "    /// Zeryth H11: last logged touch-route bitmask (mcpe/overlay/drawer/editor).\n"
+    "    zeryth_route_bits: u8,\n",
+    "zeryth_route_bits: u8,",
+)
+replace_once(
+    game_rs,
+    "            zeryth_mcpe_active: false,\n"
+    "            zeryth_touch_holding: false,\n",
+    "            zeryth_mcpe_active: false,\n"
+    "            zeryth_touch_holding: false,\n"
+    "            zeryth_route_bits: 0,\n",
+    "            zeryth_route_bits: 0,",
+)
+
+# 18c. window_handler.rs idle(): Android ball FPS window + touch route flip log.
+replace_once(
+    wh_rs,
+    "        // Zeryth C1: refresh the control-style marker stat (<= once a second).\n"
+    "        self.zeryth_overlay_refresh();\n",
+    "        // Zeryth C1: refresh the control-style marker stat (<= once a second).\n"
+    "        self.zeryth_overlay_refresh();\n"
+    "        // Zeryth H11: an engine-owned 1 s frame window for the launcher's\n"
+    "        // ball FPS (idle runs once per loop pass; independent of the render\n"
+    "        // path's rolling fps and of any debug-HUD setting). Stored in the\n"
+    "        // same atomic nativeGetZerythFps reads; the first nonzero store is\n"
+    "        // bootlogged (\"zeryth fps first=<n>\").\n"
+    "        if cfg!(target_os = \"android\") {\n"
+    "            self.zeryth_fps_frames += 1;\n"
+    "            let fps_elapsed = self.zeryth_fps_at.elapsed();\n"
+    "            if fps_elapsed >= Duration::from_secs(1) {\n"
+    "                let fps =\n"
+    "                    (self.zeryth_fps_frames as f32 / fps_elapsed.as_secs_f32()).round() as i32;\n"
+    "                self.zeryth_fps_frames = 0;\n"
+    "                self.zeryth_fps_at = Instant::now();\n"
+    "                if fps > 0 {\n"
+    "                    crate::android_main::zeryth_set_fps(fps);\n"
+    "                }\n"
+    "            }\n"
+    "        }\n",
+    "Zeryth H11: an engine-owned 1 s frame window",
+)
+replace_once(
+    wh_rs,
+    "        let mcpe_active = self.mcpe_touch_active();\n"
+    "        if mcpe_active != self.zeryth_mcpe_active {\n"
+    "            self.zeryth_mcpe_active = mcpe_active;\n"
+    "            crate::android_main::bootlog(&format!(\n"
+    "                \"mcpe_active={} overlay={} mode={}\",\n"
+    "                mcpe_active,\n"
+    "                self.zeryth_overlay,\n"
+    "                self.mcpe_mode_name(),\n"
+    "            ));\n"
+    "        }\n",
+    "        let mcpe_active = self.mcpe_touch_active();\n"
+    "        if mcpe_active != self.zeryth_mcpe_active {\n"
+    "            self.zeryth_mcpe_active = mcpe_active;\n"
+    "            crate::android_main::bootlog(&format!(\n"
+    "                \"mcpe_active={} overlay={} mode={}\",\n"
+    "                mcpe_active,\n"
+    "                self.zeryth_overlay,\n"
+    "                self.mcpe_mode_name(),\n"
+    "            ));\n"
+    "        }\n"
+    "        // Zeryth H11: log the touch routing state (which consumer owns\n"
+    "        // touches: MCPE controls, launcher overlay, \"...\" drawer, editor)\n"
+    "        // on any flip, so a dead-touch device log names the gate that moved.\n"
+    "        let overlay = self.zeryth_overlay;\n"
+    "        let drawer = self.touch_controls.drawer_expanded;\n"
+    "        let editor = self.touch_controls.editor_active();\n"
+    "        let route_bits = u8::from(mcpe_active)\n"
+    "            | (u8::from(overlay) << 1)\n"
+    "            | (u8::from(drawer) << 2)\n"
+    "            | (u8::from(editor) << 3);\n"
+    "        if route_bits != self.zeryth_route_bits {\n"
+    "            self.zeryth_route_bits = route_bits;\n"
+    "            crate::android_main::bootlog(&format!(\n"
+    "                \"touch route mcpe_active={mcpe_active} overlay={overlay} drawer={drawer} editor={editor}\"\n"
+    "            ));\n"
+    "        }\n",
+    "touch route mcpe_active={mcpe_active} overlay={overlay} drawer={drawer} editor={editor}",
+)
+
+# 18d. pad/mod.rs: overlay forces the crosshair scheme (Starling's ZL2
+# `settings.mode = Crosshair` under zeryth_controls) and closes a stale drawer;
+# look application bootlog.
+replace_once(
+    pad_rs,
+    "        horizon_client_render::touch::set_zeryth_controls(present);\n"
+    "        // Zeryth C5: if the launcher's overlay becomes active while the\n",
+    "        horizon_client_render::touch::set_zeryth_controls(present);\n"
+    "        // Zeryth H11: while the launcher overlay owns controls the engine's\n"
+    "        // touch state matches Starling's ZL2: touches aim at the crosshair and\n"
+    "        // no MCPE tap/hold dispatch runs from overlay touches (Starling\n"
+    "        // forces settings.mode = Crosshair under zeryth_controls), and any\n"
+    "        // open \"...\" drawer closes so it cannot swallow overlay touches.\n"
+    "        self.touch_controls.force_crosshair = present;\n"
+    "        if present {\n"
+    "            self.touch_controls.close_drawer();\n"
+    "            self.mcpe_tap_aim.set(None);\n"
+    "        }\n"
+    "        // Zeryth C5: if the launcher's overlay becomes active while the\n",
+    "Zeryth H11: while the launcher overlay owns controls the engine's",
+)
+replace_once(
+    pad_rs,
+    "        self.mouse\n"
+    "            .add_motion(f64::from(turn[0]) / 0.15, f64::from(turn[1]) / 0.15);\n"
+    "    }\n",
+    "        self.mouse\n"
+    "            .add_motion(f64::from(turn[0]) / 0.15, f64::from(turn[1]) / 0.15);\n"
+    "        // Zeryth H11: a look delta reached the camera (first-time bootlog).\n"
+    "        crate::android_main::zeryth_log_look_applied();\n"
+    "    }\n",
+    "crate::android_main::zeryth_log_look_applied();",
 )
 
 print("patch: done")
