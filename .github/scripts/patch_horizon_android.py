@@ -101,6 +101,21 @@ home fallback patch is needed.
    into the static and bootlogs transitions (`zeryth suppression on/off`).
    Horizon's crosshair is always drawn (no touch_hides_crosshair equivalent)
    and the vendored touch draw has no hub button (BALL stays stored-only).
+13. C5 (MCPE layout editor port): touch/editor.rs (generated) ports
+   Starling's android_controls/editor.rs state machine to Horizon's vendored
+   Settings/Placement/CustomButton + HudBatch: drag-move, corner resize handle,
+   size/opacity sliders with apply-all, palette with hidden/ghost toggling,
+   add custom button, key picker (game actions + keyboard keys, taps or
+   captured keys), undo/redo (40), reset current mode, save to
+   horizon-touch.json, save-as/load presets as <slug>.json beside it with
+   platform-IME name entry, Back confirm. TouchControls gains editor/
+   editor_notices/settings_path; update() routes fingers to the editor first
+   and poll_state is neutral; draw() draws editor chrome instead of controls.
+   Entry points: pause menu "Touch layout" row (id 31, Android, hidden while
+   the overlay is active), and the C3 hub editor flag consumed in zeryth_drain
+   (was a placeholder) replacing "zeryth jni hub editor requested" with the
+   real open; zeryth_overlay_refresh closes+discards an open editor when the
+   overlay becomes active; keyboard (Back/capture/text) and IME hooks.
 8. H7 touch: android_main.rs gains touch_events() (first 5 touches logged to
    horizon-boot.log, Touch -> CursorMoved + MouseInput Left synthesis) called
    from loading_screen::App, window_handler::Game and no_resources::Missing.
@@ -3186,6 +3201,1981 @@ replace_once(
     "        horizon_client_render::touch::set_zeryth_controls(present);\n"
     "    }\n",
     "\"zeryth suppression off\"",
+)
+
+
+# --- 14. C5: MCPE in-engine touch layout editor port --------------------------
+# Generated file: crates/horizon-client-render/src/touch/editor.rs (adapted
+# from Starling v0.9.3 android_controls/editor.rs to Horizon's vendored
+# Settings/Placement/CustomButton and HudBatch drawing).
+EDITOR_RS = r'''// Adapted from Starling (https://github.com/starling-client/starling, v0.9.3,
+// `crates/sunrise-client-render/src/android_controls/editor.rs`), written by
+// Vasysik and the Starling contributors. Copyright (c) 2026 Ludovic Marie and
+// the Horizon contributors, under the same MIT license as Horizon.
+//
+//! Zeryth C5: the in-engine MCPE touch layout editor, ported from Starling's
+//! editor state machine and adapted to Horizon's vendored `touch/` types
+//! (`Settings`/`Placement`/`CustomButton`) and `HudBatch` drawing. Starling
+//! keeps the editor UI in `android_control_ui.rs`; here the editor state, touch
+//! handling and drawing live with the vendored touch controls:
+//! `TouchControls::update` routes every finger to `edit_touch` while the editor
+//! is open, `TouchControls::draw` calls `draw_editor` instead of the normal
+//! controls, and the game opens it from the pause menu or the hub's editor
+//! request. Capabilities mapped from Starling: drag-to-move controls and custom
+//! buttons, corner resize handle plus size/opacity sliders with apply-to-all,
+//! palette of built-in controls with hidden/ghost toggling, add custom button,
+//! key picker (game actions and keyboard keys, taps or captured keys),
+//! undo/redo (40 deep), reset current mode, save to `horizon-touch.json`,
+//! save-as/load presets as `<slug>.json` beside it, Back confirmation and
+//! bootlog milestones.
+use super::layout::contains;
+use super::{Control, Settings, TouchControls};
+use crate::hud::{HudAtlas, HudBatch, rgba};
+use std::path::{Path, PathBuf};
+
+/// Mirrors `Settings::sanitize`'s cap on custom buttons.
+pub const MOST_CUSTOM_BUTTONS: usize = 32;
+/// Undo history depth (Starling: 40 snapshots).
+const UNDO_DEPTH: usize = 40;
+/// Longest preset name accepted from the name field (Starling: 28).
+const NAME_MAX: usize = 28;
+/// How many presets the save dialog lists.
+const PRESETS_SHOWN: usize = 5;
+
+// Toolbar (taskbar row 1 and row 2).
+const BTN_DONE: [f32; 4] = [0.02, 0.04, 0.10, 0.075];
+const BTN_CANCEL: [f32; 4] = [0.13, 0.04, 0.10, 0.075];
+const BTN_SAVE: [f32; 4] = [0.24, 0.04, 0.10, 0.075];
+const BTN_RESET: [f32; 4] = [0.35, 0.04, 0.10, 0.075];
+const BTN_UNDO: [f32; 4] = [0.46, 0.04, 0.085, 0.075];
+const BTN_REDO: [f32; 4] = [0.555, 0.04, 0.085, 0.075];
+const BTN_PALETTE: [f32; 4] = [0.02, 0.13, 0.20, 0.075];
+const BTN_GHOSTS: [f32; 4] = [0.23, 0.13, 0.19, 0.075];
+const TOOLBAR_BOTTOM: f32 = 0.205;
+
+// Selected control / custom button properties.
+const BTN_APPLY_ALL: [f32; 4] = [0.32, 0.61, 0.36, 0.06];
+const SLIDER: [f32; 4] = [0.335, 0.72, 0.33, 0.025];
+const BTN_SIZE: [f32; 4] = [0.32, 0.79, 0.17, 0.07];
+const BTN_OPACITY: [f32; 4] = [0.51, 0.79, 0.17, 0.07];
+const BTN_REMOVE: [f32; 4] = [0.32, 0.88, 0.36, 0.07];
+const BTN_ACTION: [f32; 4] = [0.32, 0.54, 0.36, 0.07];
+
+// Palette of built-in controls ("Add buttons...").
+const PALETTE_PANEL: [f32; 4] = [0.2, 0.22, 0.6, 0.62];
+const BTN_CREATE: [f32; 4] = [0.22, 0.86, 0.56, 0.07];
+
+// Key picker for a custom button.
+const PICKER_PANEL: [f32; 4] = [0.12, 0.14, 0.76, 0.81];
+const BTN_TAB_ACTION: [f32; 4] = [0.15, 0.16, 0.33, 0.06];
+const BTN_TAB_KEYS: [f32; 4] = [0.52, 0.16, 0.33, 0.06];
+const BTN_PREV: [f32; 4] = [0.2, 0.86, 0.18, 0.07];
+const BTN_PICKER_BACK: [f32; 4] = [0.41, 0.86, 0.18, 0.07];
+const BTN_NEXT: [f32; 4] = [0.62, 0.86, 0.18, 0.07];
+
+// Save dialog (name entry, save-as, presets to load).
+const SAVE_PANEL: [f32; 4] = [0.15, 0.16, 0.7, 0.68];
+const BTN_NAME_FIELD: [f32; 4] = [0.2, 0.28, 0.6, 0.07];
+const BTN_SAVE_AS: [f32; 4] = [0.2, 0.38, 0.28, 0.07];
+const BTN_SAVE_DONE: [f32; 4] = [0.52, 0.38, 0.28, 0.07];
+const BTN_DIALOG_BACK: [f32; 4] = [0.3, 0.80, 0.4, 0.06];
+
+// Back confirmation ([Save] / [Back] = discard & exit).
+const CONFIRM_PANEL: [f32; 4] = [0.25, 0.30, 0.5, 0.32];
+const BTN_CONFIRM_SAVE: [f32; 4] = [0.28, 0.50, 0.2, 0.07];
+const BTN_CONFIRM_DISCARD: [f32; 4] = [0.52, 0.50, 0.2, 0.07];
+
+/// What a finger is dragging in the editor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EditorDragKind {
+    /// Move a control or custom button; the grab offset from its centre.
+    Move { offset: [f32; 2] },
+    /// Resize the selected control from its corner handle.
+    Resize { center: [f32; 2] },
+    /// Drag the size (`option == 0`) or opacity (`option == 1`) slider.
+    Slider { option: usize },
+}
+
+/// One open editing session over `TouchControls::settings` (Starling's
+/// `Editor` field for field, minus the fields for Horizon's absent GoyControl
+/// style, event slots, per-button stroke/shape/colour inspector and label
+/// editing: Horizon's `Placement`/`CustomButton` carry none of those).
+pub struct Editor {
+    /// The selected built-in control, if any.
+    pub selected: Option<Control>,
+    /// The selected custom button, if any.
+    pub selected_custom: Option<usize>,
+    /// Which slider the property panel shows: 0 = Size, 1 = Opacity.
+    pub option: Option<usize>,
+    /// Apply the slider to every control in the current mode's layout row.
+    pub apply_all: bool,
+    /// The layout as it was when the editor opened (Cancel/Back restores it).
+    pub original: Settings,
+    /// The active finger drag.
+    drag: Option<(u64, EditorDragKind)>,
+    /// Last save error, shown in the status line.
+    pub error: Option<String>,
+    /// The built-in controls' visibility palette is open.
+    pub palette: bool,
+    /// The key picker for the selected custom button is open.
+    pub key_picker: bool,
+    /// Key picker page (8 entries each).
+    pub key_page: usize,
+    /// Key picker page: game actions (`false`) or keyboard keys (`true`).
+    pub raw_keys: bool,
+    /// Show hidden built-in controls as translucent ghosts.
+    pub show_hidden: bool,
+    /// Undo snapshots, up to [`UNDO_DEPTH`].
+    pub undo_stack: Vec<Settings>,
+    /// Redo snapshots.
+    pub redo_stack: Vec<Settings>,
+    /// Status banner message.
+    pub status_msg: Option<String>,
+    /// The Save dialog is open (name entry, save-as, presets to load).
+    pub save_dialog_open: bool,
+    /// The preset name field's text.
+    pub save_name_input: String,
+    /// The preset name field is focused (the platform IME is asked for text).
+    pub editing_save_name: bool,
+    /// The Back confirmation dialog (`[Save]` / `[Back]`) is open.
+    pub back_confirm_open: bool,
+    /// Presets found beside `horizon-touch.json` (`(slug, display)`).
+    pub presets: Vec<(String, String)>,
+    /// The current preset's slug (`horizon-touch` for the live layout file).
+    pub preset_current: String,
+}
+
+impl Editor {
+    pub(super) fn cancel_gesture(&mut self) {
+        self.drag = None;
+    }
+}
+
+impl TouchControls {
+    /// Zeryth C5: open the in-engine MCPE layout editor (Starling's
+    /// `TouchControls::open_editor`). Refused while the launcher's ZL2/ZL1
+    /// overlay owns the controls. Returns whether the editor opened.
+    pub fn open_editor(&mut self) -> bool {
+        if super::zeryth_controls() || self.editor.is_some() {
+            return false;
+        }
+        self.clear();
+        let current = self
+            .settings_path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .and_then(|s| s.to_str())
+            .unwrap_or("horizon-touch")
+            .to_owned();
+        let is_default = current == "horizon-touch";
+        self.editor = Some(Editor {
+            selected: Some(Control::Move),
+            selected_custom: None,
+            option: None,
+            apply_all: false,
+            original: self.settings.clone(),
+            drag: None,
+            error: None,
+            palette: false,
+            key_picker: false,
+            key_page: 0,
+            raw_keys: false,
+            show_hidden: true,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            status_msg: None,
+            save_dialog_open: false,
+            save_name_input: if is_default {
+                String::new()
+            } else {
+                current.clone()
+            },
+            editing_save_name: false,
+            back_confirm_open: false,
+            presets: Vec::new(),
+            preset_current: current,
+        });
+        true
+    }
+
+    /// Zeryth C5: whether the layout editor is open.
+    pub fn editor_active(&self) -> bool {
+        self.editor.is_some()
+    }
+
+    /// Zeryth C5: close the editor and keep the edits (or drop them when
+    /// `discard`), used when the launcher's overlay takes over mid-edit.
+    pub fn cancel_editor_discard(&mut self) {
+        if let Some(e) = self.editor.take() {
+            self.settings = e.original;
+            self.editor_notices
+                .push("mcpe editor closed (discarded)".into());
+            self.clear();
+        }
+    }
+
+    /// Starling's `cancel_editor`: drop the editor and restore the layout it
+    /// opened on (the editor's own changes are discarded).
+    pub fn cancel_editor(&mut self) {
+        if let Some(e) = self.editor.take() {
+            self.settings = e.original;
+        }
+        self.clear();
+    }
+
+    /// Zeryth C5: whether the layout differs from the one the editor opened on.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.editor
+            .as_ref()
+            .is_some_and(|e| self.settings != e.original)
+    }
+
+    /// Zeryth C5: bootlog notices from the editor since the last drain.
+    pub fn take_editor_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.editor_notices)
+    }
+
+    /// Zeryth C5: whether the editor asks the platform input method for text
+    /// (the preset name field, or the keyboard-key page of the key picker).
+    pub fn editor_wants_keyboard(&self) -> bool {
+        self.editor.as_ref().is_some_and(|e| {
+            (e.save_dialog_open && e.editing_save_name) || (e.key_picker && e.raw_keys)
+        })
+    }
+
+    /// Zeryth C5: committed text (platform IME or key event text) while the
+    /// editor is open: the preset name field, or a keyboard key captured on
+    /// the key picker's keyboard page. Returns whether the editor took it.
+    pub fn editor_type_text(&mut self, text: &str) -> bool {
+        let Some(mut e) = self.editor.take() else {
+            return false;
+        };
+        let mut handled = false;
+        if e.save_dialog_open && e.editing_save_name {
+            for ch in text.chars() {
+                if !ch.is_control() && e.save_name_input.chars().count() < NAME_MAX {
+                    e.save_name_input.push(ch);
+                    handled = true;
+                }
+            }
+        } else if e.key_picker && e.raw_keys
+            && let Some(ch) = text.chars().find(|c| !c.is_control())
+            && let Some(token) = Self::char_to_key_token(ch)
+        {
+            handled = self.editor_capture_in(&mut e, token);
+        }
+        self.editor = Some(e);
+        handled
+    }
+
+    /// Zeryth C5: Backspace in the preset name field.
+    pub fn editor_backspace(&mut self) {
+        if let Some(e) = self.editor.as_mut()
+            && e.save_dialog_open
+            && e.editing_save_name
+        {
+            e.save_name_input.pop();
+        }
+    }
+
+    /// Zeryth C5: a hardware key pressed while the key picker is open assigns
+    /// it to the selected custom button (Starling's `capture_custom_key_code`).
+    pub fn capture_custom_key_code(&mut self, code: winit::keyboard::KeyCode) -> bool {
+        let Some(name) = crate::keybinds::key_name(code) else {
+            return false;
+        };
+        self.capture_custom_key(name)
+    }
+
+    /// Zeryth C5: a token name captured while the key picker is open.
+    pub fn capture_custom_key(&mut self, name: &str) -> bool {
+        if crate::keybinds::key_code(name).is_none() {
+            return false;
+        }
+        let Some(mut e) = self.editor.take() else {
+            return false;
+        };
+        let handled = if e.key_picker {
+            self.editor_capture_in(&mut e, name)
+        } else {
+            false
+        };
+        self.editor = Some(e);
+        handled
+    }
+
+    /// A typed character to its `key.keyboard.*` token (Starling's
+    /// `char_to_key_token`, Horizon's token vocabulary).
+    pub fn char_to_key_token(ch: char) -> Option<&'static str> {
+        match ch.to_ascii_lowercase() {
+            'a' => Some("key.keyboard.a"),
+            'b' => Some("key.keyboard.b"),
+            'c' => Some("key.keyboard.c"),
+            'd' => Some("key.keyboard.d"),
+            'e' => Some("key.keyboard.e"),
+            'f' => Some("key.keyboard.f"),
+            'g' => Some("key.keyboard.g"),
+            'h' => Some("key.keyboard.h"),
+            'i' => Some("key.keyboard.i"),
+            'j' => Some("key.keyboard.j"),
+            'k' => Some("key.keyboard.k"),
+            'l' => Some("key.keyboard.l"),
+            'm' => Some("key.keyboard.m"),
+            'n' => Some("key.keyboard.n"),
+            'o' => Some("key.keyboard.o"),
+            'p' => Some("key.keyboard.p"),
+            'q' => Some("key.keyboard.q"),
+            'r' => Some("key.keyboard.r"),
+            's' => Some("key.keyboard.s"),
+            't' => Some("key.keyboard.t"),
+            'u' => Some("key.keyboard.u"),
+            'v' => Some("key.keyboard.v"),
+            'w' => Some("key.keyboard.w"),
+            'x' => Some("key.keyboard.x"),
+            'y' => Some("key.keyboard.y"),
+            'z' => Some("key.keyboard.z"),
+            '0' | ')' => Some("key.keyboard.0"),
+            '1' | '!' => Some("key.keyboard.1"),
+            '2' | '@' => Some("key.keyboard.2"),
+            '3' | '#' => Some("key.keyboard.3"),
+            '4' | '$' => Some("key.keyboard.4"),
+            '5' | '%' => Some("key.keyboard.5"),
+            '6' | '^' => Some("key.keyboard.6"),
+            '7' | '&' => Some("key.keyboard.7"),
+            '8' | '*' => Some("key.keyboard.8"),
+            '9' | '(' => Some("key.keyboard.9"),
+            ' ' => Some("key.keyboard.space"),
+            '/' | '?' => Some("key.keyboard.slash"),
+            '.' | '>' => Some("key.keyboard.period"),
+            ',' | '<' => Some("key.keyboard.comma"),
+            ';' | ':' => Some("key.keyboard.semicolon"),
+            '\'' | '"' => Some("key.keyboard.apostrophe"),
+            '[' | '{' => Some("key.keyboard.left.bracket"),
+            ']' | '}' => Some("key.keyboard.right.bracket"),
+            '-' | '_' => Some("key.keyboard.minus"),
+            '=' | '+' => Some("key.keyboard.equal"),
+            '\\' | '|' => Some("key.keyboard.backslash"),
+            '`' | '~' => Some("key.keyboard.grave.accent"),
+            _ => None,
+        }
+    }
+
+    /// Handle Android Back / Escape inside the layout editor (Starling's
+    /// `request_editor_back`): close the topmost sub-dialog first; at the root
+    /// canvas with unsaved changes open the `[Save]` `[Back]` confirmation;
+    /// otherwise close the editor and return `true`.
+    pub fn request_editor_back(&mut self) -> bool {
+        let Some(mut e) = self.editor.take() else {
+            return true;
+        };
+        let mut closed = false;
+        if e.key_picker {
+            e.key_picker = false;
+        } else if e.save_dialog_open {
+            e.save_dialog_open = false;
+            e.editing_save_name = false;
+        } else if e.back_confirm_open {
+            e.back_confirm_open = false;
+        } else if e.palette {
+            e.palette = false;
+        } else if self.settings != e.original {
+            e.back_confirm_open = true;
+        } else {
+            self.editor_notices
+                .push("mcpe editor closed (discarded)".into());
+            self.clear();
+            closed = true;
+        }
+        if !closed {
+            self.editor = Some(e);
+        }
+        closed
+    }
+
+    /// The editor owns every finger: editing cannot move, mine or open menus.
+    /// Returns true when Done/Cancel/Save closed the editor.
+    pub fn edit_touch(&mut self, id: u64, p: [f32; 2], started: bool, ended: bool) -> bool {
+        let Some(mut e) = self.editor.take() else {
+            return false;
+        };
+        let closed = self.editor_step(&mut e, id, p, started, ended);
+        if !closed {
+            self.editor = Some(e);
+        }
+        closed
+    }
+
+    fn editor_step(
+        &mut self,
+        e: &mut Editor,
+        id: u64,
+        p: [f32; 2],
+        started: bool,
+        ended: bool,
+    ) -> bool {
+        self.editor_clamp_selection(e);
+        self.clicked |= started;
+        if e.save_dialog_open {
+            return self.editor_save_dialog(e, p, started);
+        }
+        if e.back_confirm_open {
+            if started {
+                if contains(BTN_CONFIRM_SAVE, p) {
+                    return match self.editor_save_current(e) {
+                        Ok(()) => {
+                            self.editor_notices
+                                .push("mcpe editor closed (saved)".into());
+                            self.clear();
+                            true
+                        }
+                        Err(()) => {
+                            e.back_confirm_open = false;
+                            false
+                        }
+                    };
+                }
+                if contains(BTN_CONFIRM_DISCARD, p) {
+                    // Back: discard the edits and leave.
+                    self.settings = e.original.clone();
+                    e.back_confirm_open = false;
+                    self.editor_notices
+                        .push("mcpe editor closed (discarded)".into());
+                    self.clear();
+                    return true;
+                }
+            }
+            self.editor_drag(e, id, p, ended);
+            return false;
+        }
+        if e.key_picker {
+            if started {
+                self.editor_key_picker_tap(e, p);
+            }
+            self.editor_drag(e, id, p, ended);
+            return false;
+        }
+        if started && p[1] < TOOLBAR_BOTTOM {
+            if contains(BTN_DONE, p) {
+                if self.editor_save_current(e).is_ok() {
+                    self.editor_notices
+                        .push("mcpe editor closed (saved)".into());
+                    self.clear();
+                    return true;
+                }
+                return false;
+            }
+            if contains(BTN_CANCEL, p) {
+                self.settings = e.original.clone();
+                self.editor_notices
+                    .push("mcpe editor closed (discarded)".into());
+                self.clear();
+                return true;
+            }
+            if contains(BTN_SAVE, p) {
+                e.save_dialog_open = true;
+                e.editing_save_name = false;
+                e.presets = self.editor_scan_presets();
+                return false;
+            }
+            if contains(BTN_RESET, p) {
+                self.editor_checkpoint(e);
+                let def = Settings::default();
+                let mode = self.settings.mode.index();
+                self.settings.layouts[mode] = def.layouts[mode];
+                self.editor_clamp_selection(e);
+                return false;
+            }
+            if contains(BTN_UNDO, p) {
+                self.editor_undo(e);
+                return false;
+            }
+            if contains(BTN_REDO, p) {
+                self.editor_redo(e);
+                return false;
+            }
+            if contains(BTN_PALETTE, p) {
+                e.palette = !e.palette;
+                e.selected = None;
+                e.selected_custom = None;
+                e.key_picker = false;
+                e.option = None;
+                e.drag = None;
+                return false;
+            }
+            if contains(BTN_GHOSTS, p) {
+                e.show_hidden = !e.show_hidden;
+                return false;
+            }
+            return false;
+        }
+        if e.palette {
+            if started {
+                for (index, control) in Control::ALL.into_iter().enumerate() {
+                    if contains(palette_rect(index), p) {
+                        self.editor_checkpoint(e);
+                        let show = !self.visible(control);
+                        self.settings.button_visibility[index] = if show { 1 } else { 2 };
+                        return false;
+                    }
+                }
+                if contains(BTN_CREATE, p)
+                    && self.settings.custom_buttons.len() < MOST_CUSTOM_BUTTONS
+                {
+                    self.editor_checkpoint(e);
+                    let index = self.settings.custom_buttons.len();
+                    self.settings
+                        .custom_buttons
+                        .push(super::CustomButton::new("key.keyboard.unknown".into(), index));
+                    e.selected = None;
+                    e.selected_custom = Some(index);
+                    e.key_picker = true;
+                    e.raw_keys = false;
+                    e.key_page = 0;
+                    e.palette = false;
+                    e.option = None;
+                    e.apply_all = false;
+                    e.drag = None;
+                }
+            }
+            return false;
+        }
+        if started {
+            if let Some(selected) = e.selected {
+                if contains(BTN_REMOVE, p) {
+                    self.editor_checkpoint(e);
+                    self.settings.button_visibility[selected as usize] = 2;
+                    e.selected = None;
+                    e.drag = None;
+                    return false;
+                }
+                if contains(BTN_APPLY_ALL, p) && e.option.is_some() {
+                    e.apply_all = !e.apply_all;
+                    return false;
+                }
+                if contains(BTN_SIZE, p) {
+                    e.option = Some(0);
+                    return false;
+                }
+                if contains(BTN_OPACITY, p) {
+                    e.option = Some(1);
+                    return false;
+                }
+                if contains(SLIDER, p) && e.option.is_some() {
+                    self.editor_checkpoint(e);
+                    e.drag = Some((
+                        id,
+                        EditorDragKind::Slider {
+                            option: e.option.unwrap_or(0),
+                        },
+                    ));
+                    self.editor_drag(e, id, p, ended);
+                    return false;
+                }
+                let aspect = self.aspect();
+                if contains(self.editor_resize_handle(selected, aspect), p) {
+                    self.editor_checkpoint(e);
+                    let center = self.placement(selected).center;
+                    e.drag = Some((id, EditorDragKind::Resize { center }));
+                    return false;
+                }
+            }
+            if let Some(idx) = e.selected_custom {
+                if contains(BTN_ACTION, p) {
+                    e.key_picker = true;
+                    e.raw_keys = false;
+                    e.key_page = 0;
+                    e.drag = None;
+                    return false;
+                }
+                if contains(BTN_REMOVE, p) {
+                    self.editor_checkpoint(e);
+                    if idx < self.settings.custom_buttons.len() {
+                        self.settings.custom_buttons.remove(idx);
+                    }
+                    e.selected_custom = None;
+                    e.drag = None;
+                    return false;
+                }
+                if contains(BTN_SIZE, p) {
+                    e.option = Some(0);
+                    return false;
+                }
+                if contains(BTN_OPACITY, p) {
+                    e.option = Some(1);
+                    return false;
+                }
+                if contains(SLIDER, p) && e.option.is_some() {
+                    self.editor_checkpoint(e);
+                    e.drag = Some((
+                        id,
+                        EditorDragKind::Slider {
+                            option: e.option.unwrap_or(0),
+                        },
+                    ));
+                    self.editor_drag(e, id, p, ended);
+                    return false;
+                }
+            }
+            // Canvas: select a built-in control first, then a custom button.
+            let aspect = self.aspect();
+            if let Some(c) = Control::ALL
+                .into_iter()
+                .rev()
+                .find(|c| self.visible(*c) && contains(self.placement(*c).rect(aspect), p))
+            {
+                e.selected = Some(c);
+                e.selected_custom = None;
+                e.option = None;
+                e.apply_all = false;
+                let center = self.placement(c).center;
+                self.editor_checkpoint(e);
+                e.drag = Some((
+                    id,
+                    EditorDragKind::Move {
+                        offset: [p[0] - center[0], p[1] - center[1]],
+                    },
+                ));
+                self.editor_drag(e, id, p, ended);
+                return false;
+            }
+            if let Some(index) = self.editor_custom_at(p) {
+                e.selected = None;
+                e.selected_custom = Some(index);
+                e.option = None;
+                e.apply_all = false;
+                let center = self.custom_placement(index).center;
+                self.editor_checkpoint(e);
+                e.drag = Some((
+                    id,
+                    EditorDragKind::Move {
+                        offset: [p[0] - center[0], p[1] - center[1]],
+                    },
+                ));
+                self.editor_drag(e, id, p, ended);
+                return false;
+            }
+            e.selected = None;
+            e.selected_custom = None;
+            e.option = None;
+            e.drag = None;
+        }
+        self.editor_drag(e, id, p, ended);
+        false
+    }
+
+    fn editor_drag(&mut self, e: &mut Editor, id: u64, p: [f32; 2], ended: bool) {
+        let Some((owner, drag)) = e.drag else {
+            return;
+        };
+        if owner != id {
+            return;
+        }
+        let aspect = self.aspect();
+        let mode_idx = self.settings.mode.index();
+        match drag {
+            EditorDragKind::Move { offset } => {
+                let mut center = [p[0] - offset[0], p[1] - offset[1]];
+                if self.settings.left_handed {
+                    center[0] = 1.0 - center[0];
+                }
+                if let Some(selected) = e.selected {
+                    let slot = self.settings.slot(selected);
+                    let scale = self.settings.button_scale;
+                    let place = &mut self.settings.layouts[mode_idx][slot];
+                    let size = (place.size * scale).min(aspect).min(1.0);
+                    place.center = [
+                        center[0].clamp(size / aspect / 2.0, 1.0 - size / aspect / 2.0),
+                        center[1].clamp(size / 2.0, 1.0 - size / 2.0),
+                    ];
+                } else if let Some(idx) = e.selected_custom {
+                    let scale = self.settings.button_scale;
+                    if let Some(btn) = self.settings.custom_buttons.get_mut(idx) {
+                        let place = &mut btn.layouts[mode_idx];
+                        let size = (place.size * scale).min(aspect).min(1.0);
+                        place.center = [
+                            center[0].clamp(size / aspect / 2.0, 1.0 - size / aspect / 2.0),
+                            center[1].clamp(size / 2.0, 1.0 - size / 2.0),
+                        ];
+                    }
+                }
+            }
+            EditorDragKind::Resize { center } => {
+                let half_w = ((p[0] - center[0]).abs() * aspect).clamp(0.0, 0.45);
+                let half_h = (p[1] - center[1]).abs().clamp(0.0, 0.45);
+                let size = (2.0 * half_w.max(half_h)).clamp(0.045, 0.45);
+                if let Some(selected) = e.selected {
+                    let slot = self.settings.slot(selected);
+                    self.settings.layouts[mode_idx][slot].size = size;
+                }
+            }
+            EditorDragKind::Slider { option } => {
+                let value = ((p[0] - SLIDER[0]) / SLIDER[2]).clamp(0.0, 1.0);
+                if let Some(selected) = e.selected {
+                    let slot = self.settings.slot(selected);
+                    if option == 0 {
+                        if e.apply_all {
+                            for place in self.settings.layouts[mode_idx].iter_mut() {
+                                place.size = 0.045 + value * 0.405;
+                            }
+                        } else {
+                            self.settings.layouts[mode_idx][slot].size = 0.045 + value * 0.405;
+                        }
+                    } else if e.apply_all {
+                        for place in self.settings.layouts[mode_idx].iter_mut() {
+                            place.opacity = value;
+                        }
+                    } else {
+                        self.settings.layouts[mode_idx][slot].opacity = value;
+                    }
+                } else if let Some(idx) = e.selected_custom
+                    && let Some(btn) = self.settings.custom_buttons.get_mut(idx)
+                {
+                    let place = &mut btn.layouts[mode_idx];
+                    if option == 0 {
+                        place.size = 0.045 + value * 0.405;
+                    } else {
+                        place.opacity = value;
+                    }
+                }
+            }
+        }
+        if ended {
+            e.drag = None;
+        }
+    }
+
+    fn editor_custom_at(&self, p: [f32; 2]) -> Option<usize> {
+        let aspect = self.aspect();
+        (0..self.settings.custom_buttons.len())
+            .rev()
+            .find(|&i| contains(self.custom_placement(i).rect(aspect), p))
+    }
+
+    fn editor_resize_handle(&self, c: Control, aspect: f32) -> [f32; 4] {
+        let r = self.placement(c).rect(aspect);
+        let side = (r[3] * 0.55).clamp(0.05, 0.09);
+        [
+            r[0] + r[2] - side / aspect,
+            r[1] + r[3] - side,
+            side / aspect,
+            side,
+        ]
+    }
+
+    fn editor_clamp_selection(&self, e: &mut Editor) {
+        if e.selected_custom
+            .is_some_and(|idx| idx >= self.settings.custom_buttons.len())
+        {
+            e.selected_custom = None;
+            e.drag = None;
+        }
+    }
+
+    /// Push the pre-change layout for Undo (40 deep), dropping a snapshot that
+    /// equals the newest one so a bare selection tap does not add dead steps.
+    fn editor_checkpoint(&mut self, e: &mut Editor) {
+        if e.undo_stack.last() == Some(&self.settings) {
+            e.redo_stack.clear();
+            return;
+        }
+        if e.undo_stack.len() >= UNDO_DEPTH {
+            e.undo_stack.remove(0);
+        }
+        e.undo_stack.push(self.settings.clone());
+        e.redo_stack.clear();
+        e.error = None;
+    }
+
+    fn editor_undo(&mut self, e: &mut Editor) {
+        loop {
+            let Some(prev) = e.undo_stack.pop() else {
+                return;
+            };
+            if prev == self.settings {
+                continue;
+            }
+            if e.redo_stack.len() >= UNDO_DEPTH {
+                e.redo_stack.remove(0);
+            }
+            e.redo_stack.push(self.settings.clone());
+            self.settings = prev;
+            self.editor_clamp_selection(e);
+            e.error = None;
+            return;
+        }
+    }
+
+    fn editor_redo(&mut self, e: &mut Editor) {
+        loop {
+            let Some(next) = e.redo_stack.pop() else {
+                return;
+            };
+            if next == self.settings {
+                continue;
+            }
+            if e.undo_stack.len() >= UNDO_DEPTH {
+                e.undo_stack.remove(0);
+            }
+            e.undo_stack.push(self.settings.clone());
+            self.settings = next;
+            self.editor_clamp_selection(e);
+            e.error = None;
+            return;
+        }
+    }
+
+    fn editor_key_picker_tap(&mut self, e: &mut Editor, p: [f32; 2]) {
+        if contains(BTN_TAB_ACTION, p) {
+            e.raw_keys = false;
+            e.key_page = 0;
+            return;
+        }
+        if contains(BTN_TAB_KEYS, p) {
+            e.raw_keys = true;
+            e.key_page = 0;
+            return;
+        }
+        if contains(BTN_PREV, p) {
+            e.key_page = e.key_page.saturating_sub(1);
+            return;
+        }
+        if contains(BTN_PICKER_BACK, p) {
+            e.key_picker = false;
+            return;
+        }
+        let choices = editor_choices(e.raw_keys);
+        let pages = choices.len().div_ceil(8).max(1);
+        if contains(BTN_NEXT, p) {
+            e.key_page = (e.key_page + 1).min(pages - 1);
+            return;
+        }
+        for (i, (token, _)) in choices
+            .into_iter()
+            .skip(e.key_page * 8)
+            .take(8)
+            .enumerate()
+        {
+            if contains(key_rect(i), p) {
+                self.editor_capture_in(e, &token);
+                e.key_picker = false;
+                break;
+            }
+        }
+    }
+
+    fn editor_capture_in(&mut self, e: &mut Editor, token: &str) -> bool {
+        let Some(index) = e.selected_custom else {
+            return false;
+        };
+        if !super::CustomButton::valid_token(token) {
+            return false;
+        }
+        self.editor_checkpoint(e);
+        if let Some(btn) = self.settings.custom_buttons.get_mut(index) {
+            btn.key = token.to_owned();
+        }
+        e.key_picker = false;
+        e.status_msg = Some(format!("Captured key '{}'.", friendly_token_name(token)));
+        true
+    }
+
+    fn editor_save_dialog(&mut self, e: &mut Editor, p: [f32; 2], started: bool) -> bool {
+        if !started {
+            return false;
+        }
+        if contains(BTN_NAME_FIELD, p) {
+            e.editing_save_name = true;
+            return false;
+        }
+        if contains(BTN_DIALOG_BACK, p) {
+            e.save_dialog_open = false;
+            e.editing_save_name = false;
+            return false;
+        }
+        if contains(BTN_SAVE_DONE, p) {
+            e.editing_save_name = false;
+            if self.editor_save_current(e).is_ok() {
+                e.save_dialog_open = false;
+                self.editor_notices
+                    .push("mcpe editor closed (saved)".into());
+                self.clear();
+                return true;
+            }
+            return false;
+        }
+        if contains(BTN_SAVE_AS, p) {
+            e.editing_save_name = false;
+            let slug = preset_slug(&e.save_name_input);
+            if self.editor_save_preset(e, &slug) {
+                e.save_dialog_open = false;
+                self.editor_notices
+                    .push("mcpe editor closed (saved)".into());
+                self.clear();
+                return true;
+            }
+            return false;
+        }
+        let presets = e.presets.clone();
+        for (i, (slug, _)) in presets.iter().take(PRESETS_SHOWN).enumerate() {
+            if contains(preset_rect(i), p) {
+                self.editor_load_preset(e, slug);
+                return false;
+            }
+        }
+        false
+    }
+
+    fn editor_save_preset(&mut self, e: &mut Editor, slug: &str) -> bool {
+        let path = self.editor_presets_dir().join(format!("{slug}.json"));
+        match self.settings.save(&path) {
+            Ok(()) => {
+                // Mirror Starling's Save-As: the new preset also becomes the
+                // current layout (written as horizon-touch.json).
+                if let Err(error) = self.settings.save(&self.editor_path()) {
+                    e.error = Some(error.to_string());
+                    return false;
+                }
+                e.preset_current = slug.to_owned();
+                e.save_name_input.clear();
+                self.editor_notices
+                    .push(format!("mcpe editor preset saved {slug}"));
+                true
+            }
+            Err(error) => {
+                e.error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    fn editor_load_preset(&mut self, e: &mut Editor, slug: &str) {
+        let path = self.editor_presets_dir().join(format!("{slug}.json"));
+        if !path.is_file() {
+            return;
+        }
+        self.editor_checkpoint(e);
+        self.settings = Settings::load(&path);
+        self.editor_clamp_selection(e);
+        e.preset_current = slug.to_owned();
+        if let Err(error) = self.settings.save(&self.editor_path()) {
+            e.error = Some(error.to_string());
+        }
+        e.status_msg = Some(format!("Loaded preset '{slug}'."));
+        e.save_dialog_open = false;
+        e.editing_save_name = false;
+        self.editor_notices
+            .push(format!("mcpe editor preset loaded {slug}"));
+    }
+
+    fn editor_save_current(&mut self, e: &mut Editor) -> Result<(), ()> {
+        match self.settings.save(&self.editor_path()) {
+            Ok(()) => {
+                self.editor_notices.push("mcpe editor saved".into());
+                Ok(())
+            }
+            Err(error) => {
+                e.error = Some(error.to_string());
+                Err(())
+            }
+        }
+    }
+
+    fn editor_path(&self) -> PathBuf {
+        self.settings_path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("horizon-touch.json"))
+    }
+
+    fn editor_presets_dir(&self) -> PathBuf {
+        self.editor_path()
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    /// Presets live beside `horizon-touch.json` as `<slug>.json` (Starling's
+    /// `controls/<style>/<slug>.json`): any JSON there with touch-layout keys,
+    /// newest names sorted and capped at [`PRESETS_SHOWN`].
+    fn editor_scan_presets(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(self.editor_presets_dir()) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                    continue;
+                }
+                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if stem == "horizon-touch" {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+                    continue;
+                };
+                if value.get("layouts").is_none()
+                    && value.get("button_visibility").is_none()
+                    && value.get("custom_buttons").is_none()
+                {
+                    continue;
+                }
+                out.push((stem.to_owned(), stem.to_owned()));
+            }
+        }
+        out.sort();
+        out.truncate(PRESETS_SHOWN);
+        out
+    }
+
+    /// Draws the editor in place of the normal controls (called by
+    /// `TouchControls::draw` while `editor` is open): ghosts for hidden
+    /// controls, the controls and custom buttons, the toolbar, property
+    /// panels, palette, key picker, save dialog and Back confirmation, all with
+    /// the HUD's button sprite and glyph font (`super::draw::button`).
+    pub(super) fn draw_editor(&self, b: &mut HudBatch, a: &HudAtlas) {
+        let Some(e) = self.editor.as_ref() else {
+            return;
+        };
+        let (w, h) = (b.width, b.height);
+        b.fill(a, 0.0, 0.0, w, h, rgba(0, 0, 0, 96));
+        let aspect = self.aspect();
+        let editing =
+            !e.palette && !e.key_picker && !e.save_dialog_open && !e.back_confirm_open;
+        if e.show_hidden && editing {
+            for control in Control::ALL {
+                if self.visible(control) {
+                    continue;
+                }
+                let p = self.placement(control);
+                let bounds = super::draw::square(b, p.center, p.size);
+                super::draw::button(b, a, bounds, control.name(), false, rgba(255, 255, 255, 70));
+            }
+        }
+        for control in Control::ALL {
+            if !self.visible(control) {
+                continue;
+            }
+            let p = self.placement(control);
+            let bounds = super::draw::square(b, p.center, p.size);
+            let color = if e.selected == Some(control) {
+                rgba(100, 210, 90, 255)
+            } else {
+                rgba(255, 255, 255, 225)
+            };
+            super::draw::button(b, a, bounds, control.name(), false, color);
+            if e.selected == Some(control) && editing {
+                let [x, y, rw, rh] = self.editor_resize_handle(control, aspect);
+                b.fill(a, x * w, y * h, rw * w, rh * h, rgba(100, 210, 90, 255));
+            }
+        }
+        for (i, btn) in self.settings.custom_buttons.iter().enumerate() {
+            let p = self.custom_placement(i);
+            let bounds = super::draw::square(b, p.center, p.size);
+            let color = if e.selected_custom == Some(i) {
+                rgba(100, 210, 90, 255)
+            } else {
+                rgba(255, 255, 255, 225)
+            };
+            super::draw::button(b, a, bounds, &btn.label(), false, color);
+        }
+        if !e.key_picker && !e.save_dialog_open && !e.back_confirm_open {
+            plate(b, a, BTN_DONE, "Done", false);
+            plate(b, a, BTN_CANCEL, "Cancel", false);
+            plate(b, a, BTN_SAVE, "Save...", false);
+            plate(b, a, BTN_RESET, "Reset", false);
+            plate(b, a, BTN_UNDO, "Undo", false);
+            plate(b, a, BTN_REDO, "Redo", false);
+            plate(b, a, BTN_PALETTE, "Add buttons...", e.palette);
+            plate(
+                b,
+                a,
+                BTN_GHOSTS,
+                if e.show_hidden {
+                    "Ghosts: On"
+                } else {
+                    "Ghosts: Off"
+                },
+                e.show_hidden,
+            );
+        }
+        if editing && !e.palette {
+            if let Some(selected) = e.selected {
+                let p = self.placement(selected);
+                plate(
+                    b,
+                    a,
+                    BTN_APPLY_ALL,
+                    if e.apply_all {
+                        "Apply to all: On"
+                    } else {
+                        "Apply to all: Off"
+                    },
+                    e.apply_all,
+                );
+                plate(b, a, BTN_SIZE, "Size", e.option == Some(0));
+                plate(b, a, BTN_OPACITY, "Opacity", e.option == Some(1));
+                plate(b, a, BTN_REMOVE, "Remove button", false);
+                if let Some(option) = e.option {
+                    let value = if option == 0 {
+                        ((p.size - 0.045) / 0.405).clamp(0.0, 1.0)
+                    } else {
+                        p.opacity
+                    };
+                    slider(b, a, value);
+                    let percent = if option == 0 { p.size } else { p.opacity } * 100.0;
+                    b.text(
+                        a,
+                        &format!("{} {:.0}%", selected.name(), percent),
+                        0.325 * w,
+                        0.655 * h,
+                        rgba(245, 245, 245, 255),
+                        true,
+                    );
+                }
+            } else if let Some(i) = e.selected_custom
+                && let Some(btn) = self.settings.custom_buttons.get(i)
+            {
+                let p = btn.layouts[self.settings.mode.index()];
+                plate(b, a, BTN_ACTION, &format!("Action: {}", btn.label()), false);
+                plate(b, a, BTN_SIZE, "Size", e.option == Some(0));
+                plate(b, a, BTN_OPACITY, "Opacity", e.option == Some(1));
+                plate(b, a, BTN_REMOVE, "Remove button", false);
+                if let Some(option) = e.option {
+                    let value = if option == 0 {
+                        ((p.size - 0.045) / 0.405).clamp(0.0, 1.0)
+                    } else {
+                        p.opacity
+                    };
+                    slider(b, a, value);
+                    let percent = if option == 0 { p.size } else { p.opacity } * 100.0;
+                    b.text(
+                        a,
+                        &format!(
+                            "{} {:.0}%",
+                            if option == 0 { "Size" } else { "Opacity" },
+                            percent
+                        ),
+                        0.325 * w,
+                        0.655 * h,
+                        rgba(245, 245, 245, 255),
+                        true,
+                    );
+                }
+            }
+        }
+        if e.palette {
+            panel(b, a, PALETTE_PANEL);
+            for (index, control) in Control::ALL.into_iter().enumerate() {
+                let shown = self.visible(control);
+                plate(
+                    b,
+                    a,
+                    palette_rect(index),
+                    &format!("{} {}", if shown { "[-]" } else { "[+]" }, control.name()),
+                    shown,
+                );
+            }
+            plate(b, a, BTN_CREATE, "Create button...", false);
+        }
+        if e.key_picker {
+            panel(b, a, PICKER_PANEL);
+            plate(b, a, BTN_TAB_ACTION, "Game action", !e.raw_keys);
+            plate(b, a, BTN_TAB_KEYS, "Keyboard key", e.raw_keys);
+            for (i, (_, label)) in editor_choices(e.raw_keys)
+                .iter()
+                .skip(e.key_page * 8)
+                .take(8)
+                .enumerate()
+            {
+                plate(b, a, key_rect(i), label, false);
+            }
+            plate(b, a, BTN_PREV, "Previous", false);
+            plate(b, a, BTN_PICKER_BACK, "Back", false);
+            plate(b, a, BTN_NEXT, "Next", false);
+        }
+        if e.save_dialog_open {
+            panel(b, a, SAVE_PANEL);
+            b.text(
+                a,
+                &format!("Save touch layout - {}", e.preset_current),
+                0.2 * w,
+                0.2 * h,
+                rgba(245, 245, 245, 255),
+                true,
+            );
+            let name = if e.save_name_input.is_empty() {
+                "<tap to name a preset>"
+            } else {
+                e.save_name_input.as_str()
+            };
+            plate(
+                b,
+                a,
+                BTN_NAME_FIELD,
+                &format!("Name: {name}"),
+                e.editing_save_name,
+            );
+            plate(b, a, BTN_SAVE_AS, "Save as preset", false);
+            plate(b, a, BTN_SAVE_DONE, "Save & Done", false);
+            for (i, (slug, _)) in e.presets.iter().enumerate().take(PRESETS_SHOWN) {
+                plate(b, a, preset_rect(i), &format!("Load: {slug}"), false);
+            }
+            if e.presets.is_empty() {
+                b.text(
+                    a,
+                    "No saved presets yet",
+                    0.22 * w,
+                    0.48 * h,
+                    rgba(200, 200, 200, 255),
+                    false,
+                );
+            }
+            plate(b, a, BTN_DIALOG_BACK, "Back", false);
+        }
+        if e.back_confirm_open {
+            panel(b, a, CONFIRM_PANEL);
+            b.text(
+                a,
+                "Unsaved changes",
+                0.29 * w,
+                0.34 * h,
+                rgba(245, 245, 245, 255),
+                true,
+            );
+            plate(b, a, BTN_CONFIRM_SAVE, "Save", false);
+            plate(b, a, BTN_CONFIRM_DISCARD, "Back", false);
+        }
+        if let Some(error) = &e.error {
+            b.text(
+                a,
+                &format!("Save failed: {error}"),
+                0.3 * w,
+                0.955 * h,
+                rgba(255, 120, 120, 255),
+                true,
+            );
+        } else if let Some(status) = &e.status_msg {
+            b.text(
+                a,
+                status,
+                0.3 * w,
+                0.955 * h,
+                rgba(180, 240, 180, 255),
+                true,
+            );
+        }
+    }
+}
+
+fn palette_rect(index: usize) -> [f32; 4] {
+    [
+        0.22 + (index % 2) as f32 * 0.29,
+        0.25 + (index / 2) as f32 * 0.082,
+        0.27,
+        0.072,
+    ]
+}
+
+fn key_rect(i: usize) -> [f32; 4] {
+    [0.15, 0.25 + i as f32 * 0.072, 0.7, 0.06]
+}
+
+fn preset_rect(i: usize) -> [f32; 4] {
+    [0.2, 0.47 + i as f32 * 0.058, 0.6, 0.05]
+}
+
+fn plate(b: &mut HudBatch, a: &HudAtlas, [x, y, w, h]: [f32; 4], label: &str, on: bool) {
+    let (bw, bh) = (b.width, b.height);
+    let color = if on {
+        rgba(100, 210, 90, 255)
+    } else {
+        rgba(245, 245, 245, 255)
+    };
+    super::draw::button(b, a, [x * bw, y * bh, w * bw, h * bh], label, false, color);
+}
+
+fn panel(b: &mut HudBatch, a: &HudAtlas, [x, y, w, h]: [f32; 4]) {
+    let (bw, bh) = (b.width, b.height);
+    b.fill(a, x * bw, y * bh, w * bw, h * bh, rgba(15, 15, 15, 235));
+}
+
+fn slider(b: &mut HudBatch, a: &HudAtlas, value: f32) {
+    let (w, h) = (b.width, b.height);
+    let [x, y, sw, sh] = SLIDER;
+    let value = value.clamp(0.0, 1.0);
+    let cy = (y + sh * 0.5) * h;
+    b.fill(a, x * w, cy - 2.0, sw * w, 4.0, rgba(30, 30, 30, 230));
+    b.fill(a, x * w, cy - 1.0, sw * w * value, 2.0, rgba(100, 210, 90, 255));
+    b.fill(
+        a,
+        (x + sw * value) * w - 4.0,
+        cy - sh * 0.5 * h - 2.0,
+        8.0,
+        sh * h + 4.0,
+        rgba(245, 245, 245, 255),
+    );
+}
+
+fn preset_slug(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if (ch == ' ' || ch == '-' || ch == '_')
+            && !out.is_empty()
+            && !out.ends_with('-')
+        {
+            out.push('-');
+        }
+    }
+    let mut slug: String = out.trim_matches('-').chars().take(NAME_MAX).collect();
+    if slug.is_empty() {
+        slug = "preset".into();
+    }
+    if slug == "horizon-touch" {
+        slug.push_str("-preset");
+    }
+    slug
+}
+
+/// The key picker's entries: game action tokens (`action:<mapping>`, Starling's
+/// `custom::choices(false)`) or keyboard key tokens (Starling's `choices(true)`,
+/// filtered to Horizon's key table so only valid `key.keyboard.*` tokens show).
+fn editor_choices(raw_keys: bool) -> Vec<(String, String)> {
+    if raw_keys {
+        KEYBOARD_TOKENS
+            .iter()
+            .filter(|name| crate::keybinds::key_code(name).is_some())
+            .map(|name| ((*name).to_owned(), friendly_token_name(name)))
+            .collect()
+    } else {
+        crate::keybinds::all_mappings()
+            .filter(|m| m.1 != "key.keyboard.unknown")
+            .map(|(name, _, _)| {
+                let token = format!("action:{name}");
+                let label = friendly_token_name(&token);
+                (token, label)
+            })
+            .collect()
+    }
+}
+
+fn friendly_token_name(token: &str) -> String {
+    match token {
+        "" | "key.keyboard.unknown" => "Unassigned".into(),
+        _ => {
+            if let Some(name) = token.strip_prefix("action:") {
+                let tr = crate::text::Text::translate(name, &[]).plain();
+                if tr == name || tr.starts_with("key.") {
+                    match name {
+                        "key.attack" => "Attack / Mine".into(),
+                        "key.use" => "Use / Place".into(),
+                        "key.forward" => "Walk Forward".into(),
+                        "key.left" => "Strafe Left".into(),
+                        "key.back" => "Walk Back".into(),
+                        "key.right" => "Strafe Right".into(),
+                        "key.jump" => "Jump".into(),
+                        "key.sneak" => "Sneak".into(),
+                        "key.sprint" => "Sprint".into(),
+                        "key.drop" => "Drop Item".into(),
+                        "key.inventory" => "Inventory".into(),
+                        "key.chat" => "Open Chat".into(),
+                        "key.playerlist" => "Player List".into(),
+                        "key.pickItem" => "Pick Block".into(),
+                        "key.command" => "Command /".into(),
+                        "key.toggleGui" => "Hide HUD (F1)".into(),
+                        "key.screenshot" => "Screenshot (F2)".into(),
+                        "key.togglePerspective" => "Perspective (F5)".into(),
+                        "key.swapOffhand" => "Swap Hands (F)".into(),
+                        "key.advancements" => "Advancements (L)".into(),
+                        "key.debug.overlay" => "Debug Info (F3)".into(),
+                        other => other.trim_start_matches("key.").into(),
+                    }
+                } else {
+                    tr
+                }
+            } else {
+                token.trim_start_matches("key.keyboard.").to_uppercase()
+            }
+        }
+    }
+}
+
+/// Keyboard tokens offered on the picker's keyboard page (only names present in
+/// Horizon's key table are shown).
+const KEYBOARD_TOKENS: &[&str] = &[
+    "key.keyboard.a",
+    "key.keyboard.b",
+    "key.keyboard.c",
+    "key.keyboard.d",
+    "key.keyboard.e",
+    "key.keyboard.f",
+    "key.keyboard.g",
+    "key.keyboard.h",
+    "key.keyboard.i",
+    "key.keyboard.j",
+    "key.keyboard.k",
+    "key.keyboard.l",
+    "key.keyboard.m",
+    "key.keyboard.n",
+    "key.keyboard.o",
+    "key.keyboard.p",
+    "key.keyboard.q",
+    "key.keyboard.r",
+    "key.keyboard.s",
+    "key.keyboard.t",
+    "key.keyboard.u",
+    "key.keyboard.v",
+    "key.keyboard.w",
+    "key.keyboard.x",
+    "key.keyboard.y",
+    "key.keyboard.z",
+    "key.keyboard.0",
+    "key.keyboard.1",
+    "key.keyboard.2",
+    "key.keyboard.3",
+    "key.keyboard.4",
+    "key.keyboard.5",
+    "key.keyboard.6",
+    "key.keyboard.7",
+    "key.keyboard.8",
+    "key.keyboard.9",
+    "key.keyboard.space",
+    "key.keyboard.enter",
+    "key.keyboard.escape",
+    "key.keyboard.backspace",
+    "key.keyboard.tab",
+    "key.keyboard.minus",
+    "key.keyboard.equal",
+    "key.keyboard.left.bracket",
+    "key.keyboard.right.bracket",
+    "key.keyboard.backslash",
+    "key.keyboard.semicolon",
+    "key.keyboard.apostrophe",
+    "key.keyboard.grave.accent",
+    "key.keyboard.comma",
+    "key.keyboard.period",
+    "key.keyboard.slash",
+    "key.keyboard.caps.lock",
+    "key.keyboard.left.shift",
+    "key.keyboard.right.shift",
+    "key.keyboard.left.control",
+    "key.keyboard.right.control",
+    "key.keyboard.left.alt",
+    "key.keyboard.right.alt",
+    "key.keyboard.up",
+    "key.keyboard.down",
+    "key.keyboard.left",
+    "key.keyboard.right",
+    "key.keyboard.home",
+    "key.keyboard.end",
+    "key.keyboard.page.up",
+    "key.keyboard.page.down",
+    "key.keyboard.insert",
+    "key.keyboard.delete",
+    "key.keyboard.f1",
+    "key.keyboard.f2",
+    "key.keyboard.f3",
+    "key.keyboard.f4",
+    "key.keyboard.f5",
+    "key.keyboard.f6",
+    "key.keyboard.f7",
+    "key.keyboard.f8",
+    "key.keyboard.f9",
+    "key.keyboard.f10",
+    "key.keyboard.f11",
+    "key.keyboard.f12",
+];
+'''
+editor_path = CRATES / "horizon-client-render" / "src" / "touch" / "editor.rs"
+if editor_path.is_file() and editor_path.read_text(encoding="utf-8") == EDITOR_RS:
+    print(f"patch: {editor_path.relative_to(ROOT)}: already present")
+else:
+    editor_path.write_text(EDITOR_RS, encoding="utf-8")
+    print(f"patch: {editor_path.relative_to(ROOT)}: written")
+
+# 14a. touch.rs: module/export, editor fields, update()/poll_state()/clear()
+# hooks.
+touch_rs = CRATES / "horizon-client-render" / "src" / "touch.rs"
+replace_once(
+    touch_rs,
+    "pub mod aim;\nmod custom;\nmod draw;\npub mod layout;\n",
+    "pub mod aim;\nmod custom;\nmod draw;\nmod editor;\npub mod layout;\n",
+    "mod editor;",
+)
+replace_once(
+    touch_rs,
+    "pub use custom::CustomButton;\n",
+    "pub use custom::CustomButton;\npub use editor::{Editor, EditorDragKind};\n",
+    "pub use editor::{Editor, EditorDragKind};",
+)
+replace_once(
+    touch_rs,
+    "    last_marker: Option<([f32; 2], Instant)>,\n"
+    "    last_sneak_tap: Option<Instant>,\n"
+    "    sprint_latched: bool,\n"
+    "    aspect: f32,\n"
+    "}\n",
+    "    last_marker: Option<([f32; 2], Instant)>,\n"
+    "    last_sneak_tap: Option<Instant>,\n"
+    "    sprint_latched: bool,\n"
+    "    /// Zeryth C5: the in-engine MCPE layout editor while it is open.\n"
+    "    pub editor: Option<Editor>,\n"
+    "    /// Zeryth C5: bootlog notices from the editor (drained by the game).\n"
+    "    editor_notices: Vec<String>,\n"
+    "    /// Zeryth C5: horizon-touch.json (Save/Save-As/presets use it and its dir).\n"
+    "    pub settings_path: Option<std::path::PathBuf>,\n"
+    "    aspect: f32,\n"
+    "}\n",
+    "pub editor: Option<Editor>,",
+)
+replace_once(
+    touch_rs,
+    "    pub fn update(&mut self, id: u64, point: [f32; 2], started: bool, ended: bool) -> [f32; 2] {\n"
+    "        if self.custom_update(id, point, started, ended) {\n",
+    "    pub fn update(&mut self, id: u64, point: [f32; 2], started: bool, ended: bool) -> [f32; 2] {\n"
+    "        // Zeryth C5: the layout editor owns every finger while open (drag,\n"
+    "        // resize, sliders, palette, key picker, save dialog) and never turns\n"
+    "        // the camera.\n"
+    "        if self.editor.is_some() {\n"
+    "            self.edit_touch(id, point, started, ended);\n"
+    "            return [0.0; 2];\n"
+    "        }\n"
+    "        if self.custom_update(id, point, started, ended) {\n",
+    "Zeryth C5: the layout editor owns every finger while open",
+)
+replace_once(
+    touch_rs,
+    "        self.perspective_requested = false;\n    }\n",
+    "        self.perspective_requested = false;\n"
+    "        // Zeryth C5: an interrupted gesture drops its drag; the editor and\n"
+    "        // its changes stay open (Starling's cancel_editor_gesture in clear).\n"
+    "        if let Some(editor) = &mut self.editor {\n"
+    "            editor.cancel_gesture();\n"
+    "        }\n"
+    "    }\n",
+    "editor.cancel_gesture();",
+)
+replace_once(
+    touch_rs,
+    "    pub fn poll_state(&mut self) -> PadState {\n"
+    "        let mut state = self.state().merge(&std::mem::take(&mut self.pending));\n",
+    "    pub fn poll_state(&mut self) -> PadState {\n"
+    "        // Zeryth C5: neutral while the layout editor is open (no movement,\n"
+    "        // look, holds or world taps reach the game).\n"
+    "        if self.editor.is_some() {\n"
+    "            self.aim = None;\n"
+    "            self.holding = false;\n"
+    "            self.holding_use = false;\n"
+    "            self.pending = PadState::default();\n"
+    "            self.tap_aim = None;\n"
+    "            self.pending_tap = None;\n"
+    "            return PadState::default();\n"
+    "        }\n"
+    "        let mut state = self.state().merge(&std::mem::take(&mut self.pending));\n",
+    "Zeryth C5: neutral while the layout editor is open",
+)
+
+# 14b. draw.rs: the editor draws its own chrome instead of the controls.
+draw_rs = CRATES / "horizon-client-render" / "src" / "touch" / "draw.rs"
+replace_once(
+    draw_rs,
+    "    pub fn draw(&self, b: &mut HudBatch, a: &HudAtlas) {\n"
+    "        // Zeryth C4: the launcher's overlay draws the controls over the game.\n"
+    "        if super::zeryth_controls() {\n"
+    "            return;\n"
+    "        }\n"
+    "        let state = self.state();\n",
+    "    pub fn draw(&self, b: &mut HudBatch, a: &HudAtlas) {\n"
+    "        // Zeryth C5: the in-engine MCPE layout editor draws its chrome and\n"
+    "        // control ghosts in place of the normal controls.\n"
+    "        if self.editor.is_some() {\n"
+    "            self.draw_editor(b, a);\n"
+    "            return;\n"
+    "        }\n"
+    "        // Zeryth C4: the launcher's overlay draws the controls over the game.\n"
+    "        if super::zeryth_controls() {\n"
+    "            return;\n"
+    "        }\n"
+    "        let state = self.state();\n",
+    "self.draw_editor(b, a);",
+)
+
+# 14c. game.rs: touch settings path for the editor's save/presets; editor touch
+# routing in the Touch arm; editor keyboard handling (Back/key capture/text).
+replace_once(
+    game_rs,
+    "            touch_controls: {\n"
+    "                let mut controls = horizon_client_render::touch::TouchControls::default();\n"
+    "                controls.settings = horizon_client_render::touch::Settings::load(\n"
+    "                    &Self::touch_settings_path(),\n"
+    "                );\n"
+    "                controls\n"
+    "            },\n",
+    "            touch_controls: {\n"
+    "                let mut controls = horizon_client_render::touch::TouchControls::default();\n"
+    "                controls.settings = horizon_client_render::touch::Settings::load(\n"
+    "                    &Self::touch_settings_path(),\n"
+    "                );\n"
+    "                // Zeryth C5: Save/Save-As/presets live beside horizon-touch.json.\n"
+    "                controls.settings_path = Some(Self::touch_settings_path());\n"
+    "                controls\n"
+    "            },\n",
+    "controls.settings_path = Some(Self::touch_settings_path());",
+)
+replace_once(
+    game_rs,
+    "            if self.zeryth_jni_touch.replace(false) || self.mcpe_touch_active() {\n"
+    "                let size = self\n",
+    "            // Zeryth C5: while the MCPE touch layout editor is open it owns\n"
+    "            // every finger: drag/resize/sliders/palette/key picker/save dialog\n"
+    "            // only, never hotbar taps or camera look (TouchControls::update\n"
+    "            // routes to the editor first and poll_state stays neutral).\n"
+    "            if self.touch_controls.editor_active() {\n"
+    "                let size = self\n"
+    "                    .window\n"
+    "                    .as_ref()\n"
+    "                    .map(|w| w.inner_size())\n"
+    "                    .unwrap_or_default();\n"
+    "                let (width, height) = (size.width.max(1), size.height.max(1));\n"
+    "                let point = [\n"
+    "                    touch.location.x as f32 / width as f32,\n"
+    "                    touch.location.y as f32 / height as f32,\n"
+    "                ];\n"
+    "                let started = touch.phase == winit::event::TouchPhase::Started;\n"
+    "                let ended = matches!(\n"
+    "                    touch.phase,\n"
+    "                    winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled\n"
+    "                );\n"
+    "                self.touch_controls.update(touch.id, point, started, ended);\n"
+    "                self.drain_editor_notices();\n"
+    "            } else if self.zeryth_jni_touch.replace(false) || self.mcpe_touch_active() {\n"
+    "                let size = self\n",
+    "self.touch_controls.update(touch.id, point, started, ended);",
+)
+replace_once(
+    game_rs,
+    "        // Fullscreen is a window shortcut, before screens consume keyboard input.\n",
+    "        // Zeryth C5: the MCPE layout editor owns the keyboard while open\n"
+    "        // (Starling's mobile_back_key): Back/Escape backs out of a sub-dialog\n"
+    "        // or asks to save unsaved changes; a pressed key is captured by the\n"
+    "        // custom-button key picker; Backspace and typed text edit the preset\n"
+    "        // name field (platform IME text arrives as Ime::Commit too).\n"
+    "        if self.touch_controls.editor_active()\n"
+    "            && let WindowEvent::KeyboardInput { event, .. } = &event\n"
+    "        {\n"
+    "            if event.state == ElementState::Pressed {\n"
+    "                self.last_input = Instant::now();\n"
+    "                let back = event.physical_key == PhysicalKey::Code(KeyCode::Escape)\n"
+    "                    || event.logical_key\n"
+    "                        == winit::keyboard::Key::Named(winit::keyboard::NamedKey::BrowserBack);\n"
+    "                if back && !event.repeat {\n"
+    "                    self.touch_controls.request_editor_back();\n"
+    "                } else {\n"
+    "                    let mut handled = false;\n"
+    "                    if let PhysicalKey::Code(key) = event.physical_key {\n"
+    "                        handled = self.touch_controls.capture_custom_key_code(key);\n"
+    "                        if !handled && key == KeyCode::Backspace {\n"
+    "                            self.touch_controls.editor_backspace();\n"
+    "                            handled = true;\n"
+    "                        }\n"
+    "                    }\n"
+    "                    if !handled && let Some(text) = event.text.as_deref() {\n"
+    "                        self.touch_controls.editor_type_text(text);\n"
+    "                    }\n"
+    "                }\n"
+    "                self.drain_editor_notices();\n"
+    "            }\n"
+    "            return;\n"
+    "        }\n"
+    "        // Fullscreen is a window shortcut, before screens consume keyboard input.\n",
+    "the MCPE layout editor owns the keyboard while open",
+)
+
+# 14d. hud.rs: draw the editor over the HUD and the pause menu while open.
+hud_rs = CLIENT / "src" / "game" / "interface" / "hud.rs"
+replace_once(
+    hud_rs,
+    "        // Zeryth C1: in-world MCPE touch controls over the world HUD.\n"
+    "        if self.mcpe_touch_active() && !self.ui.hide_gui {\n"
+    "            crate::android_main::mcpe_log_draw();\n"
+    "            self.touch_controls.draw(batch, &self.gui.atlas);\n"
+    "        }\n",
+    "        // Zeryth C1: in-world MCPE touch controls over the world HUD.\n"
+    "        if self.mcpe_touch_active() && !self.ui.hide_gui {\n"
+    "            crate::android_main::mcpe_log_draw();\n"
+    "            self.touch_controls.draw(batch, &self.gui.atlas);\n"
+    "        }\n"
+    "        // Zeryth C5: the in-engine MCPE layout editor draws over the HUD and\n"
+    "        // the pause menu while open (even with F1 hiding the HUD).\n"
+    "        if self.touch_controls.editor_active() {\n"
+    "            self.touch_controls.draw(batch, &self.gui.atlas);\n"
+    "        }\n",
+    "Zeryth C5: the in-engine MCPE layout editor draws over the HUD",
+)
+
+# 14e. window_handler.rs: H7 menu synthesis must not swallow editor touches.
+replace_once(
+    wh_rs,
+    "            self.zeryth_overlay_refresh();\n"
+    "            if !self.mcpe_touch_active() {\n"
+    "                for synthetic in crate::android_main::touch_events(&event) {\n",
+    "            self.zeryth_overlay_refresh();\n"
+    "            // Zeryth C5: the layout editor owns every touch while open (it\n"
+    "            // may be opened from the pause menu, where mcpe_touch_active()\n"
+    "            // is false), so H7 synthesis must not take them first.\n"
+    "            if !self.mcpe_touch_active() && !self.touch_controls.editor_active() {\n"
+    "                for synthetic in crate::android_main::touch_events(&event) {\n",
+    "if !self.mcpe_touch_active() && !self.touch_controls.editor_active() {",
+)
+
+# 14f. pad/mod.rs: editor entry helper, notice drain, hub flag consumption,
+# poll_pads branch, overlay-transition close.
+replace_once(
+    pad_rs,
+    "    pub(in crate::game) fn zeryth_marker_playing(&self) -> bool {\n",
+    "    /// Zeryth C5: the in-engine MCPE layout editor's entry points are\n"
+    "    /// available only on Android while the launcher's ZL2/ZL1 controls\n"
+    "    /// overlay is not active (in MCPE mode the engine owns touch).\n"
+    "    pub(in crate::game) fn touch_editor_visible(&self) -> bool {\n"
+    "        cfg!(target_os = \"android\") && !self.zeryth_overlay\n"
+    "    }\n\n"
+    "    /// Zeryth C5: bootlog the editor's milestone notices (\"mcpe editor\n"
+    "    /// saved\", \"mcpe editor preset saved/loaded <name>\", \"mcpe editor\n"
+    "    /// closed (...)\").\n"
+    "    pub(in crate::game) fn drain_editor_notices(&mut self) {\n"
+    "        for notice in self.touch_controls.take_editor_notices() {\n"
+    "            crate::android_main::bootlog(&notice);\n"
+    "        }\n"
+    "    }\n\n"
+    "    pub(in crate::game) fn zeryth_marker_playing(&self) -> bool {\n",
+    "pub(in crate::game) fn touch_editor_visible(&self) -> bool {",
+)
+replace_once(
+    pad_rs,
+    "        if crate::android_main::zeryth_take_editor() {\n"
+    "            // The Horizon touch stack has no layout editor yet (C5): record the\n"
+    "            // request so device logs show the bridge reached the engine.\n"
+    "            crate::android_main::bootlog(\"zeryth jni hub editor requested\");\n"
+    "        }\n",
+    "        if crate::android_main::zeryth_take_editor() {\n"
+    "            // Zeryth C5: the hub's \"Customize Controls\" asks the engine to\n"
+    "            // open the MCPE layout editor. Gated like the pause-menu entry\n"
+    "            // (Android, launcher overlay not active).\n"
+    "            if self.touch_editor_visible() && self.touch_controls.open_editor() {\n"
+    "                self.capture(false);\n"
+    "                crate::android_main::bootlog(\"mcpe editor opened (via hub)\");\n"
+    "                crate::android_main::bootlog(\"mcpe editor opened via hub request\");\n"
+    "            } else {\n"
+    "                crate::android_main::bootlog(\"zeryth jni hub editor requested\");\n"
+    "            }\n"
+    "        }\n",
+    "mcpe editor opened via hub request",
+)
+replace_once(
+    pad_rs,
+    "        let look = crate::android_main::zeryth_take_touch_look();\n"
+    "        if !look.is_empty() && (self.mcpe_touch_active() || self.zeryth_marker_playing()) {\n"
+    "            for delta in look {\n"
+    "                self.mcpe_apply_look(delta, width, height);\n"
+    "            }\n"
+    "        }\n"
+    "    }\n",
+    "        let look = crate::android_main::zeryth_take_touch_look();\n"
+    "        if !look.is_empty() && (self.mcpe_touch_active() || self.zeryth_marker_playing()) {\n"
+    "            for delta in look {\n"
+    "                self.mcpe_apply_look(delta, width, height);\n"
+    "            }\n"
+    "        }\n"
+    "        // Zeryth C5: flush the layout editor's milestone notices.\n"
+    "        self.drain_editor_notices();\n"
+    "    }\n",
+    "flush the layout editor's milestone notices",
+)
+replace_once(
+    pad_rs,
+    ") = if self.mcpe_touch_active() || self.zeryth_marker_playing() {\n",
+    ") = if self.mcpe_touch_active()\n"
+    "            || self.zeryth_marker_playing()\n"
+    "            || self.touch_controls.editor_active()\n"
+    "        {\n",
+    "|| self.touch_controls.editor_active()",
+)
+replace_once(
+    pad_rs,
+    "        self.zeryth_overlay = present;\n"
+    "        // Zeryth C4: single source of truth - the render touch gate mirrors\n"
+    "        // the marker field (overlay present = launcher controls own touch).\n"
+    "        horizon_client_render::touch::set_zeryth_controls(present);\n"
+    "    }\n",
+    "        self.zeryth_overlay = present;\n"
+    "        // Zeryth C4: single source of truth - the render touch gate mirrors\n"
+    "        // the marker field (overlay present = launcher controls own touch).\n"
+    "        horizon_client_render::touch::set_zeryth_controls(present);\n"
+    "        // Zeryth C5: if the launcher's overlay becomes active while the\n"
+    "        // in-engine layout editor is open, close and discard it (Starling has\n"
+    "        // no such transition handling; the overlay panel would cover the\n"
+    "        // editor and the C4 gate suppresses its hit tests).\n"
+    "        if present && self.touch_controls.editor_active() {\n"
+    "            self.touch_controls.cancel_editor_discard();\n"
+    "            self.drain_editor_notices();\n"
+    "        }\n"
+    "    }\n",
+    "self.touch_controls.cancel_editor_discard();",
+)
+
+# 14g. screens.rs: the pause menu's "Touch layout" row (id 31, Android only,
+# hidden while the launcher's overlay is active) and its action.
+screens_rs = CLIENT / "src" / "game" / "interface" / "screens.rs"
+replace_once(
+    screens_rs,
+    "    let row3 = links || additions;\n"
+    "    let extra = u8::from(row3) + rows.len() as u8;\n"
+    "    let (x0, y0) = pause_grid(w, h, extra);\n",
+    "    let row3 = links || additions;\n"
+    "    // Zeryth C5: Android adds the in-engine MCPE touch layout editor's row\n"
+    "    // (id 31); it is drawn/hit-tested only while the launcher overlay is not\n"
+    "    // active (touch_editor_visible).\n"
+    "    let editor = u8::from(cfg!(target_os = \"android\"));\n"
+    "    let extra = u8::from(row3) + rows.len() as u8 + editor;\n"
+    "    let (x0, y0) = pause_grid(w, h, extra);\n",
+    "let editor = u8::from(cfg!(target_os = \"android\"));",
+)
+replace_once(
+    screens_rs,
+    "    for (k, &(key, id)) in rows.iter().enumerate() {\n"
+    "        let y = y0 + 122.0 + 24.0 * (f32::from(u8::from(row3)) + k as f32);\n"
+    "        v.push((x0 + 4.0, y, 204.0, key, id, true));\n"
+    "    }\n"
+    "    v.extend([\n",
+    "    for (k, &(key, id)) in rows.iter().enumerate() {\n"
+    "        let y = y0 + 122.0 + 24.0 * (f32::from(u8::from(row3)) + k as f32);\n"
+    "        v.push((x0 + 4.0, y, 204.0, key, id, true));\n"
+    "    }\n"
+    "    if cfg!(target_os = \"android\") {\n"
+    "        // Zeryth C5: the MCPE touch layout editor entry (label drawn as a\n"
+    "        // literal \"Touch layout\" for id 31).\n"
+    "        let y = y0 + 122.0 + 24.0 * (f32::from(u8::from(row3)) + rows.len() as f32);\n"
+    "        v.push((x0 + 4.0, y, 204.0, \"\", 31, true));\n"
+    "    }\n"
+    "    v.extend([\n",
+    "v.push((x0 + 4.0, y, 204.0, \"\", 31, true));",
+)
+replace_once(
+    screens_rs,
+    "            let key = self.pause_button_key(key);\n"
+    "            if self.pause_button_removed(key, id) {\n"
+    "                continue;\n"
+    "            }\n",
+    "            let key = self.pause_button_key(key);\n"
+    "            if self.pause_button_removed(key, id) {\n"
+    "                continue;\n"
+    "            }\n"
+    "            // Zeryth C5: the Touch layout row is hidden while the launcher's\n"
+    "            // ZL2/ZL1 overlay owns controls.\n"
+    "            if id == 31 && !self.touch_editor_visible() {\n"
+    "                continue;\n"
+    "            }\n",
+    "if id == 31 && !self.touch_editor_visible() {",
+)
+replace_once(
+    screens_rs,
+    "            let label = match (id, &additions) {\n"
+    "                (14, Some((label, _))) => label.clone(),\n"
+    "                _ => Text::translate(key, &[]),\n"
+    "            };\n",
+    "            let label = match (id, &additions) {\n"
+    "                (14, Some((label, _))) => label.clone(),\n"
+    "                // Zeryth C5: the MCPE touch layout editor's pause-menu row.\n"
+    "                (31, _) => Text::literal(\"Touch layout\"),\n"
+    "                _ => Text::translate(key, &[]),\n"
+    "            };\n",
+    "(31, _) => Text::literal(\"Touch layout\"),",
+)
+replace_once(
+    screens_rs,
+    "            .find(|b| {\n"
+    "                b.5 && !self.pause_button_removed(b.3, b.4)\n"
+    "                    && ui::hovered(cursor, b.0, b.1, b.2, 20.0)\n"
+    "            })\n",
+    "            .find(|b| {\n"
+    "                b.5 && !self.pause_button_removed(b.3, b.4)\n"
+    "                    && !(b.4 == 31 && !self.touch_editor_visible())\n"
+    "                    && ui::hovered(cursor, b.0, b.1, b.2, 20.0)\n"
+    "            })\n",
+    "&& !(b.4 == 31 && !self.touch_editor_visible())",
+)
+replace_once(
+    screens_rs,
+    "        // The widget tuples are `Copy`: one small copy per press keeps the\n"
+    "        // build readable while the focus moves.\n"
+    "        let buttons = layout.buttons.to_vec();\n",
+    "        // The widget tuples are `Copy`: one small copy per press keeps the\n"
+    "        // build readable while the focus moves. Zeryth C5: the Touch layout\n"
+    "        // row takes no keyboard focus while the overlay owns controls.\n"
+    "        let buttons: Vec<_> = layout\n"
+    "            .buttons\n"
+    "            .iter()\n"
+    "            .copied()\n"
+    "            .filter(|b| !(b.4 == 31 && !self.touch_editor_visible()))\n"
+    "            .collect();\n",
+    ".filter(|b| !(b.4 == 31 && !self.touch_editor_visible()))",
+)
+replace_once(
+    screens_rs,
+    "            30 => self.open_split_settings(),\n"
+    "            id @ ADDED_PAGES.. => {\n",
+    "            // Zeryth C5: pause menu -> in-engine MCPE touch layout editor.\n"
+    "            31 => {\n"
+    "                if self.touch_editor_visible() && self.touch_controls.open_editor() {\n"
+    "                    self.capture(false);\n"
+    "                    crate::android_main::bootlog(\"mcpe editor opened (via pause)\");\n"
+    "                }\n"
+    "            }\n"
+    "            30 => self.open_split_settings(),\n"
+    "            id @ ADDED_PAGES.. => {\n",
+    "mcpe editor opened (via pause)",
+)
+
+# 14h. ime.rs: the editor's name field / key capture requests the platform IME,
+# and committed text reaches the editor.
+ime_rs = CLIENT / "src" / "game" / "interface" / "ime.rs"
+replace_once(
+    ime_rs,
+    "    pub(super) fn text_field_focused(&mut self) -> bool {\n"
+    "        if self.dialog_open() {\n",
+    "    pub(super) fn text_field_focused(&mut self) -> bool {\n"
+    "        // Zeryth C5: the MCPE touch editor's preset name field and keyboard\n"
+    "        // key capture request the platform input method while focused.\n"
+    "        if self.touch_controls.editor_wants_keyboard() {\n"
+    "            return true;\n"
+    "        }\n"
+    "        if self.dialog_open() {\n",
+    "if self.touch_controls.editor_wants_keyboard() {",
+)
+replace_once(
+    ime_rs,
+    "    pub(super) fn ime_commit(&mut self, text: &str) {\n"
+    "        preedit::mark_committed();\n"
+    "        if text.is_empty() {\n"
+    "            return;\n"
+    "        }\n",
+    "    pub(super) fn ime_commit(&mut self, text: &str) {\n"
+    "        preedit::mark_committed();\n"
+    "        if text.is_empty() {\n"
+    "            return;\n"
+    "        }\n"
+    "        // Zeryth C5: committed text goes to the touch layout editor while it\n"
+    "        // asks for it (preset name, keyboard key capture), not a game screen.\n"
+    "        if self.touch_controls.editor_type_text(text) {\n"
+    "            self.drain_editor_notices();\n"
+    "            return;\n"
+    "        }\n",
+    "if self.touch_controls.editor_type_text(text) {",
 )
 
 print("patch: done")
