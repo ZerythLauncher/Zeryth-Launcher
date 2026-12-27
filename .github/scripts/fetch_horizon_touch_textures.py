@@ -10,10 +10,26 @@ tree at assets/minecraft/textures/gui/bedrock/<path>, where the HUD atlas
 walks textures and exposes them as sprites gui/bedrock/<path>. Idempotent:
 existing files with the right size and sha256 are kept.
 """
-import hashlib, pathlib, sys, urllib.request
+import hashlib, pathlib, sys, time, urllib.request
 
 REVISION = "46ba6ea985fb5a92d79a9419198f10dda14c199d"
 BASE = f"https://raw.githubusercontent.com/Mojang/bedrock-samples/{REVISION}/"
+ATTEMPTS = 8
+
+
+def fetch(url: str) -> bytes:
+    """GET with retries: raw.githubusercontent.com answers 503 (Backend.max_conn)
+    under bursty CI egress; back off and retry every failure."""
+    last = None
+    for attempt in range(ATTEMPTS):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "zeryth-horizon-ci"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.read()
+        except Exception as error:  # noqa: BLE001 - retried below, then reported
+            last = error
+            time.sleep(min(2.0 * (attempt + 1), 12.0))
+    raise RuntimeError(f"{url}: {last}")
 
 FILES = [
     ("controls/dismount.png", "gui/controls/dismount.png", "c39e1717abf0db66ab6d371968a2fc8b3cf05ea98edc5565005c473921f6ad13", 219),
@@ -99,11 +115,11 @@ def main() -> int:
         else:
             url = BASE + "resource_pack/textures/" + source
         try:
-            with urllib.request.urlopen(url, timeout=60) as r:
-                data = r.read()
+            data = fetch(url)
         except Exception as error:
             print(f"fetch failed: {path}: {error}")
             return 1
+        time.sleep(0.15)
         if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
             print(f"checksum mismatch: {path}")
             return 1
