@@ -1445,6 +1445,144 @@ fn open_hub_jni(source: &str) {
     }
 }
 
+/// Zeryth H12: bind HorizonActivity's JNI natives explicitly. NativeActivity's
+/// glue dlopens libhorizon.so itself (JNI_OnLoad never runs there and the
+/// handle is not registered on the app classloader), so ART's name-based
+/// lookup for `Java_android_zeryth_launcher_engine_HorizonActivity_native*`
+/// can throw UnsatisfiedLinkError (which HorizonBridge used to swallow).
+/// RegisterNatives on the activity's class works regardless of how the
+/// library was loaded. Bootlogs "jni register natives ok|err <...>".
+#[allow(unsafe_code)]
+fn register_natives_jni() {
+    use std::ffi::{c_char, c_void, CString};
+    use std::sync::atomic::Ordering;
+    let vm_ptr = ZERYTH_VM.load(Ordering::Acquire) as *mut jni::sys::JavaVM;
+    let activity_ptr = ZERYTH_ACTIVITY.load(Ordering::Acquire) as jni::sys::jobject;
+    if vm_ptr.is_null() || activity_ptr.is_null() {
+        bootlog("jni register natives err null vm/activity");
+        return;
+    }
+    // SAFETY: vm_ptr and activity_ptr are the live AndroidApp's JavaVM and
+    // NativeActivity taken in android_main(app); the table points at this
+    // cdylib's exported Java_* functions, whose signatures match the Kotlin
+    // external fun declarations in HorizonActivity.kt exactly.
+    let outcome: Result<(), String> = unsafe {
+        match jni::JavaVM::from_raw(vm_ptr) {
+            Ok(vm) => match vm.attach_current_thread() {
+                Ok(mut env) => {
+                    let activity = jni::objects::JObject::from_raw(activity_ptr);
+                    match env.get_object_class(&activity) {
+                        Ok(class) => {
+                            let table: [(&str, &str, *const ()); 10] = [
+                                (
+                                    "nativeSendTouchEvent",
+                                    "(IIFF)V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeSendTouchEvent
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeSendTouchLook",
+                                    "(FF)V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeSendTouchLook
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeSendCustomInput",
+                                    "(Ljava/lang/String;)V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeSendCustomInput
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeSendCustomInputState",
+                                    "(Ljava/lang/String;Z)V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeSendCustomInputState
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeZerythPlaying",
+                                    "()Z",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeZerythPlaying
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeGetZerythFps",
+                                    "()I",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeGetZerythFps
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeSetZerythBallVisible",
+                                    "(Z)V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeSetZerythBallVisible
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeRequestTouchReload",
+                                    "()V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeRequestTouchReload
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeRequestHubEditor",
+                                    "()V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeRequestHubEditor
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeRequestTouchSettings",
+                                    "()V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeRequestTouchSettings
+                                        as *const (),
+                                ),
+                            ];
+                            let names: Vec<CString> = table
+                                .iter()
+                                .map(|(n, _, _)| CString::new(*n).expect("C string"))
+                                .collect();
+                            let sigs: Vec<CString> = table
+                                .iter()
+                                .map(|(_, sg, _)| CString::new(*sg).expect("C string"))
+                                .collect();
+                            let methods: Vec<jni::sys::JNINativeMethod> = table
+                                .iter()
+                                .enumerate()
+                                .map(|(i, (_, _, f))| jni::sys::JNINativeMethod {
+                                    name: names[i].as_ptr() as *mut c_char,
+                                    signature: sigs[i].as_ptr() as *mut c_char,
+                                    fnPtr: *f as *mut c_void,
+                                })
+                                .collect();
+                            let functions = *env.get_native_interface();
+                            let rc = match (*functions).RegisterNatives {
+                                Some(register) => register(
+                                    env.get_native_interface(),
+                                    class.as_raw(),
+                                    methods.as_ptr(),
+                                    methods.len() as jni::sys::jint,
+                                ),
+                                None => -1,
+                            };
+                            if rc == 0 {
+                                Ok(())
+                            } else {
+                                let _ = env.exception_clear();
+                                Err(format!("RegisterNatives rc={rc}"))
+                            }
+                        }
+                        Err(error) => Err(error.to_string()),
+                    }
+                }
+                Err(error) => Err(error.to_string()),
+            },
+            Err(error) => Err(error.to_string()),
+        }
+    };
+    match outcome {
+        Ok(()) => bootlog("jni register natives ok"),
+        Err(error) => bootlog(&format!("jni register natives err {error}")),
+    }
+}
+
 /// winit/android-activity entry point: exported, unmangled, "Rust" ABI
 /// `fn android_main(app: AndroidApp)` (android-activity 0.6).
 #[allow(unsafe_code)]
@@ -1475,6 +1613,9 @@ pub fn android_main(app: AndroidApp) {
         bootlog(&format!("PANIC {location}: {payload}"));
     }));
     resolve_and_store(app);
+    // Zeryth H12: bind HorizonActivity's native methods now (after the app is
+    // stored so the bootlog has its paths).
+    register_natives_jni();
     bootlog(&format!(
         "main thread stack limit: {}; RUST_MIN_STACK={:?}; android_main glue thread stack requested=64MiB",
         main_stack_limit(),
