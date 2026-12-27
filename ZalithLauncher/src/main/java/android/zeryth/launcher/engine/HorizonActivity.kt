@@ -20,6 +20,7 @@ package android.zeryth.launcher.engine
 
 import android.app.NativeActivity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -233,6 +234,33 @@ class HorizonActivity : NativeActivity() {
 
     /** Whether the IME is up (mirrors StarlingActivity.isImeVisible). */
     fun isImeVisible(): Boolean = imeHeight > 0 || softKeyboardWanted
+
+    /**
+     * Zeryth H10a: the engine's hub request (JNI `open_hub_from_native`, from
+     * the pause menu's Zeryth Hub row) opens the launcher's Compose hub overlay
+     * in this process, mirroring StarlingActivity.openZerythHub: hand the
+     * routed game home to the hub (it edits the same horizon-touch.json and
+     * the ZL2 marker) and flag the hub open before starting it.
+     */
+    fun openHubFromNative() {
+        runOnUiThread {
+            try {
+                val overlay = Intent(this, HorizonHubOverlayActivity::class.java)
+                val routedHome = intent?.getStringExtra(HorizonEngineLauncher.EXTRA_HORIZON_GAME_DIR)
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: intent?.getStringExtra("zeryth_rust_home")?.takeIf { it.isNotEmpty() }
+                    ?: overlayGameHome()?.absolutePath
+                if (!routedHome.isNullOrEmpty()) {
+                    overlay.putExtra("zeryth_rust_home", routedHome)
+                }
+                EngineBridgeHost.active.setZerythHubOpen(true)
+                startActivity(overlay)
+                Log.i("ZerythControls", "openHubFromNative: started HorizonHubOverlayActivity home=$routedHome")
+            } catch (t: Throwable) {
+                Log.w("ZerythControls", "openHubFromNative failed", t)
+            }
+        }
+    }
 
     /**
      * The controls overlay's IME button (mirrors StarlingActivity.toggleSoftKeyboard):

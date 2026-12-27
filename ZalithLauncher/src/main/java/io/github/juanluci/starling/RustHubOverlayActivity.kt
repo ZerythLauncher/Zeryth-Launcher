@@ -35,7 +35,7 @@ import java.io.File
  * reload so edits apply live; Customize Controls delegates to the Rust
  * layout editor.
  */
-class RustHubOverlayActivity : ComponentActivity() {
+open class RustHubOverlayActivity : ComponentActivity() {
 
     private fun hideSystemBars() {
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -86,7 +86,9 @@ class RustHubOverlayActivity : ComponentActivity() {
                             errorMessage = it.message.toAndroidString(applicationContext)
                         },
                         onForceClose = {
-                            StarlingActivity.finishCurrentGame()
+                            // Zeryth H10a: close the engine this hub is hosted by,
+                            // whichever engine process the subclass runs in.
+                            EngineBridgeHost.active.finishCurrentGame()
                             finish()
                         }
                     )

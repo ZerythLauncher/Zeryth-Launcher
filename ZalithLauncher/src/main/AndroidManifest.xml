@@ -217,6 +217,18 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender" />
 
+        <!-- Zeryth H10a: the same hub overlay in Horizon's engine process
+             (HorizonActivity runs in ":horizon"; EngineBridgeHost there is
+             HorizonBridge), opened by HorizonActivity.openHubFromNative. -->
+        <activity
+            android:name="android.zeryth.launcher.engine.HorizonHubOverlayActivity"
+            android:exported="false"
+            android:process=":horizon"
+            android:windowLayoutInDisplayCutoutMode="always"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender" />
+
         <activity
             android:name="io.github.juanluci.starling.LauncherActivity"
             android:exported="true"

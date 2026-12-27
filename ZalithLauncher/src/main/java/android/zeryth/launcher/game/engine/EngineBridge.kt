@@ -44,6 +44,9 @@ interface EngineBridge {
     fun isZerythHubOpen(): Boolean
     fun setZerythHubOpen(open: Boolean)
 
+    /** Zeryth H10a: the hub overlay's "force close" closes the hosting engine. */
+    fun finishCurrentGame()
+
     companion object {
         /** ZL2 controls overlay: synthetic touch actions, mirrored by the Rust queue. */
         const val TOUCH_ACTION_DOWN = 0
@@ -88,6 +91,8 @@ object StarlingBridge : EngineBridge {
     override fun isZerythHubOpen(): Boolean = StarlingActivity.isZerythHubOpen()
 
     override fun setZerythHubOpen(open: Boolean) = StarlingActivity.setZerythHubOpen(open)
+
+    override fun finishCurrentGame() = StarlingActivity.finishCurrentGame()
 }
 
 /**
@@ -178,6 +183,15 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
 
     override fun setZerythHubOpen(open: Boolean) {
         hubOpen = open
+    }
+
+    override fun finishCurrentGame() {
+        try {
+            activity.runOnUiThread {
+                if (!activity.isFinishing) activity.finish()
+            }
+        } catch (ignored: Throwable) {
+        }
     }
 
     private companion object {
