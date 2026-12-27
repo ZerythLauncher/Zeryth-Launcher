@@ -884,7 +884,8 @@ private fun ZalithControls(
                 isCursorGrabbing = playing && !hubOpen,
                 dispatchEvents = !hubOpen,
                 hubOpen = hubOpen,
-                screenSize = screenSize
+                screenSize = screenSize,
+                onLayoutFile = onLayoutFile
             )
         }
         if (gameHome != null) {
@@ -968,7 +969,8 @@ private fun ZalithControlsLayer(
     isCursorGrabbing: Boolean,
     dispatchEvents: Boolean,
     hubOpen: Boolean,
-    screenSize: IntSize
+    screenSize: IntSize,
+    onLayoutFile: (File?) -> Unit
 ) {
     Log.i("ZerythControls", "composing (playing=$isCursorGrabbing)")
     val density = LocalDensity.current
