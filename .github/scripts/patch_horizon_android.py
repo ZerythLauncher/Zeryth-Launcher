@@ -116,6 +116,24 @@ home fallback patch is needed.
    (was a placeholder) replacing "zeryth jni hub editor requested" with the
    real open; zeryth_overlay_refresh closes+discards an open editor when the
    overlay becomes active; keyboard (Back/capture/text) and IME hooks.
+14. H9 (dead touches / tap semantics / crosshair / customize):
+   panel hosting parity with Starling kept (parameters identical; Kotlin adds
+   panel touchable/marker/playing transition logs); tap semantics fixed to
+   Starling's mobile_controls/mod.rs:375-406: hold_uses_item is Starling's
+   mobile_hold_uses_item (food/bow/rocket, not item_uses_on_tap), projectile_
+   crosshair, short tap = key.use press (or attack an entity under the tap),
+   hold_uses_item short tap does nothing; long press keeps mcpe_tap_aim at the
+   held point across polls (cleared per poll, not per tick) and rides the
+   pad trigger merge (LeftTrigger key.use / RightTrigger key.attack); HUD
+   crosshair hidden in the tap schemes while MCPE owns play (Starling
+   touch_hides_crosshair, forced shown under the overlay); hub Customize and
+   pause Touch layout refresh the marker stat now and open the editor when
+   MCPE owns touch (refusal bootlog otherwise); pause row always visible on
+   Android (Starling accessible entry); Page::Touch shows a ZL2-overlay banner
+   and no rows while the overlay is active (Starling hub disables engine
+   controls there); bootlogs: mcpe_active/overlay/mode transitions, tap aim
+   set (first 5), tap hold start/end (first 5). The pad pipeline's
+   hardware-off early return no longer skips the MCPE touch feed.
 8. H7 touch: android_main.rs gains touch_events() (first 5 touches logged to
    horizon-boot.log, Touch -> CursorMoved + MouseInput Left synthesis) called
    from loading_screen::App, window_handler::Game and no_resources::Missing.
@@ -394,6 +412,30 @@ pub(crate) fn mcpe_log_hotbar(slot: usize) {
     static LOGGED: AtomicBool = AtomicBool::new(false);
     if !LOGGED.swap(true, Ordering::Relaxed) {
         bootlog(&format!("mcpe hotbar slot={slot}"));
+    }
+}
+
+/// Zeryth H9: bootlog the first 5 tap-scheme aims set (short tap or hold).
+pub(crate) fn mcpe_log_tap_aim(point: [f32; 2], mode: &str) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    if COUNT.fetch_add(1, Ordering::Relaxed) < 5 {
+        bootlog(&format!(
+            "tap aim set=({:.4},{:.4}) mode={mode}",
+            point[0], point[1]
+        ));
+    }
+}
+
+/// Zeryth H9: bootlog the first 5 long-press (hold) starts and ends.
+pub(crate) fn mcpe_log_tap_hold(start: bool, aim: Option<[f32; 2]>) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    if COUNT.fetch_add(1, Ordering::Relaxed) < 5 {
+        bootlog(&format!(
+            "tap hold {} aim={aim:?}",
+            if start { "start" } else { "end" }
+        ));
     }
 }
 
@@ -2502,7 +2544,7 @@ replace_once(
         self.physical_hotbar_presses.end_tick();
     }
 """,
-    "self.mcpe_tap_aim.set(None);\n        self.physical_hotbar_presses.end_tick();",
+    "Zeryth C2: a tap's aim covered this tick's picks only",
 )
 replace_once(
     hand_rs,
@@ -5176,6 +5218,607 @@ replace_once(
     "            return;\n"
     "        }\n",
     "if self.touch_controls.editor_type_text(text) {",
+)
+
+
+# --- 15. H9: dead touches, Tap-mode semantics, crosshair, Customize ----------
+# 15a. android_main.rs: first-5 bootlogs for tap aim and tap hold transitions.
+replace_once(
+    CLIENT / "src" / "android_main.rs",
+    "/// Zeryth C2: bootlog the first use of each on-screen icon button.\n",
+    "/// Zeryth H9: bootlog the first 5 tap-scheme aims set (short tap or hold).\n"
+    "pub(crate) fn mcpe_log_tap_aim(point: [f32; 2], mode: &str) {\n"
+    "    use std::sync::atomic::{AtomicU32, Ordering};\n"
+    "    static COUNT: AtomicU32 = AtomicU32::new(0);\n"
+    "    if COUNT.fetch_add(1, Ordering::Relaxed) < 5 {\n"
+    "        bootlog(&format!(\n"
+    "            \"tap aim set=({:.4},{:.4}) mode={mode}\",\n"
+    "            point[0], point[1]\n"
+    "        ));\n"
+    "    }\n"
+    "}\n\n"
+    "/// Zeryth H9: bootlog the first 5 long-press (hold) starts and ends.\n"
+    "pub(crate) fn mcpe_log_tap_hold(start: bool, aim: Option<[f32; 2]>) {\n"
+    "    use std::sync::atomic::{AtomicU32, Ordering};\n"
+    "    static COUNT: AtomicU32 = AtomicU32::new(0);\n"
+    "    if COUNT.fetch_add(1, Ordering::Relaxed) < 5 {\n"
+    "        bootlog(&format!(\n"
+    "            \"tap hold {} aim={aim:?}\",\n"
+    "            if start { \"start\" } else { \"end\" }\n"
+    "        ));\n"
+    "    }\n"
+    "}\n\n"
+    "/// Zeryth C2: bootlog the first use of each on-screen icon button.\n",
+    "fn mcpe_log_tap_aim(point: [f32; 2], mode: &str) {",
+)
+
+# 15b. game.rs: the two H9 transition-tracking fields and Starling's
+# hold_uses_item/projectile_crosshair snapshot in the Touch arm.
+replace_once(
+    game_rs,
+    "    zeryth_jni_touch: std::cell::Cell<bool>,\n",
+    "    zeryth_jni_touch: std::cell::Cell<bool>,\n"
+    "    /// Zeryth H9: last logged MCPE-active / touch-hold gate states.\n"
+    "    zeryth_mcpe_active: bool,\n"
+    "    zeryth_touch_holding: bool,\n",
+    "    zeryth_mcpe_active: bool,",
+)
+replace_once(
+    game_rs,
+    "            zeryth_jni_touch: Default::default(),\n",
+    "            zeryth_jni_touch: Default::default(),\n"
+    "            zeryth_mcpe_active: false,\n"
+    "            zeryth_touch_holding: false,\n",
+    "            zeryth_mcpe_active: false,",
+)
+replace_once(
+    game_rs,
+    "                // Read when the finger lands (touch.rs snapshots it in land()):\n"
+    "                // whether a hold on the world uses the held item.\n"
+    "                self.touch_controls.hold_uses_item = self\n"
+    "                    .inventory\n"
+    "                    .get(self.selected)\n"
+    "                    .and_then(|stack| stack.as_ref())\n"
+    "                    .is_some_and(|stack| {\n"
+    "                        horizon_client_render::touch::item_uses_on_tap(&stack.item)\n"
+    "                    });\n",
+    "                // Zeryth H9: Starling mobile_controls/mod.rs:663-668 sets\n"
+    "                // both before `update()`: projectile_crosshair (a bow or\n"
+    "                // the like aims along the crosshair in the tap schemes)\n"
+    "                // and hold_uses_item (a long hold uses the held item\n"
+    "                // instead of mining: food, bow... not item_uses_on_tap).\n"
+    "                self.touch_controls.projectile_crosshair = self.mcpe_projectile_crosshair();\n"
+    "                self.touch_controls.hold_uses_item = self.mcpe_hold_uses_item();\n",
+    "self.touch_controls.hold_uses_item = self.mcpe_hold_uses_item();",
+)
+
+# 15c. pad/mod.rs: the H9 helpers (mode name, projectile, rocket boost, hold
+# uses item, crosshair hide), Starling tap dispatch, tap/hold aim in poll_pads,
+# refresh-now for the editor entries, hardware-off no longer skipping touch.
+replace_once(
+    pad_rs,
+    "    /// Zeryth C5: the in-engine MCPE layout editor's entry points are\n",
+    "    /// Zeryth H9: the MCPE control scheme's name for bootlogs.\n"
+    "    pub(in crate::game) fn mcpe_mode_name(&self) -> &'static str {\n"
+    "        match self.touch_controls.settings.mode {\n"
+    "            horizon_client_render::touch::Mode::Crosshair => \"Crosshair\",\n"
+    "            horizon_client_render::touch::Mode::Tap => \"Tap\",\n"
+    "            horizon_client_render::touch::Mode::Dpad => \"Dpad\",\n"
+    "        }\n"
+    "    }\n\n"
+    "    /// Zeryth H9: held item aimed like a projectile (Starling\n"
+    "    /// mobile_frame:663-667): a bow, crossbow, trident, snowball... in\n"
+    "    /// either hand aims and shows the crosshair in the tap schemes.\n"
+    "    fn mcpe_projectile_crosshair(&self) -> bool {\n"
+    "        self.held()\n"
+    "            .into_iter()\n"
+    "            .chain(self.offhand.as_ref())\n"
+    "            .any(|s| horizon_client_render::touch::projectile_crosshair(&s.item))\n"
+    "    }\n\n"
+    "    /// Zeryth H9: Starling's mobile_rocket_boost\n"
+    "    /// (starling/mobile_controls/mod.rs:100-109): fall flying with a\n"
+    "    /// firework rocket in hand.\n"
+    "    fn mcpe_rocket_boost(&self) -> bool {\n"
+    "        self.player.as_ref().is_some_and(|p| p.fall_flying)\n"
+    "            && self\n"
+    "                .held()\n"
+    "                .into_iter()\n"
+    "                .chain(self.offhand.as_ref())\n"
+    "                .any(|s| &*s.item == \"minecraft:firework_rocket\")\n"
+    "    }\n\n"
+    "    /// Zeryth H9: Starling's mobile_hold_uses_item\n"
+    "    /// (starling/mobile_controls/mod.rs:106-120): a long hold on the world\n"
+    "    /// uses the held item instead of breaking (food, bow...). The offhand\n"
+    "    /// counts only off a block; a shield never (its own button raises it);\n"
+    "    /// a rocket boost counts. (Replaces C1's item_uses_on_tap test, which\n"
+    "    /// is the short-tap set and inverted the long-press behaviour.)\n"
+    "    fn mcpe_hold_uses_item(&self) -> bool {\n"
+    "        let uses = |stack: &horizon_client::items::ItemStack| {\n"
+    "            !horizon_client_render::touch::item_uses_on_tap(&stack.item)\n"
+    "                && self.blocks_attacks(stack).is_none()\n"
+    "                && self\n"
+    "                    .items()\n"
+    "                    .get(&stack.item)\n"
+    "                    .is_some_and(super::remote::item_has_use)\n"
+    "        };\n"
+    "        self.mcpe_rocket_boost()\n"
+    "            || self.held().is_some_and(uses)\n"
+    "            || (self.pick().is_none() && self.offhand.as_ref().is_some_and(uses))\n"
+    "    }\n\n"
+    "    /// Zeryth H9: Starling's touch_hides_crosshair\n"
+    "    /// (starling/touch/mod.rs:604-703 + the ZL2 force-show): the tap\n"
+    "    /// schemes hide the HUD crosshair while the in-engine MCPE touch\n"
+    "    /// controls own play, except while a projectile item is held; the\n"
+    "    /// launcher's overlay (marker) keeps it shown (mcpe_touch_active is\n"
+    "    /// false there).\n"
+    "    pub(in crate::game) fn touch_hides_crosshair(&self) -> bool {\n"
+    "        cfg!(target_os = \"android\")\n"
+    "            && self.mcpe_touch_active()\n"
+    "            && !self.touch_controls.crosshair()\n"
+    "            && !self.touch_controls.projectile_crosshair\n"
+    "            && !self.touch_controls.editor_active()\n"
+    "    }\n\n"
+    "    /// Zeryth C5: the in-engine MCPE layout editor's entry points are\n",
+    "pub(in crate::game) fn mcpe_mode_name(&self) -> &'static str {",
+)
+replace_once(
+    pad_rs,
+    "    /// Zeryth C1: route a world tap (`TouchControls::take_tap`) through the\n"
+    "    /// mouse-click-in-world dispatch (`mouse_mapping` -> `play_mouse`): a tap\n"
+    "    /// without a held use item is the attack button (left), with one the use\n"
+    "    /// button (right), pressed and released once. Horizon aims world actions\n"
+    "    /// along the crosshair; in the default Crosshair scheme TouchControls::aim\n"
+    "    /// is (0.5, 0.5).\n"
+    "    fn mcpe_dispatch_tap(&mut self, held_use: bool) {\n"
+    "        let button = if held_use {\n"
+    "            MouseButton::Right\n"
+    "        } else {\n"
+    "            MouseButton::Left\n"
+    "        };\n"
+    "        for pressed in [true, false] {\n"
+    "            if let Err(error) = self.mouse_mapping(button, pressed, Source::Keyboard) {\n"
+    "                log::warn!(\"Zeryth MCPE tap: {error}\");\n"
+    "            }\n"
+    "        }\n"
+    "    }\n",
+    "    /// Zeryth C1/H9: a short world tap in the tap schemes, mirroring\n"
+    "    /// Starling's mobile_controls/mod.rs:391-406: an entity under the tap\n"
+    "    /// is attacked (left click); otherwise, unless the held item is a\n"
+    "    /// hold-to-use one (food, bow...: a short tap does nothing there, the\n"
+    "    /// long press uses it) and not a rocket boost, the tap is one key.use\n"
+    "    /// press (right click: interact, place, use-on-tap items) at the tapped\n"
+    "    /// point `mcpe_tap_aim` carries. The old C1/C2 mapping sent left click\n"
+    "    /// for every non-bucket item (breaking blocks instead of interacting).\n"
+    "    fn mcpe_dispatch_tap(&mut self, held_use: bool) {\n"
+    "        if held_use {\n"
+    "            return;\n"
+    "        }\n"
+    "        let button = if self.using.is_none() && self.pick_entity_hit().is_some() {\n"
+    "            MouseButton::Left\n"
+    "        } else if self.mcpe_rocket_boost() {\n"
+    "            return;\n"
+    "        } else {\n"
+    "            MouseButton::Right\n"
+    "        };\n"
+    "        for pressed in [true, false] {\n"
+    "            if let Err(error) = self.mouse_mapping(button, pressed, Source::Keyboard) {\n"
+    "                log::warn!(\"Zeryth MCPE tap: {error}\");\n"
+    "            }\n"
+    "        }\n"
+    "    }\n",
+    "Zeryth C1/H9: a short world tap in the tap schemes",
+)
+replace_once(
+    pad_rs,
+    "            let mut touch = self.touch_controls.poll_state();\n",
+    "            let mut touch = self.touch_controls.poll_state();\n"
+    "            // Zeryth H9: log long-press (hold) start/end transitions (first 5).\n"
+    "            let holding = self.touch_controls.holding;\n"
+    "            if holding != self.zeryth_touch_holding {\n"
+    "                self.zeryth_touch_holding = holding;\n"
+    "                crate::android_main::mcpe_log_tap_hold(holding, self.touch_controls.aim);\n"
+    "            }\n",
+    "crate::android_main::mcpe_log_tap_hold(holding, self.touch_controls.aim);",
+)
+replace_once(
+    pad_rs,
+    "            self.touch_controls.clear();\n"
+    "            self.mcpe_tap_aim.set(None);\n"
+    "            (self.touch_controls.key_events(), None, None, [false; 4])\n",
+    "            self.touch_controls.clear();\n"
+    "            self.mcpe_tap_aim.set(None);\n"
+    "            self.zeryth_touch_holding = false;\n"
+    "            (self.touch_controls.key_events(), None, None, [false; 4])\n",
+    "self.zeryth_touch_holding = false;",
+)
+replace_once(
+    pad_rs,
+    "        // Zeryth C1/C2: touch tokens (custom buttons, offhand swap), a short\n"
+    "        // world tap (with tap-scheme aim) and the icon buttons go through the\n"
+    "        // physical-input mapping dispatch after the state is committed.\n"
+    "        self.mcpe_dispatch_touch_tokens(touch_keys);\n"
+    "        if let Some(held_use) = touch_tap {\n"
+    "            // Zeryth C2: tap-mode aiming: a non-crosshair tap aims the click at\n"
+    "            // the tapped surface point (`mcpe_tap_aim`, read by `aim()` for the\n"
+    "            // tick that acts on it, cleared in `release_tick_targets`); the\n"
+    "            // default Crosshair scheme keeps the crosshair ray untouched.\n"
+    "            self.mcpe_tap_aim\n"
+    "                .set(if self.touch_controls.crosshair() { None } else { touch_aim });\n"
+    "            self.mcpe_dispatch_tap(held_use);\n"
+    "        }\n",
+    "        // Zeryth C1/C2/H9: touch tokens (custom buttons, offhand swap), the\n"
+    "        // tap-scheme aim and a short world tap or long-press hold go through\n"
+    "        // the physical-input mapping dispatch after the state is committed\n"
+    "        // (Starling mobile_controls/mod.rs:375-406: touch_aim from\n"
+    "        // `controls.aim` is set before the click, `take_tap` after).\n"
+    "        self.mcpe_dispatch_touch_tokens(touch_keys);\n"
+    "        let tap_scheme = !self.touch_controls.crosshair();\n"
+    "        if let Some(held_use) = touch_tap {\n"
+    "            // Zeryth H9: aim first, then the single tap press.\n"
+    "            let aim = if tap_scheme { touch_aim } else { None };\n"
+    "            self.mcpe_tap_aim.set(aim);\n"
+    "            if let Some(point) = aim {\n"
+    "                crate::android_main::mcpe_log_tap_aim(point, self.mcpe_mode_name());\n"
+    "            }\n"
+    "            self.mcpe_dispatch_tap(held_use);\n"
+    "        } else if tap_scheme && self.touch_controls.holding {\n"
+    "            // Zeryth H9: a long press (poll_state's committed look finger,\n"
+    "            // which also raises the use/attack trigger) keeps the aim at the\n"
+    "            // held point across polls until the finger lifts, so the\n"
+    "            // sustained mine/eat acts where the finger is (Starling\n"
+    "            // touch_aim_point = controls.aim.or(mobile.touch_aim)).\n"
+    "            if let Some(point) = touch_aim {\n"
+    "                self.mcpe_tap_aim.set(Some(point));\n"
+    "                crate::android_main::mcpe_log_tap_aim(point, self.mcpe_mode_name());\n"
+    "            }\n"
+    "        } else {\n"
+    "            // No tap and no hold: the aim ends with the finger; the next\n"
+    "            // poll's picks follow the crosshair again.\n"
+    "            self.mcpe_tap_aim.set(None);\n"
+    "        }\n",
+    "let tap_scheme = !self.touch_controls.crosshair();",
+)
+replace_once(
+    pad_rs,
+    "        if !self.settings.controller.enabled || self.input_source.is_some() {\n"
+    "            self.pad_output_off();\n",
+    "        // Zeryth H9: the in-engine MCPE touch state rides this same pad merge,\n"
+    "        // so the hardware-off return must not skip it while touch controls\n"
+    "        // (or the overlay's playing state / the editor) are active.\n"
+    "        let hardware_off = !self.settings.controller.enabled || self.input_source.is_some();\n"
+    "        if hardware_off\n"
+    "            && !self.mcpe_touch_active()\n"
+    "            && !self.zeryth_marker_playing()\n"
+    "            && !self.touch_controls.editor_active()\n"
+    "        {\n"
+    "            self.pad_output_off();\n",
+    "let hardware_off = !self.settings.controller.enabled || self.input_source.is_some();",
+)
+replace_once(
+    pad_rs,
+    "        let hardware = match self.pad.feed {\n"
+    "            // A scripted run leaves the person's pad at rest and unread, as the window drops\n"
+    "            // their keys and mouse: a read makes a newly touched pad the active one, which lets\n"
+    "            // go of the run's A held in a menu. A held button lets go as the run starts and is\n"
+    "            // held again after it.\n"
+    "            _ if self.scripted_run() => None,\n"
+    "            Some(state) => Some(state),\n"
+    "            None => Some(self.pad.read()),\n"
+    "        };\n",
+    "        let hardware = if hardware_off {\n"
+    "            None\n"
+    "        } else {\n"
+    "            match self.pad.feed {\n"
+    "                // A scripted run leaves the person's pad at rest and unread, as the window drops\n"
+    "                // their keys and mouse: a read makes a newly touched pad the active one, which lets\n"
+    "                // go of the run's A held in a menu. A held button lets go as the run starts and is\n"
+    "                // held again after it.\n"
+    "                _ if self.scripted_run() => None,\n"
+    "                Some(state) => Some(state),\n"
+    "                None => Some(self.pad.read()),\n"
+    "            }\n"
+    "        };\n",
+    "let hardware = if hardware_off {",
+)
+replace_once(
+    pad_rs,
+    "        let settings = &self.settings.controller;\n"
+    "        if !settings.enabled\n"
+    "            || self.pad_in_menu()\n"
+    "            || !self.pad_focused()\n"
+    "            || (self.pad_radial_captures() && self.pad_radial_selects(0))\n",
+    "        let settings = &self.settings.controller;\n"
+    "        // Zeryth H9: the touch stick drives the player even with controllers off.\n"
+    "        if (!settings.enabled && !self.mcpe_touch_active() && !self.zeryth_marker_playing())\n"
+    "            || self.pad_in_menu()\n"
+    "            || !self.pad_focused()\n"
+    "            || (self.pad_radial_captures() && self.pad_radial_selects(0))\n",
+    "(!settings.enabled && !self.mcpe_touch_active() && !self.zeryth_marker_playing())\n            || self.pad_in_menu()\n            || !self.pad_focused()",
+)
+replace_once(
+    pad_rs,
+    "        let settings = &self.settings.controller;\n"
+    "        let axes = self.pad.state.right;\n"
+    "        if !settings.enabled\n"
+    "            || self.pad_in_menu()\n",
+    "        let settings = &self.settings.controller;\n"
+    "        let axes = self.pad.state.right;\n"
+    "        // Zeryth H9: the touch right-stick look works with controllers off too.\n"
+    "        if (!settings.enabled && !self.mcpe_touch_active() && !self.zeryth_marker_playing())\n"
+    "            || self.pad_in_menu()\n",
+    "(!settings.enabled && !self.mcpe_touch_active() && !self.zeryth_marker_playing())\n            || self.pad_in_menu()\n            || self.player.is_none()",
+)
+
+# 15d. pad/mod.rs: the marker refresh is re-entrant (refresh-now for entry
+# points), logs mcpe_active/overlay/mode, and the hub editor request refreshes
+# the stat before deciding and logs both outcomes.
+replace_once(
+    pad_rs,
+    "    pub(in crate::game) fn zeryth_overlay_refresh(&mut self) {\n"
+    "        if self.zeryth_overlay_checked.elapsed() < Duration::from_secs(1) {\n"
+    "            return;\n"
+    "        }\n"
+    "        self.zeryth_overlay_checked = Instant::now();\n"
+    "        let present = crate::android_main::zeryth_controls_present(&Self::game_dir());\n"
+    "        if present != self.zeryth_overlay {\n"
+    "            // Zeryth C4: edge-triggered bootlog (marker added/removed).\n"
+    "            crate::android_main::bootlog(if present {\n"
+    "                \"zeryth suppression on\"\n"
+    "            } else {\n"
+    "                \"zeryth suppression off\"\n"
+    "            });\n"
+    "        }\n"
+    "        self.zeryth_overlay = present;\n"
+    "        // Zeryth C4: single source of truth - the render touch gate mirrors\n"
+    "        // the marker field (overlay present = launcher controls own touch).\n"
+    "        horizon_client_render::touch::set_zeryth_controls(present);\n"
+    "        // Zeryth C5: if the launcher's overlay becomes active while the\n"
+    "        // in-engine layout editor is open, close and discard it (Starling has\n"
+    "        // no such transition handling; the overlay panel would cover the\n"
+    "        // editor and the C4 gate suppresses its hit tests).\n"
+    "        if present && self.touch_controls.editor_active() {\n"
+    "            self.touch_controls.cancel_editor_discard();\n"
+    "            self.drain_editor_notices();\n"
+    "        }\n"
+    "    }\n",
+    "    pub(in crate::game) fn zeryth_overlay_refresh(&mut self) {\n"
+    "        if self.zeryth_overlay_checked.elapsed() < Duration::from_secs(1) {\n"
+    "            return;\n"
+    "        }\n"
+    "        self.zeryth_overlay_refresh_now();\n"
+    "    }\n\n"
+    "    /// Zeryth H9: stat the marker now (no 1 s throttle) for entry points\n"
+    "    /// that must see a scheme switch made a moment ago (the hub's Customize\n"
+    "    /// Controls, the pause menu's Touch layout row).\n"
+    "    pub(in crate::game) fn zeryth_overlay_refresh_now(&mut self) {\n"
+    "        self.zeryth_overlay_checked = Instant::now();\n"
+    "        let present = crate::android_main::zeryth_controls_present(&Self::game_dir());\n"
+    "        if present != self.zeryth_overlay {\n"
+    "            // Zeryth C4/H9: edge-triggered bootlog (marker added/removed),\n"
+    "            // with the gate state and scheme for device diagnosis (the C4\n"
+    "            // form was \"zeryth suppression on\" / \"zeryth suppression off\").\n"
+    "            crate::android_main::bootlog(&format!(\n"
+    "                \"zeryth suppression {} mcpe_active={} overlay={} mode={}\",\n"
+    "                if present { \"on\" } else { \"off\" },\n"
+    "                self.mcpe_touch_active(),\n"
+    "                present,\n"
+    "                self.mcpe_mode_name(),\n"
+    "            ));\n"
+    "        }\n"
+    "        self.zeryth_overlay = present;\n"
+    "        // Zeryth C4: single source of truth - the render touch gate mirrors\n"
+    "        // the marker field (overlay present = launcher controls own touch).\n"
+    "        horizon_client_render::touch::set_zeryth_controls(present);\n"
+    "        // Zeryth C5: if the launcher's overlay becomes active while the\n"
+    "        // in-engine layout editor is open, close and discard it (Starling has\n"
+    "        // no such transition handling; the overlay panel would cover the\n"
+    "        // editor and the C4 gate suppresses its hit tests).\n"
+    "        if present && self.touch_controls.editor_active() {\n"
+    "            self.touch_controls.cancel_editor_discard();\n"
+    "            self.drain_editor_notices();\n"
+    "        }\n"
+    "    }\n",
+    "pub(in crate::game) fn zeryth_overlay_refresh_now(&mut self) {",
+)
+replace_once(
+    pad_rs,
+    "        if crate::android_main::zeryth_take_editor() {\n"
+    "            // Zeryth C5: the hub's \"Customize Controls\" asks the engine to\n"
+    "            // open the MCPE layout editor. Gated like the pause-menu entry\n"
+    "            // (Android, launcher overlay not active).\n"
+    "            if self.touch_editor_visible() && self.touch_controls.open_editor() {\n"
+    "                self.capture(false);\n"
+    "                crate::android_main::bootlog(\"mcpe editor opened (via hub)\");\n"
+    "                crate::android_main::bootlog(\"mcpe editor opened via hub request\");\n"
+    "            } else {\n"
+    "                crate::android_main::bootlog(\"zeryth jni hub editor requested\");\n"
+    "            }\n"
+    "        }\n",
+    "        if crate::android_main::zeryth_take_editor() {\n"
+    "            // Zeryth C5/H9: the hub's \"Customize Controls\" asks the engine\n"
+    "            // to open the MCPE layout editor. Refresh the marker stat first\n"
+    "            // so a scheme switch in the hub a moment ago (marker deleted)\n"
+    "            // is seen; open only while the ZL2/ZL1 overlay is not active\n"
+    "            // (the Kotlin side is JNI-only, mirroring\n"
+    "            // StarlingActivity.requestHubEditor; ZL2's Customize is disabled\n"
+    "            // in the hub by engineControlsEnabled).\n"
+    "            self.zeryth_overlay_refresh_now();\n"
+    "            if self.touch_editor_visible() && self.touch_controls.open_editor() {\n"
+    "                self.capture(false);\n"
+    "                crate::android_main::bootlog(\"customize: mcpe editor\");\n"
+    "                crate::android_main::bootlog(\"mcpe editor opened (via hub)\");\n"
+    "                crate::android_main::bootlog(\"mcpe editor opened via hub request\");\n"
+    "            } else {\n"
+    "                crate::android_main::bootlog(\"mcpe editor refused (overlay active)\");\n"
+    "                crate::android_main::bootlog(\"zeryth jni hub editor requested\");\n"
+    "            }\n"
+    "        }\n",
+    "crate::android_main::bootlog(\"customize: mcpe editor\");",
+)
+
+# 15e. window_handler.rs: mcpe_active/overlay/mode transition bootlog next to
+# the per-loop playing flag.
+replace_once(
+    wh_rs,
+    "        crate::android_main::zeryth_set_playing(\n"
+    "            self.title.is_none()\n"
+    "                && !self.pause\n"
+    "                && !self.pad_in_menu()\n"
+    "                && self.screen == Screen::Playing,\n"
+    "        );\n"
+    "        self.input_frame();\n",
+    "        crate::android_main::zeryth_set_playing(\n"
+    "            self.title.is_none()\n"
+    "                && !self.pause\n"
+    "                && !self.pad_in_menu()\n"
+    "                && self.screen == Screen::Playing,\n"
+    "        );\n"
+    "        // Zeryth H9: log the mcpe_active gate's transitions with the overlay\n"
+    "        // state and scheme.\n"
+    "        let mcpe_active = self.mcpe_touch_active();\n"
+    "        if mcpe_active != self.zeryth_mcpe_active {\n"
+    "            self.zeryth_mcpe_active = mcpe_active;\n"
+    "            crate::android_main::bootlog(&format!(\n"
+    "                \"mcpe_active={} overlay={} mode={}\",\n"
+    "                mcpe_active,\n"
+    "                self.zeryth_overlay,\n"
+    "                self.mcpe_mode_name(),\n"
+    "            ));\n"
+    "        }\n"
+    "        self.input_frame();\n",
+    "let mcpe_active = self.mcpe_touch_active();",
+)
+
+# 15f. hand.rs: the tap aim lives with the finger (poll_pads), not one tick.
+replace_once(
+    CLIENT / "src" / "game" / "items" / "hand.rs",
+    "    pub(super) fn release_tick_targets(&mut self) {\n"
+    "        self.tick_hit.set(None);\n"
+    "        self.tick_mob = None;\n"
+    "        // Zeryth C2: a tap's aim covered this tick's picks only.\n"
+    "        self.mcpe_tap_aim.set(None);\n"
+    "        self.physical_hotbar_presses.end_tick();\n"
+    "    }\n",
+    "    pub(super) fn release_tick_targets(&mut self) {\n"
+    "        self.tick_hit.set(None);\n"
+    "        self.tick_mob = None;\n"
+    "        // Zeryth C2: a tap's aim covered this tick's picks only; Zeryth H9:\n"
+    "        // the tap aim's lifetime is the finger's (set and cleared each poll\n"
+    "        // in poll_pads, as Starling's mobile.touch_aim follows controls.aim),\n"
+    "        // so a frame's catch-up ticks all see it; not cleared per tick.\n"
+    "        self.physical_hotbar_presses.end_tick();\n"
+    "    }\n",
+    "the tap aim's lifetime is the finger's",
+)
+
+# 15g. hud.rs: crosshair hidden in the tap schemes while MCPE touch owns play.
+hud_rs = CLIENT / "src" / "game" / "interface" / "hud.rs"
+replace_once(
+    hud_rs,
+    "            if self.camera_type.is_first_person()\n"
+    "                && (!spectator || self.spectator_crosshair())\n"
+    "                && !self.debug_crosshair()\n"
+    "                && !self.overlay_holds_view()\n"
+    "            {\n",
+    "            // Zeryth H9: the tap schemes hide the crosshair while the\n"
+    "            // in-engine MCPE controls own play (Starling's\n"
+    "            // touch_hides_crosshair; the overlay keeps it shown).\n"
+    "            if self.camera_type.is_first_person()\n"
+    "                && (!spectator || self.spectator_crosshair())\n"
+    "                && !self.debug_crosshair()\n"
+    "                && !self.overlay_holds_view()\n"
+    "                && !self.touch_hides_crosshair()\n"
+    "            {\n",
+    "&& !self.touch_hides_crosshair()",
+)
+
+# 15h. screens.rs: the Touch layout row is always shown on Android (Starling's
+# entry is not hidden by the overlay); it refreshes the marker stat and logs a
+# refusal when the overlay is active.
+screens_rs = CLIENT / "src" / "game" / "interface" / "screens.rs"
+replace_once(
+    screens_rs,
+    "            // Zeryth C5: the Touch layout row is hidden while the launcher's\n"
+    "            // ZL2/ZL1 overlay owns controls.\n"
+    "            if id == 31 && !self.touch_editor_visible() {\n"
+    "                continue;\n"
+    "            }\n",
+    "            // Zeryth H9: the Touch layout row is always shown on Android\n"
+    "            // (Starling's editor entry is not hidden by the overlay; C5\n"
+    "            // briefly gated it with if id == 31 && !self.touch_editor_visible() { continue; }).\n",
+    "Zeryth H9: the Touch layout row is always shown on Android",
+)
+replace_once(
+    screens_rs,
+    "                    && !(b.4 == 31 && !self.touch_editor_visible())\n",
+    "                    // Zeryth H9: the Touch layout row is always clickable on Android.\n"
+    "                    // (C5 gated it with && !(b.4 == 31 && !self.touch_editor_visible())).\n",
+    "Zeryth H9: the Touch layout row is always clickable on Android.",
+)
+replace_once(
+    screens_rs,
+    "        // The widget tuples are `Copy`: one small copy per press keeps the\n"
+    "        // build readable while the focus moves. Zeryth C5: the Touch layout\n"
+    "        // row takes no keyboard focus while the overlay owns controls.\n"
+    "        let buttons: Vec<_> = layout\n"
+    "            .buttons\n"
+    "            .iter()\n"
+    "            .copied()\n"
+    "            .filter(|b| !(b.4 == 31 && !self.touch_editor_visible()))\n"
+    "            .collect();\n",
+    "        // The widget tuples are `Copy`: one small copy per press keeps the\n"
+    "        // build readable while the focus moves (C5 filtered with\n"
+    "        // .filter(|b| !(b.4 == 31 && !self.touch_editor_visible()))).\n"
+    "        let buttons = layout.buttons.to_vec();\n",
+    "        let buttons = layout.buttons.to_vec();\n        let icons = layout.icons;\n",
+)
+replace_once(
+    screens_rs,
+    "            31 => {\n"
+    "                if self.touch_editor_visible() && self.touch_controls.open_editor() {\n"
+    "                    self.capture(false);\n"
+    "                    crate::android_main::bootlog(\"mcpe editor opened (via pause)\");\n"
+    "                }\n"
+    "            }\n",
+    "            31 => {\n"
+    "                // Zeryth H9: refresh the marker stat now (a hub scheme\n"
+    "                // switch a moment ago is seen), then open the editor only\n"
+    "                // while the ZL2/ZL1 overlay is not active (it would conflict;\n"
+    "                // Starling's own editor entry is never hidden because its\n"
+    "                // editor edits the ZL2 layout).\n"
+    "                self.zeryth_overlay_refresh_now();\n"
+    "                if self.touch_editor_visible() && self.touch_controls.open_editor() {\n"
+    "                    self.capture(false);\n"
+    "                    crate::android_main::bootlog(\"mcpe editor opened (via pause)\");\n"
+    "                } else {\n"
+    "                    crate::android_main::bootlog(\"mcpe editor refused (overlay active)\");\n"
+    "                }\n"
+    "            }\n",
+    "crate::android_main::bootlog(\"mcpe editor refused (overlay active)\");",
+)
+
+# 15i. options_ui.rs: the Touch Controls page shows a ZL2-overlay banner and no
+# rows while the overlay is active (Starling's hub disables engine controls
+# there; the engine's own page has no such gate in Starling, so this notes the
+# state instead of editing a layout that is not playing).
+opt_rs = CRATES / "horizon-client-render" / "src" / "options_ui.rs"
+replace_once(
+    opt_rs,
+    "            Page::Touch => {\n"
+    "                let mut rows = vec![Row::Header(\"Movement & Look Sensitivity\")];\n"
+    "                rows.push(Row::Big(Opt::TouchMode));\n",
+    "            Page::Touch => {\n"
+    "                if crate::touch::zeryth_controls() {\n"
+    "                    // Zeryth H9: under the ZL2/ZL1 overlay the engine's MCPE\n"
+    "                    // touch layout is not what plays (Starling's hub disables\n"
+    "                    // the engine controls there): point at the hub instead.\n"
+    "                    return vec![Row::Header(\n"
+    "                        \"ZL2 overlay active - switch control style in Zeryth Hub\",\n"
+    "                    )];\n"
+    "                }\n"
+    "                let mut rows = vec![Row::Header(\"Movement & Look Sensitivity\")];\n"
+    "                rows.push(Row::Big(Opt::TouchMode));\n",
+    "ZL2 overlay active - switch control style in Zeryth Hub",
 )
 
 print("patch: done")
