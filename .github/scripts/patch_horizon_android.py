@@ -455,6 +455,19 @@ pub(crate) fn mcpe_log_button(name: &'static str) {
     }
 }
 
+/// Zeryth H10b: the hub's "Engine Touch Settings" request: open the engine's
+/// Options page at Page::Touch. Consumed in poll_pads' JNI drain.
+pub static ZERYTH_TOUCH_SETTINGS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn zeryth_request_touch_settings() {
+    ZERYTH_TOUCH_SETTINGS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn zeryth_take_touch_settings() -> bool {
+    ZERYTH_TOUCH_SETTINGS.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Zeryth H10a: bootlog the first MCPE "..." drawer action token.
 pub(crate) fn mcpe_log_drawer_action(token: &str) {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1541,6 +1554,16 @@ pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativ
     _this: jni::objects::JObject,
 ) {
     horizon_client::android_main::zeryth_request_editor();
+}
+
+/// Zeryth H10b: the hub's "Engine Touch Settings" entry opens Options > Touch.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeRequestTouchSettings(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+) {
+    horizon_client::android_main::zeryth_request_touch_settings();
 }
 """
 game_am_path = GAME / "src" / "android_main.rs"
@@ -6600,6 +6623,66 @@ replace_once(
     "        }\n"
     "    }\n",
     "Zeryth H10a: a debug combination from the",
+)
+
+
+# --- 17. H10b: hub touch-settings entry + instant scheme switch --------------
+# 17a. pad/mod.rs: the hub's touch-settings JNI flag opens the engine's
+# Page::Touch options page, and a touch reload also re-stats the control-style
+# marker so the hub's scheme picker takes effect on the next frame.
+replace_once(
+    pad_rs,
+    "        if crate::android_main::zeryth_take_touch_reload() {\n"
+    "            let fresh =\n"
+    "                horizon_client_render::touch::Settings::load(&Self::touch_settings_path());\n"
+    "            self.touch_settings = fresh.clone();\n"
+    "            self.touch_controls.settings = fresh;\n"
+    "            self.touch_controls.clear();\n"
+    "            self.mcpe_tap_aim.set(None);\n"
+    "            crate::android_main::zeryth_clear_held();\n"
+    "            crate::android_main::bootlog(\"zeryth touch reload applied\");\n"
+    "        }\n",
+    "        if crate::android_main::zeryth_take_touch_reload() {\n"
+    "            // Zeryth H10b: a reload also re-stats the control-style marker,\n"
+    "            // so the hub's scheme picker takes effect on the next frame\n"
+    "            // (the hub writes/deletes zeryth-controls.json then reloads).\n"
+    "            self.zeryth_overlay_refresh_now();\n"
+    "            let fresh =\n"
+    "                horizon_client_render::touch::Settings::load(&Self::touch_settings_path());\n"
+    "            self.touch_settings = fresh.clone();\n"
+    "            self.touch_controls.settings = fresh;\n"
+    "            self.touch_controls.clear();\n"
+    "            self.mcpe_tap_aim.set(None);\n"
+    "            crate::android_main::zeryth_clear_held();\n"
+    "            crate::android_main::bootlog(\"zeryth touch reload applied\");\n"
+    "        }\n",
+    "Zeryth H10b: a reload also re-stats the control-style marker",
+)
+replace_once(
+    pad_rs,
+    "        let hub = crate::android_main::zeryth_take_hub();\n"
+    "        if hub != 0 {\n"
+    "            let source = if hub == 2 { \"drawer\" } else { \"pause\" };\n"
+    "            crate::android_main::bootlog(&format!(\"hub open requested via {source}\"));\n"
+    "            crate::android_main::zeryth_open_hub(source);\n"
+    "        }\n",
+    "        let hub = crate::android_main::zeryth_take_hub();\n"
+    "        if hub != 0 {\n"
+    "            let source = if hub == 2 { \"drawer\" } else { \"pause\" };\n"
+    "            crate::android_main::bootlog(&format!(\"hub open requested via {source}\"));\n"
+    "            crate::android_main::zeryth_open_hub(source);\n"
+    "        }\n"
+    "        // Zeryth H10b: the hub's \"Engine Touch Settings\" entry opens the\n"
+    "        // engine's own Touch Controls options page (Page::Touch: the C2 page\n"
+    "        // editing horizon-touch.json with the engine's full option set).\n"
+    "        if crate::android_main::zeryth_take_touch_settings() {\n"
+    "            crate::android_main::bootlog(\"hub touch settings requested\");\n"
+    "            self.zeryth_overlay_refresh_now();\n"
+    "            self.capture(false);\n"
+    "            self.open_options_at(false, horizon_client::options_ui::Page::Touch);\n"
+    "            crate::android_main::bootlog(\"touch page opened via hub\");\n"
+    "        }\n",
+    "touch page opened via hub",
 )
 
 print("patch: done")
