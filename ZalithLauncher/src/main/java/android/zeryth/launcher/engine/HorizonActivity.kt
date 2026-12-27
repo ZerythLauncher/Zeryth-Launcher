@@ -60,6 +60,9 @@ class HorizonActivity : NativeActivity() {
     /** ZL2/ZL1 controls overlay host (mirrors StarlingActivity's zerythControls). */
     private var zerythControls: ZerythControlsOverlay? = null
 
+    /** Zeryth H9: last logged overlay panel state (transition logging). */
+    private var lastOverlayLog: String? = null
+
     // --- Zeryth C3: JNI natives for EngineBridge (instance methods) ---------
 
     /** 回放一个合成的触摸指针事件（x/y 为可绘制表面的 0..1 比例）。 */
@@ -132,6 +135,26 @@ class HorizonActivity : NativeActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             hideSystemBars()
+            logOverlayState()
+        }
+    }
+
+    /**
+     * Zeryth H9: log the overlay panel's touchable/attached/marker/playing
+     * state when it changes ("overlay panel touchable=<bool> ..."), so a
+     * device log shows whether the panel is up and forwarding in MCPE mode.
+     */
+    private fun logOverlayState() {
+        val controls = zerythControls ?: return
+        val marker = overlayGameHome()?.let {
+            File(it, ZerythControlsOverlay.MARKER).isFile
+        } == true
+        val playing = EngineBridgeHost.active.isZerythPlaying()
+        val state =
+            "touchable=${controls.panelTouchable} attached=${controls.panelAttached} marker=$marker playing=$playing"
+        if (state != lastOverlayLog) {
+            lastOverlayLog = state
+            Log.i("ZerythControls", "overlay panel $state")
         }
     }
 
@@ -148,6 +171,9 @@ class HorizonActivity : NativeActivity() {
             val homeFile = overlayGameHome()
             zerythControls?.sync(homeFile != null, homeFile)
             zerythControls?.resume()
+            logOverlayState()
+            // The panel add is posted until the decor has a window token.
+            window.decorView.postDelayed({ logOverlayState() }, 250)
         } catch (t: Throwable) {
             // The controls are optional: a hosting failure must never take the
             // game down with it. Remove anything half-added.
@@ -161,6 +187,7 @@ class HorizonActivity : NativeActivity() {
 
     override fun onPause() {
         zerythControls?.pause()
+        logOverlayState()
         super.onPause()
     }
 

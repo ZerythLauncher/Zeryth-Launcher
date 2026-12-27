@@ -150,6 +150,14 @@ class ZerythControlsOverlay(private val activity: Activity) {
 
     val isHubOpen: Boolean get() = hubOpen
 
+    /** Whether the fullscreen panel window is currently added. */
+    val panelAttached: Boolean get() = host != null
+
+    /** Whether the added panel window accepts touches (no FLAG_NOT_TOUCHABLE). */
+    val panelTouchable: Boolean
+        get() = host != null &&
+            (windowParams?.flags?.and(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0)
+
     fun closeHub() {
         hubOpen = false
         layoutRevision++
