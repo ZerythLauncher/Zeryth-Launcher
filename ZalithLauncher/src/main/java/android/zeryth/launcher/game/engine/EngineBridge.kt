@@ -184,6 +184,15 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
     @Volatile
     private var hubOpen = false
 
+    // Zeryth H11: one-shot Logcat lines so a device log discriminates the
+    // ball FPS / playing-status paths (bootlog covers the engine side).
+    @Volatile
+    private var loggedFps = false
+    @Volatile
+    private var loggedFpsErr = false
+    @Volatile
+    private var loggedPlaying = false
+
     override fun sendTouchEvent(action: Int, pointer: Int, x: Float, y: Float) {
         try {
             activity.nativeSendTouchEvent(action, pointer, x, y)
@@ -264,17 +273,34 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
     }
 
     override fun isZerythPlaying(): Boolean = try {
-        activity.nativeZerythPlaying()
+        val playing = activity.nativeZerythPlaying()
+        if (playing && !loggedPlaying) {
+            loggedPlaying = true
+            Log.i(TAG, "ball playing first=true")
+        }
+        playing
     } catch (ignored: Throwable) {
         true
     }
 
     override fun getZerythFps(): Int? = try {
-        activity.nativeGetZerythFps()
+        val value = activity.nativeGetZerythFps()
+        if (value > 0 && !loggedFps) {
+            loggedFps = true
+            Log.i(TAG, "ball fps first nonzero=$value")
+        }
+        value
     } catch (e: UnsatisfiedLinkError) {
-        Log.w(TAG, "nativeGetZerythFps missing", e)
+        if (!loggedFpsErr) {
+            loggedFpsErr = true
+            Log.w(TAG, "ball fps jni err (nativeGetZerythFps missing)", e)
+        }
         null
-    } catch (ignored: Throwable) {
+    } catch (t: Throwable) {
+        if (!loggedFpsErr) {
+            loggedFpsErr = true
+            Log.w(TAG, "ball fps jni err", t)
+        }
         null
     }
 
