@@ -292,6 +292,57 @@ public class StarlingActivity extends NativeActivity {
 
     /** Force Close from an overlay: finish the game activity (which returns to the
      *  launcher), never kill the process outright. */
+    /**
+     * Zeryth H10b: the username of the selected engine account (the hub's
+     * status display). The launcher's profile store (filesDir/accounts/
+     * accounts.json: {accounts:[{provider,uuid,name}], selected:"<provider><uuid>"})
+     * holds online accounts; the launch args' --name holds offline ones.
+     */
+    public String currentAccountName() {
+        try {
+            java.io.File index = new java.io.File(getFilesDir(), "accounts/accounts.json");
+            if (index.isFile()) {
+                org.json.JSONObject root = new org.json.JSONObject(
+                        new String(java.nio.file.Files.readAllBytes(index.toPath()), "UTF-8"));
+                String selected = root.optString("selected", "");
+                org.json.JSONArray accounts = root.optJSONArray("accounts");
+                if (accounts != null && !selected.isEmpty()) {
+                    for (int i = 0; i < accounts.length(); i++) {
+                        org.json.JSONObject entry = accounts.optJSONObject(i);
+                        if (entry == null) continue;
+                        String key = entry.optString("provider", "microsoft")
+                                + entry.optString("uuid", "").replace("-", "").toLowerCase();
+                        if (selected.equals(key)) {
+                            String name = entry.optString("name", "");
+                            if (!name.isEmpty()) return name;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            java.io.File args = new java.io.File(getFilesDir(), "sunrise-args.txt");
+            if (args.isFile()) {
+                java.util.List<String> lines = java.nio.file.Files.readAllLines(args.toPath());
+                int at = lines.indexOf("--name");
+                if (at >= 0 && at + 1 < lines.size() && !lines.get(at + 1).isEmpty()) {
+                    return lines.get(at + 1);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "Steve";
+    }
+
+    /**
+     * Zeryth H10b: the running game activity, for the shared [EngineBridge]
+     * (StarlingBridge's recorder calls). Null when no game is alive.
+     */
+    public static StarlingActivity current() {
+        return currentInstance == null ? null : currentInstance.get();
+    }
+
     public static void finishCurrentGame() {
         final StarlingActivity game = currentInstance == null ? null : currentInstance.get();
         if (game != null) {
@@ -1156,6 +1207,10 @@ public class StarlingActivity extends NativeActivity {
                     if (routedHome != null) {
                         overlay.putExtra("zeryth_rust_home", routedHome);
                     }
+                    // Zeryth H10b: the catalog shows the Starling mods/Mod Lab sections.
+                    overlay.putExtra(
+                            android.zeryth.launcher.ui.activities.RustCatalogOverlayActivity.EXTRA_ENGINE_KIND,
+                            android.zeryth.launcher.ui.activities.RustCatalogOverlayActivity.ENGINE_KIND_STARLING);
                     setZerythHubOpen(true);
                     startActivity(overlay);
                 } catch (Exception ignored) {

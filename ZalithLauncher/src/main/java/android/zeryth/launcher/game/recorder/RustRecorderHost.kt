@@ -34,7 +34,6 @@ import android.widget.Toast
 import android.zeryth.launcher.ui.activities.EXTRA_OPEN_RECORDINGS
 import android.zeryth.launcher.ui.activities.MainActivity
 import android.zeryth.launcher.game.engine.EngineBridgeHost
-import io.github.juanluci.starling.StarlingActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -75,8 +74,9 @@ sealed interface RecorderStartPhase {
 
 /**
  * Pending Rust-recorder start that survives permission and MediaProjection
- * consent round-trips.  Owned by [StarlingActivity] (one instance per game
- * activity); the fields are only driven by [RustRecorderHost].
+ * consent round-trips.  Owned by the game activity (StarlingActivity or
+ * HorizonActivity, one instance per game activity); the fields are only
+ * driven by [RustRecorderHost].
  */
 class RecorderPendingStart {
     internal enum class Action {
@@ -109,7 +109,8 @@ class RecorderPendingStart {
 }
 
 /**
- * Host glue between the Rust engine's [StarlingActivity] and [GameRecorder].
+ * Host glue between the Rust engine's activity (StarlingActivity or
+ * HorizonActivity) and [GameRecorder].
  *
  * The Java activity only forwards results here, so all permission, consent and
  * foreground-service sequencing lives in one place:
@@ -125,10 +126,10 @@ class RecorderPendingStart {
  * surfaced through [phase] so the overlay can draw the full-screen mask.
  */
 object RustRecorderHost {
-    /** MediaProjection consent request; free in StarlingActivity (4101 is the document picker). */
+    /** MediaProjection consent request; free in StarlingActivity (4101 is the document picker) and HorizonActivity. */
     const val REQUEST_MEDIA_PROJECTION = 4102
 
-    /** Recorder permission request; free in StarlingActivity (3 is mod permissions). */
+    /** Recorder permission request; free in StarlingActivity (3 is mod permissions) and HorizonActivity. */
     const val REQUEST_RECORDER_PERMISSIONS = 4103
 
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -145,10 +146,10 @@ object RustRecorderHost {
     // Countdown state: the pending start, its activity and the queued step.
     // Only touched on the UI thread (start/confirm/cancel all run there).
     private var countdownPending: RecorderPendingStart? = null
-    private var countdownActivity: WeakReference<StarlingActivity>? = null
+    private var countdownActivity: WeakReference<Activity>? = null
     private var countdownRunnable: Runnable? = null
 
-    // ── public API used by StarlingActivity ─────────────────────────────────
+    // ── public API used by the game activity (Starling or Horizon) ──────────
 
     /**
      * Start the Rust recorder; safe from any thread (hops to the UI thread).
@@ -156,7 +157,7 @@ object RustRecorderHost {
      * its countdown and closes itself first.
      */
     @JvmStatic
-    fun start(activity: StarlingActivity, pending: RecorderPendingStart) {
+    fun start(activity: Activity, pending: RecorderPendingStart) {
         activity.runOnUiThread { beginStart(activity, pending) }
     }
 
@@ -211,7 +212,7 @@ object RustRecorderHost {
      * the game.
      */
     @JvmStatic
-    fun openRecordings(activity: StarlingActivity) {
+    fun openRecordings(activity: Activity) {
         try {
             val intent = Intent(activity, MainActivity::class.java)
                 .putExtra(EXTRA_OPEN_RECORDINGS, true)
@@ -232,7 +233,7 @@ object RustRecorderHost {
         else -> false
     }
 
-    /** StarlingActivity.onResume: re-assert pause suppression while a start is in flight. */
+    /** Host onResume: re-assert pause suppression while a start is in flight. */
     @JvmStatic
     fun onHostResume() {
         // The engine clears its hub-open flag atomically on Focused(true)
@@ -244,7 +245,7 @@ object RustRecorderHost {
     }
 
     /**
-     * StarlingActivity.onPause: cancel a running countdown (same as GameScreen's
+     * Host onPause: cancel a running countdown (same as GameScreen's
      * ON_PAUSE handler) and pause a running recording for a manual resume.
      *
      * WAITING_PERMISSIONS and WAITING_CONSENT are NOT cancelled here: the
@@ -260,7 +261,7 @@ object RustRecorderHost {
         }
     }
 
-    /** StarlingActivity.onDestroy, before the process-kill logic. */
+    /** Host onDestroy, before the process-kill logic. */
     @JvmStatic
     fun onHostDestroy(pending: RecorderPendingStart) {
         if (pending.action == RecorderPendingStart.Action.WAITING_CONSENT) {
@@ -280,7 +281,7 @@ object RustRecorderHost {
     /** @return true when this answer belongs to the recorder flow. */
     @JvmStatic
     fun onPermissionsResult(
-        activity: StarlingActivity,
+        activity: Activity,
         pending: RecorderPendingStart,
         requestCode: Int,
         grantResults: IntArray,
@@ -324,7 +325,7 @@ object RustRecorderHost {
     /** @return true when this answer belongs to the recorder flow. */
     @JvmStatic
     fun onActivityResult(
-        activity: StarlingActivity,
+        activity: Activity,
         pending: RecorderPendingStart,
         requestCode: Int,
         resultCode: Int,
@@ -354,7 +355,7 @@ object RustRecorderHost {
 
     // ── flow ───────────────────────────────────────────────────────────────
 
-    private fun beginStart(activity: StarlingActivity, pending: RecorderPendingStart) {
+    private fun beginStart(activity: Activity, pending: RecorderPendingStart) {
         if (pending.action != RecorderPendingStart.Action.NONE ||
             _phase.value !is RecorderStartPhase.Idle
         ) {
@@ -389,7 +390,7 @@ object RustRecorderHost {
     }
 
     private fun requestPermissionsOrContinue(
-        activity: StarlingActivity,
+        activity: Activity,
         pending: RecorderPendingStart,
     ) {
         val settings = pending.settings ?: run {
@@ -425,7 +426,7 @@ object RustRecorderHost {
     }
 
     private fun continueAfterPermissions(
-        activity: StarlingActivity,
+        activity: Activity,
         pending: RecorderPendingStart,
     ) {
         val settings = pending.settings ?: run {
@@ -477,7 +478,7 @@ object RustRecorderHost {
      * Consent data/settings stay in [RecorderPendingStart] until launch/cancel.
      */
     private fun beginCountdownOrLaunch(
-        activity: StarlingActivity,
+        activity: Activity,
         pending: RecorderPendingStart,
         consentResultCode: Int,
         consentData: Intent?,
@@ -497,7 +498,7 @@ object RustRecorderHost {
         }
     }
 
-    private fun startCountdown(activity: StarlingActivity, pending: RecorderPendingStart) {
+    private fun startCountdown(activity: Activity, pending: RecorderPendingStart) {
         removeCountdownCallbacks()
         countdownPending = pending
         countdownActivity = WeakReference(activity)
@@ -552,7 +553,7 @@ object RustRecorderHost {
     }
 
     private fun launchSession(
-        activity: StarlingActivity,
+        activity: Activity,
         pending: RecorderPendingStart,
         consentResultCode: Int,
         consentData: Intent?,

@@ -31,6 +31,9 @@ object HorizonEngineLauncher {
     /** Intent extra: Horizon 私有 home 目录（预留给后续 JNI 使用）。 */
     const val EXTRA_HORIZON_ENGINE_HOME = "horizon_engine_home"
 
+    /** Zeryth H10b: the account username this game was launched with (hub status display). */
+    const val EXTRA_HORIZON_ACCOUNT = "horizon_account"
+
     /** 清单中声明的 Horizon NativeActivity 子类（仅沉浸式全屏，无游戏逻辑）。 */
     private const val HORIZON_ACTIVITY_CLASS = "android.zeryth.launcher.engine.HorizonActivity"
 
@@ -97,6 +100,7 @@ object HorizonEngineLauncher {
                 putExtra(EXTRA_HORIZON_ARGS_FILE, argsFile.absolutePath)
                 putExtra(EXTRA_HORIZON_GAME_DIR, engineHome.absolutePath)
                 putExtra(EXTRA_HORIZON_ENGINE_HOME, horizonHome.absolutePath)
+                putExtra(EXTRA_HORIZON_ACCOUNT, account?.username ?: "Steve")
                 // The controls overlay resolves the per-version layout override
                 // from this extra (same as StarlingActivity's launch intent).
                 putExtra(RustEngineLauncher.EXTRA_VERSION_DIR, versionDir.absolutePath)

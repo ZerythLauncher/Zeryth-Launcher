@@ -88,6 +88,7 @@ open class RustHubOverlayActivity : ComponentActivity() {
                         onForceClose = {
                             // Zeryth H10a: close the engine this hub is hosted by,
                             // whichever engine process the subclass runs in.
+                            EngineBridgeHost.active.setZerythHubOpen(false)
                             EngineBridgeHost.active.finishCurrentGame()
                             finish()
                         }
@@ -109,8 +110,9 @@ open class RustHubOverlayActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        // The engine reloads sunrise-touch.json before its next touch frame.
-        // (Hub-open flag is cleared engine-side on focus regain.)
+        // Zeryth H10b: the hub is closed again (recorder flows read the flag).
+        EngineBridgeHost.active.setZerythHubOpen(false)
+        // The engine reloads its touch settings before the next touch frame.
         EngineBridgeHost.active.requestTouchReload()
         super.onDestroy()
     }

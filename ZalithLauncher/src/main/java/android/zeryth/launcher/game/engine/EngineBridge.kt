@@ -47,6 +47,41 @@ interface EngineBridge {
     /** Zeryth H10a: the hub overlay's "force close" closes the hosting engine. */
     fun finishCurrentGame()
 
+    // Zeryth H10b: engine identity and hub-side capabilities.
+
+    /** True in the Horizon engine process; false in Starling's. */
+    val isHorizon: Boolean
+
+    /** Open the launcher's catalog overlay (mod store, resource packs, shaders). */
+    fun openCatalog()
+
+    /** Open the engine's touch-settings page (Horizon: Options > Touch Controls). */
+    fun requestTouchSettings()
+
+    /** The name of the account this game was launched with ("Steve" offline). */
+    fun currentAccountName(): String
+
+    // Zeryth H10b: the in-game recorder host (RustRecorderHost is activity-generic;
+    // Starling forwards to the running StarlingActivity, Horizon to HorizonActivity).
+
+    /** Start recording the game window (asks permissions/consent as needed). */
+    fun startRustRecorder()
+
+    /** Confirm the running recorder countdown immediately (skip remaining steps). */
+    fun confirmRustRecorderStart()
+
+    /** Cancel a running recorder countdown (full-screen mask tap). */
+    fun cancelRustRecorderStart()
+    fun pauseRustRecorder()
+    fun resumeRustRecorder()
+    fun stopRustRecorder()
+
+    /** True while a recorder session exists (preparing, recording, paused, finalising). */
+    fun isRustRecorderActive(): Boolean
+
+    /** Open the launcher's recordings screen from the in-game hub. */
+    fun openRustRecordings()
+
     companion object {
         /** ZL2 controls overlay: synthetic touch actions, mirrored by the Rust queue. */
         const val TOUCH_ACTION_DOWN = 0
@@ -93,6 +128,51 @@ object StarlingBridge : EngineBridge {
     override fun setZerythHubOpen(open: Boolean) = StarlingActivity.setZerythHubOpen(open)
 
     override fun finishCurrentGame() = StarlingActivity.finishCurrentGame()
+
+    override fun startRustRecorder() {
+        StarlingActivity.current()?.startRustRecorder()
+    }
+
+    override fun confirmRustRecorderStart() {
+        StarlingActivity.current()?.confirmRustRecorderStart()
+    }
+
+    override fun cancelRustRecorderStart() {
+        StarlingActivity.current()?.cancelRustRecorderStart()
+    }
+
+    override fun pauseRustRecorder() {
+        StarlingActivity.current()?.pauseRustRecorder()
+    }
+
+    override fun resumeRustRecorder() {
+        StarlingActivity.current()?.resumeRustRecorder()
+    }
+
+    override fun stopRustRecorder() {
+        StarlingActivity.current()?.stopRustRecorder()
+    }
+
+    override fun isRustRecorderActive(): Boolean =
+        StarlingActivity.current()?.isRustRecorderActive() ?: false
+
+    override fun openRustRecordings() {
+        StarlingActivity.current()?.openRecordingsFromHub()
+    }
+
+    override val isHorizon: Boolean = false
+
+    override fun openCatalog() {
+        StarlingActivity.current()?.openZerythCatalog()
+    }
+
+    override fun requestTouchSettings() {
+        // Starling's hub edits the engine's touch settings directly; the engine
+        // has no separate Options > Touch page hand-off (Horizon's does).
+    }
+
+    override fun currentAccountName(): String =
+        StarlingActivity.current()?.currentAccountName() ?: "Steve"
 }
 
 /**
@@ -143,11 +223,37 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
         }
     }
 
+    override val isHorizon: Boolean = true
+
     override fun requestHubEditor() {
+        // Zeryth H10b: dispatch by the control-style marker in the routed game
+        // home: MCPE -> the engine's in-engine layout editor (C5 JNI flag);
+        // ZL2 (marker present) -> the launcher's Kotlin ZL2 layout editor
+        // (ControlEditorActivity), the editor for the controls that play.
         try {
-            activity.nativeRequestHubEditor()
+            activity.requestHubEditorFromBridge()
         } catch (ignored: Throwable) {
         }
+    }
+
+    override fun openCatalog() {
+        try {
+            activity.openCatalogFromBridge()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    override fun requestTouchSettings() {
+        try {
+            activity.requestTouchSettingsFromBridge()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    override fun currentAccountName(): String = try {
+        activity.currentAccountName()
+    } catch (ignored: Throwable) {
+        "Steve"
     }
 
     override fun requestTouchReload() {
@@ -190,6 +296,46 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
             activity.runOnUiThread {
                 if (!activity.isFinishing) activity.finish()
             }
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    override fun startRustRecorder() {
+        try {
+            activity.startRustRecorder()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    override fun confirmRustRecorderStart() {
+        try {
+            activity.confirmRustRecorderStart()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    override fun cancelRustRecorderStart() {
+        try {
+            activity.cancelRustRecorderStart()
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    override fun pauseRustRecorder() = activity.pauseRustRecorder()
+
+    override fun resumeRustRecorder() = activity.resumeRustRecorder()
+
+    override fun stopRustRecorder() = activity.stopRustRecorder()
+
+    override fun isRustRecorderActive(): Boolean = try {
+        activity.isRustRecorderActive()
+    } catch (ignored: Throwable) {
+        false
+    }
+
+    override fun openRustRecordings() {
+        try {
+            activity.openRecordingsFromHub()
         } catch (ignored: Throwable) {
         }
     }

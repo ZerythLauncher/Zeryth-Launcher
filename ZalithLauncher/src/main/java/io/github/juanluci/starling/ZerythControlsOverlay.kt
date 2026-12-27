@@ -78,6 +78,7 @@ import android.zeryth.launcher.R
 import android.zeryth.launcher.context.GlobalContext
 import android.zeryth.launcher.context.readRawContent
 import android.zeryth.launcher.game.control.ControlLayoutResolver
+import android.zeryth.launcher.game.control.LayoutSource
 import android.zeryth.launcher.game.control.ControlManager
 import android.zeryth.launcher.game.control.BUILTIN_CONTROL_FILENAME
 import android.zeryth.launcher.game.control.LayoutRequest
@@ -123,8 +124,9 @@ class ZerythControlsOverlay(private val activity: Activity) {
         else -> false
     }
 
-    /** StarlingActivity hosts the Rust recorder; Horizon has no recorder host yet. */
-    private fun starlingHost(): StarlingActivity? = activity as? StarlingActivity
+    // Zeryth H10b: the recorder is hosted by both engines' activities through
+    // EngineBridgeHost.active (StarlingBridge -> StarlingActivity,
+    // HorizonBridge -> HorizonActivity); RustRecorderHost is activity-generic.
 
     private var host: ComposeView? = null
     private var owners: OverlayOwners? = null
@@ -145,6 +147,10 @@ class ZerythControlsOverlay(private val activity: Activity) {
     private var guiHidden by mutableStateOf(false)
     /** Whether the in-panel hub is open (outside Compose so Back can close it). */
     private var hubOpen by mutableStateOf(false)
+    /** Zeryth H10b: the ZL2 layout file the overlay last resolved (for the Kotlin ZL2 editor). */
+    @Volatile
+    var lastLayoutFile: File? = null
+        private set
     /** The ZL2 scheme is active (`zeryth-controls.json`): its layer + mouse only then. */
     private var zerythEnabled by mutableStateOf(false)
 
@@ -212,6 +218,7 @@ class ZerythControlsOverlay(private val activity: Activity) {
                         hubOpen = hubOpen,
                         zerythEnabled = zerythEnabled,
                         onSchemePolled = { handleSchemePolled(it) },
+                        onLayoutFile = { lastLayoutFile = it },
                         onLayoutChanged = { reloadLayout() },
                         onToggleGui = { guiHidden = !guiHidden },
                         onToggleHub = { hubOpen = !hubOpen },
@@ -233,22 +240,22 @@ class ZerythControlsOverlay(private val activity: Activity) {
                         },
                         onForceClose = { this@ZerythControlsOverlay.handleForceClose() },
                         onRecorderStart = {
-                            this@ZerythControlsOverlay.starlingHost()?.startRustRecorder()
+                            EngineBridgeHost.active.startRustRecorder()
                         },
                         onRecorderPause = {
-                            this@ZerythControlsOverlay.starlingHost()?.pauseRustRecorder()
+                            EngineBridgeHost.active.pauseRustRecorder()
                         },
                         onRecorderResume = {
-                            this@ZerythControlsOverlay.starlingHost()?.resumeRustRecorder()
+                            EngineBridgeHost.active.resumeRustRecorder()
                         },
                         onRecorderStop = {
-                            this@ZerythControlsOverlay.starlingHost()?.stopRustRecorder()
+                            EngineBridgeHost.active.stopRustRecorder()
                         },
                         onRecorderOpenRecordings = {
-                            this@ZerythControlsOverlay.starlingHost()?.openRecordingsFromHub()
+                            EngineBridgeHost.active.openRustRecordings()
                         },
                         onRecorderCountdownCancel = {
-                            this@ZerythControlsOverlay.starlingHost()?.cancelRustRecorderStart()
+                            EngineBridgeHost.active.cancelRustRecorderStart()
                         },
                         onSubmitError = { message ->
                             val text = message.message.toAndroidString(activity)
@@ -574,6 +581,7 @@ private fun ZalithControls(
     hubOpen: Boolean,
     zerythEnabled: Boolean,
     onSchemePolled: (Boolean) -> Unit,
+    onLayoutFile: (File?) -> Unit,
     onLayoutChanged: () -> Unit,
     onToggleGui: () -> Unit,
     onToggleHub: () -> Unit,
@@ -979,6 +987,14 @@ private fun ZalithControlsLayer(
             val resolved = ControlLayoutResolver.resolve(request, metrics) { message ->
                 Log.w("ZerythControls", message)
             } ?: return@runCatching null
+            // Zeryth H10b: only ZL2-format files open in the Kotlin ZL2 editor
+            // (legacy ZL1 layouts are converted in memory and have no editable file).
+            onLayoutFile(
+                when (resolved.source) {
+                    LayoutSource.LEGACY_ZL1, LayoutSource.BUILTIN_ZL1 -> null
+                    else -> resolved.file
+                }
+            )
             Log.i(
                 "ZerythControls",
                 "layout source=${resolved.source} file=${resolved.file?.absolutePath ?: "inline"}"

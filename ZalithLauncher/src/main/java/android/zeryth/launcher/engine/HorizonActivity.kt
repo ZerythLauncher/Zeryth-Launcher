@@ -33,9 +33,13 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.zeryth.launcher.game.engine.EngineBridgeHost
+import android.zeryth.launcher.game.recorder.RecorderPendingStart
+import android.zeryth.launcher.game.recorder.RustRecorderHost
 import android.zeryth.launcher.game.engine.HorizonBridge
 import android.zeryth.launcher.game.engine.StarlingBridge
 import android.zeryth.launcher.game.rustengine.HorizonEngineLauncher
+import android.zeryth.launcher.ui.activities.RustCatalogOverlayActivity
+import android.zeryth.launcher.ui.activities.startEditorActivity
 import io.github.juanluci.starling.ZerythControlsOverlay
 import java.io.File
 
@@ -63,6 +67,13 @@ class HorizonActivity : NativeActivity() {
 
     /** Zeryth H9: last logged overlay panel state (transition logging). */
     private var lastOverlayLog: String? = null
+
+    /** Zeryth H10b: pending Rust-recorder start across permissions/consent (mirrors StarlingActivity). */
+    private val recorderPending = RecorderPendingStart()
+
+    /** Zeryth H10b: the account username this game was launched with ("Steve" offline). */
+    @Volatile
+    private var accountName: String = "Steve"
 
     // --- Zeryth C3: JNI natives for EngineBridge (instance methods) ---------
 
@@ -93,8 +104,13 @@ class HorizonActivity : NativeActivity() {
     /** 请求引擎打开触控布局编辑器（Horizon 暂无编辑器，C5；保留桥接语义）。 */
     external fun nativeRequestHubEditor()
 
+    /** Zeryth H10b: 请求引擎打开引擎自带选项的触控页（Options > Touch Controls）。 */
+    external fun nativeRequestTouchSettings()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        accountName = intent?.getStringExtra(HorizonEngineLauncher.EXTRA_HORIZON_ACCOUNT)
+            ?.takeIf { it.isNotEmpty() } ?: "Steve"
         // Zeryth C3: the shared overlay/hub/recorder code talks to the engine
         // through this bridge; this process is Horizon.
         EngineBridgeHost.active = HorizonBridge(this)
@@ -161,6 +177,11 @@ class HorizonActivity : NativeActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Zeryth H10b: re-assert the engine pause suppression while a recorder start is in flight.
+        try {
+            RustRecorderHost.onHostResume()
+        } catch (ignored: Throwable) {
+        }
         // ZL2 controls overlay, hosted exactly as StarlingActivity does: created
         // on first resume, synced to the routed game home (the --game-dir the
         // engine uses; the marker lives in the same folder) and resumed once
@@ -187,6 +208,11 @@ class HorizonActivity : NativeActivity() {
     }
 
     override fun onPause() {
+        // Zeryth H10b: cancel a running countdown / pause a running recording.
+        try {
+            RustRecorderHost.onHostPause()
+        } catch (ignored: Throwable) {
+        }
         zerythControls?.pause()
         logOverlayState()
         super.onPause()
@@ -203,6 +229,11 @@ class HorizonActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        // Zeryth H10b: before the process can go away, let the recorder finalise.
+        try {
+            RustRecorderHost.onHostDestroy(recorderPending)
+        } catch (ignored: Throwable) {
+        }
         zerythControls?.destroy()
         zerythControls = null
         // Do not leave a destroyed activity behind in the shared bridge.
@@ -217,6 +248,9 @@ class HorizonActivity : NativeActivity() {
      * control-style marker writer uses (`Version.getGameDir()`, which equals
      * `resolveEngineHome(gameHome, versionDir)` = the engine's --game-dir).
      */
+    /** Zeryth H10b: the routed game home (public wrapper for the bridge). */
+    fun routedGameHome(): File? = overlayGameHome()
+
     private fun overlayGameHome(): File? {
         val extra = intent?.getStringExtra(HorizonEngineLauncher.EXTRA_HORIZON_GAME_DIR)
         if (!extra.isNullOrEmpty()) return File(extra)
@@ -306,6 +340,124 @@ class HorizonActivity : NativeActivity() {
         // is removed while the keyboard is up so keys receive touches.
         zerythControls?.setImeVisible(true)
         zerythControls?.setImeFieldOpen(true)
+    }
+
+    // --- Zeryth H10b: hub/catalog/touch-settings/account bridge -----------------
+
+    /** Zeryth H10b: the account username this game was launched with. */
+    fun currentAccountName(): String = accountName
+
+    /** Zeryth H10b: open the launcher's catalog overlay (routed home + engine kind horizon). */
+    fun openCatalogFromBridge() {
+        runOnUiThread {
+            try {
+                val overlay = Intent(this, RustCatalogOverlayActivity::class.java)
+                routedGameHome()?.absolutePath?.let { overlay.putExtra("zeryth_rust_home", it) }
+                overlay.putExtra(
+                    RustCatalogOverlayActivity.EXTRA_ENGINE_KIND,
+                    RustCatalogOverlayActivity.ENGINE_KIND_HORIZON
+                )
+                EngineBridgeHost.active.setZerythHubOpen(true)
+                startActivity(overlay)
+                Log.i("ZerythControls", "openCatalogFromBridge: started RustCatalogOverlayActivity (horizon)")
+            } catch (t: Throwable) {
+                Log.w("ZerythControls", "openCatalogFromBridge failed", t)
+            }
+        }
+    }
+
+    /** Zeryth H10b: ask the engine to open Options > Touch Controls (hub touch settings entry). */
+    fun requestTouchSettingsFromBridge() {
+        try {
+            nativeRequestTouchSettings()
+            Log.i("ZerythControls", "hub touch settings requested")
+        } catch (e: UnsatisfiedLinkError) {
+            Log.w("ZerythControls", "nativeRequestTouchSettings missing", e)
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    /**
+     * Zeryth H10b: Customize Controls, dispatched by the control-style marker
+     * in the routed game home: MCPE -> the engine's in-engine layout editor
+     * (C5 JNI flag); ZL2 (marker present) -> the launcher's Kotlin ZL2 layout
+     * editor on the layout the overlay resolved.
+     */
+    fun requestHubEditorFromBridge() {
+        val home = overlayGameHome()
+        val marker = home != null && File(home, ZerythControlsOverlay.MARKER).isFile
+        if (marker) {
+            val file = zerythControls?.lastLayoutFile
+            if (file != null && file.isFile) {
+                try {
+                    startEditorActivity(this, file)
+                    Log.i("ZerythControls", "customize: zl2 editor file=${file.absolutePath}")
+                    return
+                } catch (t: Throwable) {
+                    Log.w("ZerythControls", "customize: zl2 editor failed", t)
+                }
+            }
+            Log.w("ZerythControls", "customize: zl2 editor unavailable file=${file?.absolutePath}")
+            return
+        }
+        try {
+            nativeRequestHubEditor()
+            Log.i("ZerythControls", "customize: mcpe editor (jni)")
+        } catch (e: UnsatisfiedLinkError) {
+            Log.w("ZerythControls", "nativeRequestHubEditor missing", e)
+        } catch (ignored: Throwable) {
+        }
+    }
+
+    // --- Zeryth H10b: Rust recorder host (mirrors StarlingActivity) ---------
+
+    /** Start recording the Horizon window (asks permissions/consent as needed). */
+    fun startRustRecorder() {
+        RustRecorderHost.start(this, recorderPending)
+    }
+
+    fun confirmRustRecorderStart() {
+        RustRecorderHost.confirmCountdownStart(recorderPending)
+    }
+
+    fun cancelRustRecorderStart() {
+        RustRecorderHost.cancelStart(recorderPending)
+    }
+
+    fun pauseRustRecorder() {
+        RustRecorderHost.pause()
+    }
+
+    fun resumeRustRecorder() {
+        RustRecorderHost.resume()
+    }
+
+    fun stopRustRecorder() {
+        RustRecorderHost.stop()
+    }
+
+    fun isRustRecorderActive(): Boolean = RustRecorderHost.isActive()
+
+    fun openRecordingsFromHub() {
+        RustRecorderHost.openRecordings(this)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (RustRecorderHost.onActivityResult(this, recorderPending, requestCode, resultCode, data)) {
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        if (RustRecorderHost.onPermissionsResult(this, recorderPending, requestCode, grantResults)) {
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     @Suppress("DEPRECATION")
