@@ -455,6 +455,15 @@ pub(crate) fn mcpe_log_button(name: &'static str) {
     }
 }
 
+/// Zeryth H10a: bootlog the first MCPE "..." drawer action token.
+pub(crate) fn mcpe_log_drawer_action(token: &str) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        bootlog(&format!("mcpe drawer action {token}"));
+    }
+}
+
 /// Zeryth C3: JNI bridge from HorizonActivity's natives (the launcher's
 /// ZL1/ZL2 controls overlay) to the game loop. Mutexes are only held for a
 /// push/take, never across JNI or game logic; bounded so a stuck producer
@@ -636,6 +645,43 @@ pub fn zeryth_request_editor() {
 
 pub fn zeryth_take_editor() -> bool {
     ZERYTH_EDITOR.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Zeryth H10a: the engine's request to start the launcher's Zeryth Hub
+/// overlay: 0 = none, 1 = pause menu row, 2 = MCPE drawer. Set on the game
+/// thread (a pause-menu click); consumed by zeryth_drain in poll_pads, which
+/// logs the source and calls the JNI opener below.
+pub static ZERYTH_HUB: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
+
+pub fn zeryth_request_hub(source: u8) {
+    ZERYTH_HUB.store(source, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn zeryth_take_hub() -> u8 {
+    ZERYTH_HUB.swap(0, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// The JNI hand-off registered by the horizon-game cdylib's android_main
+/// (this crate forbids unsafe code and has no jni dependency; the cdylib has
+/// both). It calls HorizonActivity.openHubFromNative().
+static ZERYTH_HUB_OPENER: std::sync::Mutex<Option<fn(&str)>> =
+    std::sync::Mutex::new(None);
+
+pub fn zeryth_set_hub_opener(opener: fn(&str)) {
+    if let Ok(mut slot) = ZERYTH_HUB_OPENER.lock() {
+        *slot = Some(opener);
+    }
+}
+
+/// Ask the launcher to open its Zeryth Hub overlay (`source` names where the
+/// request came from) and bootlog the hand-off result.
+pub fn zeryth_open_hub(source: &str) {
+    let opener = ZERYTH_HUB_OPENER.lock().ok().and_then(|slot| *slot);
+    match opener {
+        Some(opener) => opener(source),
+        None => bootlog(&format!("hub jni open result err no opener (via {source})")),
+    }
 }
 
 /// Tokens read from horizon-args.txt; entry::prepare feeds them to the
@@ -1296,11 +1342,70 @@ fn main_stack_limit() -> String {
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
+/// Zeryth H10a: the JavaVM and NativeActivity jobject taken from the
+/// AndroidApp in android_main(app), for the hub hand-off below.
+static ZERYTH_VM: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static ZERYTH_ACTIVITY: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// Zeryth H10a: hand the engine's hub request (the pause menu's Zeryth Hub
+/// row) to HorizonActivity.openHubFromNative, which starts the launcher's
+/// Compose hub overlay (HorizonHubOverlayActivity) in this :horizon process.
+/// Runs on the game's android_main thread: attach the thread to the app's
+/// JavaVM, call the activity instance method, clear any pending JNI exception
+/// and bootlog the outcome. Mirrors Starling's android::open_zeryth_hub.
+#[allow(unsafe_code)]
+fn open_hub_jni(source: &str) {
+    use std::sync::atomic::Ordering;
+    let vm_ptr = ZERYTH_VM.load(Ordering::Acquire) as *mut jni::sys::JavaVM;
+    let activity_ptr = ZERYTH_ACTIVITY.load(Ordering::Acquire) as jni::sys::jobject;
+    let outcome: Result<(), String> = if vm_ptr.is_null() || activity_ptr.is_null() {
+        Err("null vm/activity".to_owned())
+    } else {
+        // SAFETY: vm_ptr and activity_ptr were taken from the live AndroidApp
+        // in android_main(app) below (its JavaVM and the NativeActivity);
+        // the activity stays alive while the game runs. The JavaVM wrapper
+        // borrows the VM for this call only, the thread guard detaches on
+        // drop, and openHubFromNative posts startActivity to the UI thread.
+        unsafe {
+            match jni::JavaVM::from_raw(vm_ptr) {
+                Ok(vm) => match vm.attach_current_thread() {
+                    Ok(mut env) => {
+                        let activity = jni::objects::JObject::from_raw(activity_ptr);
+                        match env.call_method(&activity, "openHubFromNative", "()V", &[]) {
+                            Ok(_) => Ok(()),
+                            Err(error) => {
+                                let _ = env.exception_clear();
+                                Err(error.to_string())
+                            }
+                        }
+                    }
+                    Err(error) => Err(error.to_string()),
+                },
+                Err(error) => Err(error.to_string()),
+            }
+        }
+    };
+    match outcome {
+        Ok(()) => bootlog(&format!("hub jni open result ok (via {source})")),
+        Err(error) => bootlog(&format!("hub jni open result err {error} (via {source})")),
+    }
+}
+
 /// winit/android-activity entry point: exported, unmangled, "Rust" ABI
 /// `fn android_main(app: AndroidApp)` (android-activity 0.6).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
+    // Zeryth H10a: keep the JavaVM/activity pointers and register the hub
+    // hand-off before the app is stored for the event loop.
+    ZERYTH_VM.store(app.vm_as_ptr(), std::sync::atomic::Ordering::Release);
+    ZERYTH_ACTIVITY.store(
+        app.activity_as_ptr(),
+        std::sync::atomic::Ordering::Release,
+    );
+    horizon_client::android_main::zeryth_set_hub_opener(open_hub_jni);
     // Panic hook FIRST: the Android spike has no visible stderr, so every
     // panic is appended to the same horizon-boot.log files as the milestones.
     std::panic::set_hook(Box::new(|info| {
@@ -5819,6 +5924,681 @@ replace_once(
     "                let mut rows = vec![Row::Header(\"Movement & Look Sensitivity\")];\n"
     "                rows.push(Row::Big(Opt::TouchMode));\n",
     "ZL2 overlay active - switch control style in Zeryth Hub",
+)
+
+# --- 16. H10a: Hub entry point (pause row, JNI openHub) + MCPE "..." drawer ---
+# 16a. screens.rs: the pause menu's "Zeryth Hub" row (id 32, Android only) and
+# its action (sets the hub request flag consumed by poll_pads' JNI drain).
+replace_once(
+    screens_rs,
+    "    let editor = u8::from(cfg!(target_os = \"android\"));\n"
+    "    let extra = u8::from(row3) + rows.len() as u8 + editor;\n",
+    "    let editor = u8::from(cfg!(target_os = \"android\"));\n"
+    "    // Zeryth H10a: Android adds a second row, the Zeryth Hub entry (id 32).\n"
+    "    let extra = u8::from(row3) + rows.len() as u8 + editor * 2;\n",
+    "Zeryth H10a: Android adds a second row",
+)
+replace_once(
+    screens_rs,
+    "    if cfg!(target_os = \"android\") {\n"
+    "        // Zeryth C5: the MCPE touch layout editor entry (label drawn as a\n"
+    "        // literal \"Touch layout\" for id 31).\n"
+    "        let y = y0 + 122.0 + 24.0 * (f32::from(u8::from(row3)) + rows.len() as f32);\n"
+    "        v.push((x0 + 4.0, y, 204.0, \"\", 31, true));\n"
+    "    }\n",
+    "    if cfg!(target_os = \"android\") {\n"
+    "        // Zeryth C5: the MCPE touch layout editor entry (label drawn as a\n"
+    "        // literal \"Touch layout\" for id 31).\n"
+    "        let y = y0 + 122.0 + 24.0 * (f32::from(u8::from(row3)) + rows.len() as f32);\n"
+    "        v.push((x0 + 4.0, y, 204.0, \"\", 31, true));\n"
+    "        // Zeryth H10a: the Zeryth Hub row (id 32). Starling has no pause\n"
+    "        // hub row (its hub entry is the floating hub button, which ZL2's\n"
+    "        // ball replaces), so Horizon's row is always shown on Android.\n"
+    "        v.push((x0 + 4.0, y + 24.0, 204.0, \"\", 32, true));\n"
+    "    }\n",
+    "Zeryth H10a: the Zeryth Hub row (id 32)",
+)
+replace_once(
+    screens_rs,
+    "                // Zeryth C5: the MCPE touch layout editor's pause-menu row.\n"
+    "                (31, _) => Text::literal(\"Touch layout\"),\n",
+    "                // Zeryth C5: the MCPE touch layout editor's pause-menu row.\n"
+    "                (31, _) => Text::literal(\"Touch layout\"),\n"
+    "                // Zeryth H10a: the Zeryth Hub overlay entry.\n"
+    "                (32, _) => Text::literal(\"Zeryth Hub\"),\n",
+    "(32, _) => Text::literal(\"Zeryth Hub\"),",
+)
+replace_once(
+    screens_rs,
+    "            30 => self.open_split_settings(),\n",
+    "            // Zeryth H10a: pause menu -> Zeryth Hub overlay. The flag is\n"
+    "            // consumed in poll_pads' JNI drain, which logs\n"
+    "            // \"hub open requested via pause\" and asks HorizonActivity to\n"
+    "            // start HorizonHubOverlayActivity in this process.\n"
+    "            32 => {\n"
+    "                crate::android_main::zeryth_request_hub(1);\n"
+    "            }\n"
+    "            30 => self.open_split_settings(),\n",
+    "crate::android_main::zeryth_request_hub(1);",
+)
+
+# 16b. touch/layout.rs: the More control at the end of Control (default
+# placement top-left, Starling's "..." spot), Settings::more_button (Starling's
+# show_control_hub) and serde padding so a horizon-touch.json saved before the
+# control (14 entries) still loads with More's default slot.
+layout_rs = CRATES / "horizon-client-render" / "src" / "touch" / "layout.rs"
+replace_once(
+    layout_rs,
+    "    Offhand,\n    Shield,\n}\n\n/// How many built-in controls a layout row holds.",
+    "    Offhand,\n    Shield,\n    /// Zeryth H10a: the \"...\" drawer button, at the end so the saved\n"
+    "    /// per-control arrays keep their existing indices.\n    More,\n}\n\n"
+    "/// How many built-in controls a layout row holds.",
+    "/// Zeryth H10a: the \"...\" drawer button",
+)
+replace_once(
+    layout_rs,
+    "    pub const ALL: [Self; 14] = [\n",
+    "    pub const ALL: [Self; 15] = [\n",
+    "[Self; 15]",
+)
+replace_once(
+    layout_rs,
+    "        Self::Offhand,\n        Self::Shield,\n    ];\n",
+    "        Self::Offhand,\n        Self::Shield,\n        Self::More,\n    ];\n",
+    "        Self::More,\n    ];\n",
+)
+replace_once(
+    layout_rs,
+    "            Self::Shield => \"Raise shield\",\n",
+    "            Self::Shield => \"Raise shield\",\n"
+    "            Self::More => \"More (...) drawer\",\n",
+    "Self::More => \"More (...) drawer\",",
+)
+replace_once(
+    layout_rs,
+    "    pub offhand_button: bool,\n    pub shield_button: bool,\n",
+    "    pub offhand_button: bool,\n    pub shield_button: bool,\n"
+    "    /// Zeryth H10a: the \"...\" drawer button shows (Starling's\n"
+    "    /// `show_control_hub`). The drawer holds Starling's utility keys.\n"
+    "    pub more_button: bool,\n",
+    "pub more_button: bool,",
+)
+replace_once(
+    layout_rs,
+    "    /// Per control: [`FOLLOW_SCHEME`], [`SHOWN`] or [`HIDDEN`].\n"
+    "    pub button_visibility: [u8; CONTROLS],\n"
+    "    /// One row of placements per [`Mode`], indexed by [`Control`].\n"
+    "    pub layouts: [[Placement; CONTROLS]; 3],\n",
+    "    /// Per control: [`FOLLOW_SCHEME`], [`SHOWN`] or [`HIDDEN`].\n"
+    "    /// Zeryth H10a: de_button_visibility pads a saved file from before the\n"
+    "    /// More control (14 entries) with its default slot.\n"
+    "    #[serde(deserialize_with = \"de_button_visibility\")]\n"
+    "    pub button_visibility: [u8; CONTROLS],\n"
+    "    /// One row of placements per [`Mode`], indexed by [`Control`].\n"
+    "    /// Zeryth H10a: de_layouts pads rows saved before the More control.\n"
+    "    #[serde(deserialize_with = \"de_layouts\")]\n"
+    "    pub layouts: [[Placement; CONTROLS]; 3],\n",
+    "deserialize_with = \"de_button_visibility\"",
+)
+replace_once(
+    layout_rs,
+    "            Placement::new(0.92, 0.36, 0.12),   // Shield\n        ];\n",
+    "            Placement::new(0.92, 0.36, 0.12),   // Shield\n"
+    "            Placement::new(0.065, 0.055, 0.075), // More (Zeryth H10a drawer)\n"
+    "        ];\n",
+    "Placement::new(0.065, 0.055, 0.075), // More (Zeryth H10a drawer)",
+)
+replace_once(
+    layout_rs,
+    "            offhand_button: false,\n            shield_button: true,\n",
+    "            offhand_button: false,\n            shield_button: true,\n            more_button: true,\n",
+    "            more_button: true,\n",
+)
+replace_once(
+    layout_rs,
+    "            Control::Offhand => self.offhand_button,\n",
+    "            Control::Offhand => self.offhand_button,\n            Control::More => self.more_button,\n",
+    "Control::More => self.more_button,",
+)
+replace_once(
+    layout_rs,
+    "fn finite_or(value: f32, fallback: f32) -> f32 {\n"
+    "    if value.is_finite() { value } else { fallback }\n"
+    "}\n",
+    "fn finite_or(value: f32, fallback: f32) -> f32 {\n"
+    "    if value.is_finite() { value } else { fallback }\n"
+    "}\n\n"
+    "/// Zeryth H10a: old horizon-touch.json files predate the More control; pad\n"
+    "/// the shorter array with FOLLOW_SCHEME so they still load.\n"
+    "fn de_button_visibility<'de, D>(deserializer: D) -> Result<[u8; CONTROLS], D::Error>\n"
+    "where\n"
+    "    D: serde::Deserializer<'de>,\n"
+    "{\n"
+    "    let saved = Vec::<u8>::deserialize(deserializer)?;\n"
+    "    let mut out = [FOLLOW_SCHEME; CONTROLS];\n"
+    "    for (slot, value) in out.iter_mut().zip(saved) {\n"
+    "        *slot = value;\n"
+    "    }\n"
+    "    Ok(out)\n"
+    "}\n\n"
+    "/// Zeryth H10a: old horizon-touch.json files predate the More control; keep\n"
+    "/// their saved placements and give the new slot the default placement.\n"
+    "fn de_layouts<'de, D>(deserializer: D) -> Result<[[Placement; CONTROLS]; 3], D::Error>\n"
+    "where\n"
+    "    D: serde::Deserializer<'de>,\n"
+    "{\n"
+    "    let saved = Vec::<Vec<Placement>>::deserialize(deserializer)?;\n"
+    "    let mut out = Settings::default().layouts;\n"
+    "    for (slot, row) in out.iter_mut().zip(saved) {\n"
+    "        for (cell, placement) in slot.iter_mut().zip(row) {\n"
+    "            *cell = placement;\n"
+    "        }\n"
+    "    }\n"
+    "    Ok(out)\n"
+    "}\n",
+    "Zeryth H10a: de_button_visibility",
+)
+
+# 16c. touch.rs: the drawer module, its fields, the touch routing (editor
+# first, then the open drawer, then custom buttons/controls/world), the More
+# button's land() toggle, and clear() closing the drawer / releasing HoldF3.
+touch_rs = CRATES / "horizon-client-render" / "src" / "touch.rs"
+replace_once(
+    touch_rs,
+    "mod custom;\nmod draw;\nmod editor;\n",
+    "mod custom;\nmod draw;\nmod drawer;\nmod editor;\n",
+    "mod drawer;",
+)
+replace_once(
+    touch_rs,
+    "    pub force_crosshair: bool,\n",
+    "    pub force_crosshair: bool,\n"
+    "    /// Zeryth H10a: the MCPE \"...\" drawer is open (Starling's TouchUi\n"
+    "    /// `expanded`): the utility strip and key grid show and take their taps.\n"
+    "    pub drawer_expanded: bool,\n"
+    "    /// Zeryth H10a: HoldF3 latch (Starling's `f3_latched`): F3 stays down.\n"
+    "    pub f3_latched: bool,\n"
+    "    /// Zeryth H10a: the drawer was just opened/closed (for the bootlog).\n"
+    "    drawer_announce: Option<bool>,\n"
+    "    /// Zeryth H10a: the last drawer action token (for the bootlog).\n"
+    "    drawer_action: Option<&'static str>,\n",
+    "/// Zeryth H10a: the MCPE \"...\" drawer is open",
+)
+replace_once(
+    touch_rs,
+    "                | Control::Settings\n                | Control::Perspective\n",
+    "                | Control::Settings\n                | Control::Perspective\n"
+    "                // Zeryth H10a: the \"...\" drawer is a shortcut too.\n"
+    "                | Control::More\n",
+    "// Zeryth H10a: the \"...\" drawer is a shortcut too.",
+)
+replace_once(
+    touch_rs,
+    "        if self.editor.is_some() {\n"
+    "            self.edit_touch(id, point, started, ended);\n"
+    "            return [0.0; 2];\n"
+    "        }\n"
+    "        if self.custom_update(id, point, started, ended) {\n",
+    "        if self.editor.is_some() {\n"
+    "            self.edit_touch(id, point, started, ended);\n"
+    "            return [0.0; 2];\n"
+    "        }\n"
+    "        // Zeryth H10a: an open \"...\" drawer takes its own taps first\n"
+    "        // (before the custom buttons, the controls and the world gestures).\n"
+    "        if self.drawer_update(id, point, started, ended) {\n"
+    "            return [0.0; 2];\n"
+    "        }\n"
+    "        if self.custom_update(id, point, started, ended) {\n",
+    "if self.drawer_update(id, point, started, ended) {",
+)
+replace_once(
+    touch_rs,
+    "            Some(Control::Shield) => {\n"
+    "                self.clicked = true;\n"
+    "                self.pending.triggers[0] = 1.0;\n"
+    "                Role::Shield\n"
+    "            }\n",
+    "            Some(Control::Shield) => {\n"
+    "                self.clicked = true;\n"
+    "                self.pending.triggers[0] = 1.0;\n"
+    "                Role::Shield\n"
+    "            }\n"
+    "            Some(Control::More) => {\n"
+    "                // Zeryth H10a: the \"...\" button opens or closes the drawer.\n"
+    "                self.clicked = true;\n"
+    "                self.drawer_expanded = !self.drawer_expanded;\n"
+    "                self.drawer_announce = Some(self.drawer_expanded);\n"
+    "                Role::Ignore\n"
+    "            }\n",
+    "self.drawer_announce = Some(self.drawer_expanded);",
+)
+replace_once(
+    touch_rs,
+    "        self.perspective_requested = false;\n"
+    "        // Zeryth C5: an interrupted gesture drops its drag; the editor and\n",
+    "        self.perspective_requested = false;\n"
+    "        // Zeryth H10a: closing the controls closes the drawer and lets go\n"
+    "        // of a latched HoldF3 (Starling closes its floating menu).\n"
+    "        if self.drawer_expanded {\n"
+    "            self.drawer_expanded = false;\n"
+    "            self.drawer_announce = Some(false);\n"
+    "        }\n"
+    "        if self.f3_latched {\n"
+    "            self.f3_latched = false;\n"
+    "            self.key_events.push((\"key.keyboard.f3\".to_owned(), false));\n"
+    "        }\n"
+    "        // Zeryth C5: an interrupted gesture drops its drag; the editor and\n",
+    "Zeryth H10a: closing the controls closes the drawer",
+)
+
+# 16d. touch/draw.rs: the More button's "..." label and drawing the open
+# drawer over the controls (the draw() early returns keep it hidden under the
+# editor and the ZL2/ZL1 overlay).
+draw_rs = CRATES / "horizon-client-render" / "src" / "touch" / "draw.rs"
+replace_once(
+    draw_rs,
+    "            Control::Inventory => return \"...\".to_owned(),\n",
+    "            Control::Inventory => return \"...\".to_owned(),\n"
+    "            // Zeryth H10a: the drawer toggle (Starling's \"...\" More button).\n"
+    "            Control::More => return \"...\".to_owned(),\n",
+    "Control::More => return \"...\".to_owned(),",
+)
+replace_once(
+    draw_rs,
+    "            if inner > 0.0 {\n"
+    "                disc(b, a, center, inner, rgba(255, 255, 255, 90));\n"
+    "                ring(b, a, center, inner, rgba(255, 255, 255, 220));\n"
+    "            }\n"
+    "        }\n"
+    "    }\n",
+    "            if inner > 0.0 {\n"
+    "                disc(b, a, center, inner, rgba(255, 255, 255, 90));\n"
+    "                ring(b, a, center, inner, rgba(255, 255, 255, 220));\n"
+    "            }\n"
+    "        }\n"
+    "        // Zeryth H10a: the expanded \"...\" drawer draws over the controls.\n"
+    "        self.draw_drawer(b, a);\n"
+    "    }\n",
+    "self.draw_drawer(b, a);",
+)
+
+# 16e. touch/drawer.rs: the drawer itself (Starling's strip + key grid +
+# HoldF3, mapped onto Horizon key tokens).
+drawer_rs = CRATES / "horizon-client-render" / "src" / "touch" / "drawer.rs"
+DRAWER_RS = '''// Zeryth H10a: the MCPE "..." drawer, ported from Starling's Android utility
+// drawer (`sunrise-client/src/android_control_ui.rs`: `TouchUi::action` with
+// `Action::More`, the F3/F5/Chat strip and the 4 x 7 `KEYS` grid at :960-1030,
+// `TouchUi::draw` at :1069-1150; dispatched in
+// `mobile_controls/mod.rs:2055-2110`). Starling draws it as a GUI-pixel strip
+// at the top-left; here the strip and key grid are laid out from the More
+// control's placement in surface fractions, so the layout editor can move the
+// "..." button like any other control. Actions go out through the same
+// `key_events` queue the MCPE buttons use (the game dispatches it with its key
+// bindings).
+use super::{Control, TouchControls, layout};
+use crate::hud::{HudAtlas, HudBatch, rgba};
+
+/// What a drawer button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DrawerAction {
+    /// A one-shot key press (press and release), as Starling's `Action::Key`.
+    Key(&'static str),
+    /// A debug combination: F3 held around the key (`Action::DebugCombo`).
+    Combo(&'static str),
+    /// Toggle F3 held (Starling's HoldF3 / `Action::LatchF3`).
+    LatchF3,
+}
+
+/// Starling's strip beside "...": F3, F5, Chat (android_control_ui.rs:1006-1017).
+/// Starling's "Keys" button opens its own built-in soft keyboard, which
+/// Horizon does not have, so it is not drawn.
+const STRIP: [(&str, DrawerAction); 3] = [
+    ("F3", DrawerAction::Key("key.keyboard.f3")),
+    ("F5", DrawerAction::Key("key.keyboard.f5")),
+    ("Chat", DrawerAction::Key("key.keyboard.t")),
+];
+
+/// Starling's key grid (`KEYS`, 4 columns x 7 rows): labels and order verbatim,
+/// each mapped to Horizon's key token (`keybinds::key_name`). Pick sends the
+/// middle mouse button as Starling's `Action::Pick` does, and the F3+... entries
+/// are Starling's `Action::DebugCombo`.
+const KEYS: [(&str, DrawerAction); 28] = [
+    ("F1", DrawerAction::Key("key.keyboard.f1")),
+    ("F2", DrawerAction::Key("key.keyboard.f2")),
+    ("F3", DrawerAction::Key("key.keyboard.f3")),
+    ("F4", DrawerAction::Key("key.keyboard.f4")),
+    ("F5", DrawerAction::Key("key.keyboard.f5")),
+    ("F6", DrawerAction::Key("key.keyboard.f6")),
+    ("F7", DrawerAction::Key("key.keyboard.f7")),
+    ("F8", DrawerAction::Key("key.keyboard.f8")),
+    ("F9", DrawerAction::Key("key.keyboard.f9")),
+    ("F10", DrawerAction::Key("key.keyboard.f10")),
+    ("F11", DrawerAction::Key("key.keyboard.f11")),
+    ("F12", DrawerAction::Key("key.keyboard.f12")),
+    ("Tab", DrawerAction::Key("key.keyboard.tab")),
+    ("Swap", DrawerAction::Key("key.keyboard.f")),
+    ("Drop", DrawerAction::Key("key.keyboard.q")),
+    ("Adv", DrawerAction::Key("key.keyboard.l")),
+    ("Chat", DrawerAction::Key("key.keyboard.t")),
+    ("/", DrawerAction::Key("key.keyboard.slash")),
+    ("Enter", DrawerAction::Key("key.keyboard.enter")),
+    ("Esc", DrawerAction::Key("key.keyboard.escape")),
+    ("Shift", DrawerAction::Key("key.keyboard.left.shift")),
+    ("Ctrl", DrawerAction::Key("key.keyboard.left.control")),
+    ("Inv", DrawerAction::Key("key.keyboard.e")),
+    ("Pick", DrawerAction::Key("key.mouse.middle")),
+    ("F3+B", DrawerAction::Combo("key.keyboard.b")),
+    ("F3+G", DrawerAction::Combo("key.keyboard.g")),
+    ("F3+A", DrawerAction::Combo("key.keyboard.a")),
+    ("F3+T", DrawerAction::Combo("key.keyboard.t")),
+];
+
+/// The gap between drawer buttons, as a fraction of the More button's size.
+const GAP: f32 = 0.25;
+
+impl TouchControls {
+    /// Zeryth H10a: every drawer button and the panel it covers, as
+    /// `[x, y, w, h]` in surface fractions, laid out from the More button's
+    /// placement and this surface's aspect.
+    fn drawer_layout(&self) -> (Vec<([f32; 4], &'static str, DrawerAction)>, [f32; 4]) {
+        let aspect = self.aspect();
+        let [mx, my, mw, mh] = self.placement(Control::More).rect(aspect);
+        let s = mh.max(0.04);
+        let gap_x = GAP * s / aspect;
+        let gap_y = GAP * s;
+        let mut buttons: Vec<([f32; 4], &'static str, DrawerAction)> =
+            Vec::with_capacity(STRIP.len() + KEYS.len() + 1);
+        // Starling's expanded strip right of "...": F3, F5, Chat.
+        let bar_w = 1.65 * s / aspect;
+        let mut x = mx + mw + gap_x;
+        for (label, action) in STRIP {
+            let bx = x.min(1.0 - bar_w).max(0.0);
+            buttons.push(([bx, my, bar_w, s], label, action));
+            x += bar_w + gap_x;
+        }
+        // The key grid below: 4 columns x 7 rows in Starling's order.
+        let cell_w = 2.4 * s / aspect;
+        let row_y = my + s + gap_y;
+        let rows = (KEYS.len() + 3) / 4;
+        for (i, (label, action)) in KEYS.iter().enumerate() {
+            let col = i % 4;
+            let row = i / 4;
+            let bx = (mx + (col as f32) * (cell_w + gap_x))
+                .min(1.0 - cell_w)
+                .max(0.0);
+            let by = (row_y + (row as f32) * (s + gap_y))
+                .min(1.0 - s)
+                .max(0.0);
+            buttons.push(([bx, by, cell_w, s], label, action));
+        }
+        // The HoldF3 latch below the grid (Starling's "HoldF3"/"F3 ON").
+        let latch_y = (row_y + rows as f32 * (s + gap_y))
+            .min(1.0 - s)
+            .max(0.0);
+        buttons.push((
+            [mx.min(1.0 - cell_w).max(0.0), latch_y, cell_w, s],
+            if self.f3_latched { "F3 ON" } else { "HoldF3" },
+            DrawerAction::LatchF3,
+        ));
+        let right = (mx + 4.0 * cell_w + 3.0 * gap_x).max(x - gap_x).min(1.0);
+        let bottom = (latch_y + s + gap_y).min(1.0);
+        let panel = [
+            mx.max(0.0),
+            my.max(0.0),
+            (right - mx).max(0.0),
+            (bottom - my).max(0.0),
+        ];
+        (buttons, panel)
+    }
+
+    /// Zeryth H10a: the drawer's part of `update()`. A touch down on the open
+    /// drawer's panel is consumed here: a button runs its action, a gap is
+    /// swallowed (Starling's `action()` returns None inside its grid); the
+    /// More button itself stays a control so it still toggles the drawer.
+    pub(super) fn drawer_update(
+        &mut self,
+        id: u64,
+        point: [f32; 2],
+        started: bool,
+        ended: bool,
+    ) -> bool {
+        if !self.drawer_expanded || !started {
+            return false;
+        }
+        let aspect = self.aspect();
+        let more = self.placement(Control::More).rect(aspect);
+        if layout::contains(more, point) {
+            return false;
+        }
+        let (buttons, panel) = self.drawer_layout();
+        if !layout::contains(panel, point) {
+            return false;
+        }
+        self.ignore(id);
+        if ended {
+            self.fingers.remove(&id);
+        }
+        for (rect, _, action) in buttons {
+            if layout::contains(rect, point) {
+                self.run_drawer_action(action);
+                break;
+            }
+        }
+        true
+    }
+
+    /// Zeryth H10a: queue a drawer button's action through the same `key_events`
+    /// queue the MCPE controls use (the game dispatches it with its key
+    /// bindings), and remember the token for the first-action bootlog.
+    fn run_drawer_action(&mut self, action: DrawerAction) {
+        self.clicked = true;
+        self.drawer_action = Some(match action {
+            DrawerAction::Key(token) => {
+                self.key_events.push((token.to_owned(), true));
+                self.key_events.push((token.to_owned(), false));
+                token
+            }
+            DrawerAction::Combo(token) => {
+                // One event; the game's MCPE dispatch holds F3 around it.
+                self.key_events.push((format!("debug:{token}"), true));
+                token
+            }
+            DrawerAction::LatchF3 => {
+                self.f3_latched = !self.f3_latched;
+                self.key_events
+                    .push(("key.keyboard.f3".to_owned(), self.f3_latched));
+                if self.f3_latched {
+                    "f3 latch on"
+                } else {
+                    "f3 latch off"
+                }
+            }
+        });
+    }
+
+    /// Zeryth H10a: the last drawer action's token, for the first-action bootlog.
+    pub fn take_drawer_action(&mut self) -> Option<&'static str> {
+        self.drawer_action.take()
+    }
+
+    /// Zeryth H10a: the drawer was opened (`Some(true)`) or closed (`Some(false)`).
+    pub fn take_drawer_change(&mut self) -> Option<bool> {
+        self.drawer_announce.take()
+    }
+
+    /// Zeryth H10a: draw the open drawer (strip, key grid, HoldF3) over the
+    /// controls. The More button itself is an ordinary control.
+    pub(super) fn draw_drawer(&self, b: &mut HudBatch, a: &HudAtlas) {
+        if !self.drawer_expanded {
+            return;
+        }
+        let (buttons, panel) = self.drawer_layout();
+        b.fill(
+            a,
+            panel[0] * b.width,
+            panel[1] * b.height,
+            panel[2] * b.width,
+            panel[3] * b.height,
+            rgba(16, 18, 24, 150),
+        );
+        for (rect, label, action) in buttons {
+            let bounds = [
+                rect[0] * b.width,
+                rect[1] * b.height,
+                rect[2] * b.width,
+                rect[3] * b.height,
+            ];
+            let pressed = matches!(action, DrawerAction::LatchF3) && self.f3_latched;
+            super::draw::button(b, a, bounds, label, pressed, rgba(255, 255, 255, 215));
+        }
+    }
+}
+'''
+if drawer_rs.is_file() and drawer_rs.read_text(encoding="utf-8") == DRAWER_RS:
+    print(f"patch: {drawer_rs.relative_to(ROOT)}: already present")
+else:
+    drawer_rs.write_text(DRAWER_RS, encoding="utf-8")
+    print(f"patch: {drawer_rs.relative_to(ROOT)}: written")
+
+# 16f. pad/mod.rs: the hub request drain (logs the source, calls the JNI
+# opener), the drawer's debug combos / raw mouse buttons / debug_key in the
+# MCPE token dispatch, and the drawer's open/close + action bootlogs.
+pad_rs = CLIENT / "src" / "game" / "interface" / "pad" / "mod.rs"
+replace_once(
+    pad_rs,
+    "            } else {\n"
+    "                crate::android_main::bootlog(\"mcpe editor refused (overlay active)\");\n"
+    "                crate::android_main::bootlog(\"zeryth jni hub editor requested\");\n"
+    "            }\n"
+    "        }\n"
+    "        let window_id = self\n",
+    "            } else {\n"
+    "                crate::android_main::bootlog(\"mcpe editor refused (overlay active)\");\n"
+    "                crate::android_main::bootlog(\"zeryth jni hub editor requested\");\n"
+    "            }\n"
+    "        }\n"
+    "        // Zeryth H10a: the engine's request to open the launcher's Zeryth Hub\n"
+    "        // overlay (the pause menu's Zeryth Hub row; the ZL2 overlay opens its\n"
+    "        // own in-overlay hub, and Starling has no hub button in the \"...\"\n"
+    "        // drawer either). Logs the source and hands it to the cdylib's JNI\n"
+    "        // opener (HorizonActivity.openHubFromNative), which bootlogs the\n"
+    "        // result (\"hub jni open result ok|err ...\").\n"
+    "        let hub = crate::android_main::zeryth_take_hub();\n"
+    "        if hub != 0 {\n"
+    "            let source = if hub == 2 { \"drawer\" } else { \"pause\" };\n"
+    "            crate::android_main::bootlog(&format!(\"hub open requested via {source}\"));\n"
+    "            crate::android_main::zeryth_open_hub(source);\n"
+    "        }\n"
+    "        let window_id = self\n",
+    "hub open requested via {source}",
+)
+replace_once(
+    pad_rs,
+    "        ) = if self.mcpe_touch_active()\n"
+    "            || self.zeryth_marker_playing()\n"
+    "            || self.touch_controls.editor_active()\n"
+    "        {\n"
+    "            let mut touch = self.touch_controls.poll_state();\n",
+    "        ) = if self.mcpe_touch_active()\n"
+    "            || self.zeryth_marker_playing()\n"
+    "            || self.touch_controls.editor_active()\n"
+    "        {\n"
+    "            // Zeryth H10a: the \"...\" drawer's open/close and first action.\n"
+    "            if let Some(open) = self.touch_controls.take_drawer_change() {\n"
+    "                crate::android_main::bootlog(if open {\n"
+    "                    \"mcpe drawer opened\"\n"
+    "                } else {\n"
+    "                    \"mcpe drawer closed\"\n"
+    "                });\n"
+    "            }\n"
+    "            if let Some(token) = self.touch_controls.take_drawer_action() {\n"
+    "                crate::android_main::mcpe_log_drawer_action(token);\n"
+    "            }\n"
+    "            let mut touch = self.touch_controls.poll_state();\n",
+    "crate::android_main::mcpe_log_drawer_action(token);",
+)
+replace_once(
+    pad_rs,
+    "    fn mcpe_dispatch_touch_tokens(&mut self, tokens: Vec<(String, bool)>) {\n"
+    "        for (token, down) in tokens {\n"
+    "            if let Some(mapping) = token.strip_prefix(\"action:\") {\n"
+    "                let default = horizon_client::keybinds::KeyBinds::default_of(mapping);\n"
+    "                if let Some(key) = horizon_client::keybinds::key_code(default) {\n"
+    "                    if let Err(error) = self.mapped_key_event(key, down, false) {\n"
+    "                        log::warn!(\"Zeryth MCPE key {token}: {error}\");\n"
+    "                    }\n"
+    "                } else if let Some(button) =\n"
+    "                    horizon_client::keybinds::mouse_button(default)\n"
+    "                {\n"
+    "                    if let Err(error) = self.mouse_mapping(button, down, Source::Keyboard) {\n"
+    "                        log::warn!(\"Zeryth MCPE mouse {token}: {error}\");\n"
+    "                    }\n"
+    "                }\n"
+    "            } else if let Some(key) = horizon_client::keybinds::key_code(&token) {\n"
+    "                if let Err(error) = self.mapped_key_event(key, down, false) {\n"
+    "                    log::warn!(\"Zeryth MCPE key {token}: {error}\");\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "    }\n",
+    "    fn mcpe_dispatch_touch_tokens(&mut self, tokens: Vec<(String, bool)>) {\n"
+    "        for (token, down) in tokens {\n"
+    "            // Zeryth H10a: a debug combination from the \"...\" drawer: F3\n"
+    "            // held around the key, as Starling's Action::DebugCombo does.\n"
+    "            if let Some(name) = token.strip_prefix(\"debug:\") {\n"
+    "                if !down {\n"
+    "                    continue;\n"
+    "                }\n"
+    "                if let Some(key) = horizon_client::keybinds::key_code(name) {\n"
+    "                    let held = self.debug_keys.modifier_down;\n"
+    "                    if !held {\n"
+    "                        self.debug_key(KeyCode::F3, horizon_client::debug_keys::KeyAction::Press);\n"
+    "                    }\n"
+    "                    self.debug_key(key, horizon_client::debug_keys::KeyAction::Press);\n"
+    "                    self.debug_key(key, horizon_client::debug_keys::KeyAction::Release);\n"
+    "                    if !held {\n"
+    "                        self.debug_key(KeyCode::F3, horizon_client::debug_keys::KeyAction::Release);\n"
+    "                    }\n"
+    "                }\n"
+    "                continue;\n"
+    "            }\n"
+    "            let action = if down {\n"
+    "                horizon_client::debug_keys::KeyAction::Press\n"
+    "            } else {\n"
+    "                horizon_client::debug_keys::KeyAction::Release\n"
+    "            };\n"
+    "            if let Some(mapping) = token.strip_prefix(\"action:\") {\n"
+    "                let default = horizon_client::keybinds::KeyBinds::default_of(mapping);\n"
+    "                if let Some(key) = horizon_client::keybinds::key_code(default) {\n"
+    "                    if self.debug_key(key, action) {\n"
+    "                        continue;\n"
+    "                    }\n"
+    "                    if let Err(error) = self.mapped_key_event(key, down, false) {\n"
+    "                        log::warn!(\"Zeryth MCPE key {token}: {error}\");\n"
+    "                    }\n"
+    "                } else if let Some(button) =\n"
+    "                    horizon_client::keybinds::mouse_button(default)\n"
+    "                {\n"
+    "                    if let Err(error) = self.mouse_mapping(button, down, Source::Keyboard) {\n"
+    "                        log::warn!(\"Zeryth MCPE mouse {token}: {error}\");\n"
+    "                    }\n"
+    "                }\n"
+    "            } else if let Some(key) = horizon_client::keybinds::key_code(&token) {\n"
+    "                if self.debug_key(key, action) {\n"
+    "                    continue;\n"
+    "                }\n"
+    "                if let Err(error) = self.mapped_key_event(key, down, false) {\n"
+    "                    log::warn!(\"Zeryth MCPE key {token}: {error}\");\n"
+    "                }\n"
+    "            } else if let Some(button) = horizon_client::keybinds::mouse_button(&token) {\n"
+    "                // Zeryth H10a: the drawer's Pick button sends mouse.middle.\n"
+    "                if let Err(error) = self.mouse_mapping(button, down, Source::Keyboard) {\n"
+    "                    log::warn!(\"Zeryth MCPE mouse {token}: {error}\");\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "    }\n",
+    "Zeryth H10a: a debug combination from the",
 )
 
 print("patch: done")
