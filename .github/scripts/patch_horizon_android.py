@@ -469,15 +469,23 @@ pub fn zeryth_take_touch_settings() -> bool {
 }
 
 /// Zeryth H14: bootlog the bundled MCPE touch textures found in the HUD
-/// atlas (sprites gui/bedrock/*), or that the fallback art is in use.
+/// atlas (sprites gui/bedrock/*) against the bundled pack total. Nothing is
+/// drawn as rect art when one is missing: the control is skipped, so this
+/// line is how a short pack shows up.
 pub(crate) fn mcpe_log_touch_textures(count: usize) {
     use std::sync::atomic::{AtomicBool, Ordering};
     static LOGGED: AtomicBool = AtomicBool::new(false);
     if !LOGGED.swap(true, Ordering::Relaxed) {
-        if count > 0 {
-            bootlog(&format!("touch textures loaded count={count}"));
+        let total = horizon_client_render::touch::TOUCH_TEXTURE_TOTAL;
+        let missing = total.saturating_sub(count);
+        if missing == 0 {
+            bootlog(&format!(
+                "touch textures loaded count={count} expected={total}"
+            ));
         } else {
-            bootlog("touch textures missing, fallback art");
+            bootlog(&format!(
+                "touch textures loaded count={count} expected={total} missing={missing}"
+            ));
         }
     }
 }
@@ -7124,221 +7132,15 @@ replace_once(
     "pub use draw::{back_button_at, back_button_rect};",
 )
 
-# 19c. draw.rs: Starling MCPE icons, square joystick, Back button.
-# - per-control draw: icon buttons instead of text plates (Swap/Shield/More keep text).
-replace_once(
-    draw_rs,
-    "            button(b, a, bounds, &self.label(control), pressed, color);\n"
-    "        }\n"
-    "        self.draw_custom(b, a);\n",
-    "            // Zeryth H13: Starling MCPE icon buttons (bevel plate + pixel\n"
-    "            // glyph: sword, arrows, cross, chevrons, dots, pause, gear,\n"
-    "            // chat/debug/perspective); Swap, Shield and the \"...\" More\n"
-    "            // button stay text labels as in Starling.\n"
-    "            match control_icon(\n"
-    "                control,\n"
-    "                self.swimming,\n"
-    "                self.vertical_movement,\n"
-    "                self.mounted,\n"
-    "                self.settings.mode,\n"
-    "            ) {\n"
-    "                Some(icon) => icon_button(b, a, bounds, icon, pressed, color),\n"
-    "                None => button(b, a, bounds, &self.label(control), pressed, color),\n"
-    "            }\n"
-    "        }\n"
-    "        self.draw_custom(b, a);\n",
-    "Some(icon) => icon_button(b, a, bounds, icon, pressed, color),",
-)
-# - joystick: Starling's square frame + square knob.
-replace_once(
-    draw_rs,
-    "        let middle = [x + size / 2.0, y + size / 2.0];\n"
-    "        let [r, g, blue, opacity] = color.to_le_bytes();\n"
-    "        ring(b, a, middle, size / 2.0, color);\n"
-    "        disc(b, a, middle, size / 2.0, rgba(0, 0, 0, opacity / 3));\n"
-    "        let knob = knob(middle, state.left, size);\n"
-    "        disc(b, a, knob, size * 0.17, rgba(r, g, blue, opacity / 2));\n"
-    "        ring(b, a, knob, size * 0.17, color);\n",
-    "        let middle = [x + size / 2.0, y + size / 2.0];\n"
-    "        // Zeryth H13: Starling's square MCPE joystick (ui/joystick_frame +\n"
-    "        // the square knob at 0.33..0.67 shifted by the stick): a translucent\n"
-    "        // square base with a soft edge and a square knob, drawn from rects.\n"
-    "        let [_, _, _, opacity] = color.to_le_bytes();\n"
-    "        let a_op = f32::from(opacity) / 255.0;\n"
-    "        b.fill(a, x, y, size, size, rgba(0, 0, 0, (a_op * 60.0) as u8));\n"
-    "        let edge = (size * 0.035).max(1.0);\n"
-    "        for e in [\n"
-    "            [x, y, size, edge],\n"
-    "            [x, y + size - edge, size, edge],\n"
-    "            [x, y, edge, size],\n"
-    "            [x + size - edge, y, edge, size],\n"
-    "        ] {\n"
-    "            b.fill(a, e[0], e[1], e[2], e[3], rgba(255, 255, 255, (a_op * 135.0) as u8));\n"
-    "        }\n"
-    "        let kc = knob(middle, state.left, size);\n"
-    "        let k = size * 0.34;\n"
-    "        let kx = kc[0] - k / 2.0;\n"
-    "        let ky = kc[1] - k / 2.0;\n"
-    "        b.fill(a, kx, ky, k, k, rgba(255, 255, 255, (a_op * 70.0) as u8));\n"
-    "        for e in [\n"
-    "            [kx, ky, k, edge],\n"
-    "            [kx, ky + k - edge, k, edge],\n"
-    "            [kx, ky, edge, k],\n"
-    "            [kx + k - edge, ky, edge, k],\n"
-    "        ] {\n"
-    "            b.fill(a, e[0], e[1], e[2], e[3], rgba(255, 255, 255, (a_op * 210.0) as u8));\n"
-    "        }\n",
-    "Zeryth H13: Starling's square MCPE joystick",
-)
-# - helpers + Back button before the test module.
+# 19c. draw.rs: the screen Back button, and the helpers its rect/hit-test use.
+# Zeryth H14: the MCPE control buttons and the joystick are drawn from the
+# exact bundled bedrock sprites by 20b; this section no longer adds the H13
+# rect-art icons (Icon/control_icon/icon_button) or the rect-drawn joystick,
+# so no fallback art exists on any normal draw path.
+# - Back button helpers before the test module.
 replace_once(
     draw_rs,
     "#[cfg(test)]\nmod tests {\n",
-    "#[derive(Clone, Copy, PartialEq, Eq)]\n"
-    "enum Icon {\n"
-    "    Up,\n"
-    "    Down,\n"
-    "    Sneak,\n"
-    "    Attack,\n"
-    "    Interact,\n"
-    "    Sprint,\n"
-    "    MoreDots,\n"
-    "    Pause,\n"
-    "    Gear,\n"
-    "    Chat,\n"
-    "    Debug,\n"
-    "    Eye,\n"
-    "}\n\n"
-    "/// Zeryth H13: the MCPE icon of a built-in control (Starling's sprite names\n"
-    "/// ui/attack sword, ui/jump up arrow, ui/sneak down arrow, ui/sprint double\n"
-    "/// chevron, ui/interact cross, ui/more-dots dots, ui/pause_icon bars,\n"
-    "/// ui/gear, and the top-row chat/debug/perspective icons). Swap, Shield and\n"
-    "/// More keep their text labels as in Starling.\n"
-    "fn control_icon(\n"
-    "    control: Control,\n"
-    "    swimming: bool,\n"
-    "    vertical: bool,\n"
-    "    mounted: bool,\n"
-    "    mode: Mode,\n"
-    ") -> Option<Icon> {\n"
-    "    Some(match control {\n"
-    "        Control::Sprint => Icon::Sprint,\n"
-    "        Control::Attack => Icon::Attack,\n"
-    "        Control::Use => Icon::Interact,\n"
-    "        Control::Jump if swimming || vertical => Icon::Up,\n"
-    "        Control::Sneak if swimming || vertical => Icon::Down,\n"
-    "        Control::Sneak if mounted => Icon::Down,\n"
-    "        Control::Jump if mode == Mode::Dpad => Icon::Up,\n"
-    "        Control::Sneak if mode == Mode::Dpad => Icon::Sneak,\n"
-    "        Control::Jump => Icon::Up,\n"
-    "        Control::Sneak => Icon::Sneak,\n"
-    "        Control::Pause => Icon::Pause,\n"
-    "        Control::Inventory => Icon::MoreDots,\n"
-    "        Control::Settings => Icon::Gear,\n"
-    "        Control::Chat => Icon::Chat,\n"
-    "        Control::Debug => Icon::Debug,\n"
-    "        Control::Perspective => Icon::Eye,\n"
-    "        Control::Offhand | Control::Shield | Control::Move | Control::More => return None,\n"
-    "    })\n"
-    "}\n\n"
-    "/// Zeryth H13: Starling's `fitted_sprite` fallback art — a dark bevel plate\n"
-    "/// with a near-white pixel glyph — drawn from HudBatch rects. Starling's\n"
-    "/// `gui/bedrock/ui/*` atlas art comes from the Mojang bedrock-samples overlay\n"
-    "/// pack, which Horizon does not bundle; this is Starling's own fallback.\n"
-    "fn icon_button(\n"
-    "    b: &mut HudBatch,\n"
-    "    a: &HudAtlas,\n"
-    "    bounds: [f32; 4],\n"
-    "    icon: Icon,\n"
-    "    pressed: bool,\n"
-    "    color: u32,\n"
-    ") {\n"
-    "    let [x, y, w, h] = bounds;\n"
-    "    let [_, _, _, alpha] = color.to_le_bytes();\n"
-    "    let a16 = u16::from(alpha);\n"
-    "    let bg = rgba(58, 58, 62, (a16 * if pressed { 215 } else { 185 } / 255) as u8);\n"
-    "    let hi = rgba(215, 215, 222, (a16 * if pressed { 120 } else { 210 } / 255) as u8);\n"
-    "    let lo = rgba(28, 28, 32, (a16 * 220 / 255) as u8);\n"
-    "    let fg = rgba(242, 242, 246, alpha);\n"
-    "    let bw = (w.min(h) * 0.065).clamp(1.2, 3.0);\n"
-    "    let drop = if pressed { bw * 0.5 } else { 0.0 };\n"
-    "    let (x, y) = (x + drop * 0.5, y + drop * 0.5);\n"
-    "    b.fill(a, x, y, w, h, lo);\n"
-    "    b.fill(a, x + bw, y + bw, (w - bw * 2.0).max(1.0), (h - bw * 2.0).max(1.0), bg);\n"
-    "    b.fill(a, x + bw, y + bw, (w - bw * 2.0).max(1.0), bw, hi);\n"
-    "    b.fill(a, x + bw, y + bw, bw, (h - bw * 2.0).max(1.0), hi);\n"
-    "    let cx = x + w * 0.5;\n"
-    "    let cy = y + h * 0.5;\n"
-    "    let u = w.min(h) * 0.085;\n"
-    "    let mut r = |dx: f32, dy: f32, rw: f32, rh: f32, c: u32| {\n"
-    "        b.fill(a, cx + dx * u, cy + dy * u, rw * u, rh * u, c);\n"
-    "    };\n"
-    "    match icon {\n"
-    "        Icon::Up => {\n"
-    "            r(-1.0, -2.6, 2.0, 1.2, fg);\n"
-    "            r(-2.0, -1.4, 4.0, 1.2, fg);\n"
-    "            r(-1.0, -0.2, 2.0, 2.8, fg);\n"
-    "        }\n"
-    "        Icon::Down => {\n"
-    "            r(-1.0, -2.6, 2.0, 1.0, fg);\n"
-    "            r(-2.0, -1.6, 4.0, 1.2, fg);\n"
-    "            r(-1.0, -0.4, 2.0, 2.4, fg);\n"
-    "            r(-2.6, 2.0, 5.2, 0.8, fg);\n"
-    "        }\n"
-    "        Icon::Sneak => {\n"
-    "            r(-1.0, -2.4, 2.0, 4.8, fg);\n"
-    "            r(-2.4, -1.0, 4.8, 2.0, fg);\n"
-    "            r(-0.8, -0.8, 1.6, 1.6, bg);\n"
-    "        }\n"
-    "        Icon::Attack => {\n"
-    "            for step in -2..=2 {\n"
-    "                let sf = step as f32;\n"
-    "                r(sf - 0.6, -sf - 0.6, 1.3, 1.3, fg);\n"
-    "            }\n"
-    "            r(-2.4, 0.4, 2.6, 0.9, fg);\n"
-    "            r(-2.6, -0.3, 0.9, 0.9, fg);\n"
-    "        }\n"
-    "        Icon::Interact => {\n"
-    "            r(-2.8, -0.45, 5.6, 0.9, fg);\n"
-    "            r(-0.45, -2.8, 0.9, 5.6, fg);\n"
-    "        }\n"
-    "        Icon::Sprint => {\n"
-    "            r(-2.6, -2.0, 1.3, 4.0, fg);\n"
-    "            r(-1.0, -2.0, 1.3, 4.0, fg);\n"
-    "            r(0.8, -2.0, 1.3, 4.0, fg);\n"
-    "        }\n"
-    "        Icon::MoreDots => {\n"
-    "            for dx in [-2.2, 0.0, 2.2] {\n"
-    "                r(dx - 0.6, -0.6, 1.2, 1.2, fg);\n"
-    "            }\n"
-    "        }\n"
-    "        Icon::Pause => {\n"
-    "            r(-1.8, -2.2, 1.2, 4.4, fg);\n"
-    "            r(0.6, -2.2, 1.2, 4.4, fg);\n"
-    "        }\n"
-    "        Icon::Gear => {\n"
-    "            r(-2.6, -0.6, 5.2, 1.2, fg);\n"
-    "            r(-0.6, -2.6, 1.2, 5.2, fg);\n"
-    "            r(-1.7, -1.7, 3.4, 3.4, fg);\n"
-    "            r(-0.8, -0.8, 1.6, 1.6, bg);\n"
-    "        }\n"
-    "        Icon::Chat => {\n"
-    "            r(-2.4, -2.0, 4.8, 3.2, fg);\n"
-    "            r(-1.2, 1.2, 1.4, 1.0, fg);\n"
-    "            r(-0.8, -0.4, 1.6, 0.8, bg);\n"
-    "        }\n"
-    "        Icon::Debug => {\n"
-    "            r(-1.2, -2.4, 2.4, 4.8, fg);\n"
-    "            r(-2.4, -1.2, 4.8, 2.4, fg);\n"
-    "            r(-0.6, -0.6, 1.2, 1.2, bg);\n"
-    "        }\n"
-    "        Icon::Eye => {\n"
-    "            r(-2.6, -0.8, 5.2, 1.6, fg);\n"
-    "            r(-1.6, -1.6, 3.2, 3.2, fg);\n"
-    "            r(-0.7, -0.7, 1.4, 1.4, bg);\n"
-    "        }\n"
-    "    }\n"
-    "}\n\n"
     "/// Zeryth H13: Starling's screen Back button rect in GUI pixels\n"
     "/// (TouchUi::draw `button(\"Back\", width - 53, 3, 50)`; action() hit-test\n"
     "/// `width-53..w-3` x `3..23`).\n"
@@ -7556,83 +7358,170 @@ replace_once(
 )
 
 # --- 20. H14: exact Starling MCPE textures, Back button fix, tap exclusivity ---
-# 20a. touch.rs: export the atlas texture count helper.
+# 20a. touch.rs: re-export the atlas texture count helper and the bundled
+# pack total it is bootlogged against (mod draw is private to the crate).
 replace_once(
     touch_rs,
     "pub use draw::{back_button_at, back_button_rect};\n",
     "pub use draw::{back_button_at, back_button_rect};\n"
-    "// Zeryth H14: count of bundled gui/bedrock/* sprites in the HUD atlas.\n"
-    "pub use draw::touch_texture_count;\n",
-    "pub use draw::touch_texture_count;",
+    "// Zeryth H14: count of bundled gui/bedrock/* sprites in the HUD atlas and\n"
+    "// the PNG total of the bundled pack the bootlog compares it with.\n"
+    "pub use draw::{touch_texture_count, TOUCH_TEXTURE_TOTAL};\n",
+    "pub use draw::{touch_texture_count, TOUCH_TEXTURE_TOTAL};",
 )
 
 # 20b. draw.rs: Starling's exact bedrock textures (sprites gui/bedrock/<name>,
-# the H14 bundled Mojang overlay pack) with the H13 rect art only as fallback.
+# the H14 bundled Mojang overlay pack). Zeryth H14: no rect/text fallback on
+# any MCPE control path -- Swap, Shield and More keep Starling's text plate,
+# and a missing sprite draws nothing (`touch textures loaded count=<n>` in the
+# bootlog is what flags it). `button`/`menu_frame` stay for non-MCPE uses.
 replace_once(
     draw_rs,
-    "            // Zeryth H13: Starling MCPE icon buttons (bevel plate + pixel\n"
-    "            // glyph: sword, arrows, cross, chevrons, dots, pause, gear,\n"
-    "            // chat/debug/perspective); Swap, Shield and the \"...\" More\n"
-    "            // button stay text labels as in Starling.\n"
-    "            match control_icon(\n"
-    "                control,\n"
-    "                self.swimming,\n"
-    "                self.vertical_movement,\n"
-    "                self.mounted,\n"
-    "                self.settings.mode,\n"
-    "            ) {\n"
-    "                Some(icon) => icon_button(b, a, bounds, icon, pressed, color),\n"
-    "                None => button(b, a, bounds, &self.label(control), pressed, color),\n"
-    "            }\n",
+    "            button(b, a, bounds, &self.label(control), pressed, color);\n"
+    "        }\n"
+    "        self.draw_custom(b, a);\n",
     "            // Zeryth H14: Starling's exact MCPE textures (bundled bedrock\n"
     "            // overlay: sprites gui/bedrock/ui/*, gui/bedrock/controls/*,\n"
-    "            // gui/bedrock/gui), with the H13 rect art only when a texture\n"
-    "            // is missing at runtime.\n"
-    "            if !self.draw_control_texture(b, a, control, bounds, pressed, color) {\n"
-    "                match control_icon(\n"
-    "                    control,\n"
-    "                    self.swimming,\n"
-    "                    self.vertical_movement,\n"
-    "                    self.mounted,\n"
-    "                    self.settings.mode,\n"
-    "                ) {\n"
-    "                    Some(icon) => icon_button(b, a, bounds, icon, pressed, color),\n"
-    "                    None => button(b, a, bounds, &self.label(control), pressed, color),\n"
-    "                }\n"
-    "            }\n",
+    "            // gui/bedrock/gui). Swap, Shield and More keep Starling's text\n"
+    "            // plate; a built-in control whose sprite is missing is skipped\n"
+    "            // (the bootlog texture count flags it), never drawn as rect art.\n"
+    "            if matches!(control, Control::Offhand | Control::Shield | Control::More) {\n"
+    "                button(b, a, bounds, &self.label(control), pressed, color);\n"
+    "            } else {\n"
+    "                self.draw_control_texture(b, a, control, bounds, pressed, color);\n"
+    "            }\n"
+    "        }\n"
+    "        self.draw_custom(b, a);\n",
     "self.draw_control_texture(b, a, control, bounds, pressed, color)",
 )
-# joystick: textured first (Starling's frame + knob rects), H13 square fallback second.
+# move: Starling's 3x3 D-pad sprites and the exact frame + knob textures.
+# Zeryth H14: both replace the H13 rect joystick/D-pad outright; a missing
+# texture draws nothing rather than falling back to rect art.
 replace_once(
     draw_rs,
-    "        let middle = [x + size / 2.0, y + size / 2.0];\n"
-    "        // Zeryth H13: Starling's square MCPE joystick (ui/joystick_frame +\n",
-    "        let middle = [x + size / 2.0, y + size / 2.0];\n"
-    "        // Zeryth H14: Starling's exact joystick textures: ui/joystick_frame\n"
-    "        // over the whole square and ui/joystick_knob at 0.33..0.67 shifted by\n"
-    "        // the stick (Starling android_controls.rs).\n"
-    "        if fitted_tex(b, a, \"ui/joystick_frame\", [x, y, size, size], color) {\n"
-    "            let kc = knob(middle, state.left, size);\n"
-    "            let k = size * 0.34;\n"
-    "            fitted_tex(\n"
-    "                b,\n"
-    "                a,\n"
-    "                \"ui/joystick_knob\",\n"
-    "                [kc[0] - k / 2.0, kc[1] - k / 2.0, k, k],\n"
-    "                color,\n"
-    "            );\n"
+    "        if self.settings.mode == Mode::Dpad {\n"
+    "            let cell = size / 3.0;\n"
+    "            for ([dx, dy], label, pressed) in dpad(state.left) {\n"
+    "                let bounds = [x + cell * dx, y + cell * dy, cell, cell];\n"
+    "                button(b, a, bounds, label, pressed, color);\n"
+    "            }\n"
     "            return;\n"
     "        }\n"
-    "        // Zeryth H13: Starling's square MCPE joystick (ui/joystick_frame +\n",
-    "fitted_tex(b, a, \"ui/joystick_frame\", [x, y, size, size], color)",
+    "        let middle = [x + size / 2.0, y + size / 2.0];\n"
+    "        let [r, g, blue, opacity] = color.to_le_bytes();\n"
+    "        ring(b, a, middle, size / 2.0, color);\n"
+    "        disc(b, a, middle, size / 2.0, rgba(0, 0, 0, opacity / 3));\n"
+    "        let knob = knob(middle, state.left, size);\n"
+    "        disc(b, a, knob, size * 0.17, rgba(r, g, blue, opacity / 2));\n"
+    "        ring(b, a, knob, size * 0.17, color);\n"
+    "    }\n",
+    "        if self.settings.mode == Mode::Dpad {\n"
+    "            // Zeryth H14: Starling's 3x3 D-pad from the bundled bedrock\n"
+    "            // sprites: controls/{up,left,right,down}[_pressed] in the four\n"
+    "            // edge cells, plus controls/{up,down}_{left,right}[_pressed]\n"
+    "            // while the vertical axis is held (vanilla shows no diagonals\n"
+    "            // at rest). Missing art draws nothing, never rect art.\n"
+    "            let cell = size / 3.0;\n"
+    "            for ([dx, dy], slug, pressed) in dpad(state.left) {\n"
+    "                let base = format!(\"controls/{slug}\");\n"
+    "                let name = dpad_sprite(a, &base, pressed);\n"
+    "                fitted_tex(b, a, &name, [x + cell * dx, y + cell * dy, cell, cell], color);\n"
+    "            }\n"
+    "            if state.left[1].abs() > 0.2 {\n"
+    "                let (dy, prefix) = if state.left[1] > 0.0 {\n"
+    "                    (0.0, \"up\")\n"
+    "                } else {\n"
+    "                    (2.0, \"down\")\n"
+    "                };\n"
+    "                for (dx, suffix) in [(0.0, \"left\"), (2.0, \"right\")] {\n"
+    "                    let pressed = if dx == 0.0 {\n"
+    "                        state.left[0] < -0.2\n"
+    "                    } else {\n"
+    "                        state.left[0] > 0.2\n"
+    "                    };\n"
+    "                    let name = dpad_sprite(a, &format!(\"controls/{prefix}_{suffix}\"), pressed);\n"
+    "                    fitted_tex(b, a, &name, [x + cell * dx, y + cell * dy, cell, cell], color);\n"
+    "                }\n"
+    "            }\n"
+    "            return;\n"
+    "        }\n"
+    "        let middle = [x + size / 2.0, y + size / 2.0];\n"
+    "        // Zeryth H14: Starling's exact joystick textures: ui/joystick_frame\n"
+    "        // over the whole square and ui/joystick_knob at 0.33..0.67 shifted\n"
+    "        // by the stick. A missing frame draws nothing (no rect fallback).\n"
+    "        if !fitted_tex(b, a, \"ui/joystick_frame\", [x, y, size, size], color) {\n"
+    "            return;\n"
+    "        }\n"
+    "        let knob = knob(middle, state.left, size);\n"
+    "        let k = size * 0.34;\n"
+    "        fitted_tex(\n"
+    "            b,\n"
+    "            a,\n"
+    "            \"ui/joystick_knob\",\n"
+    "            [knob[0] - k / 2.0, knob[1] - k / 2.0, k, k],\n"
+    "            color,\n"
+    "        );\n"
+    "    }\n",
+    "controls/{up,left,right,down}[_pressed] in the four",
 )
-# draw_control_texture + Starling sprite helpers, before the H13 Icon enum.
+# dpad(): sprite slugs instead of the H13 "^ < > v" labels, and the sprite
+# picker that prefers the bundled `_pressed` art.
 replace_once(
     draw_rs,
-    "#[derive(Clone, Copy, PartialEq, Eq)]\nenum Icon {\n",
+    "/// The D-pad's arrows: each one's cell in a 3x3 grid, its label and whether\n"
+    "/// the stick (`left`, up positive) presses it.\n"
+    "fn dpad(left: [f32; 2]) -> [([f32; 2], &'static str, bool); 4] {\n"
+    "    [\n"
+    "        ([1.0, 0.0], \"^\", left[1] > 0.2),\n"
+    "        ([0.0, 1.0], \"<\", left[0] < -0.2),\n"
+    "        ([2.0, 1.0], \">\", left[0] > 0.2),\n"
+    "        ([1.0, 2.0], \"v\", left[1] < -0.2),\n"
+    "    ]\n"
+    "}\n",
+    "/// Zeryth H14: the D-pad's cardinal arrows: each one's cell in a 3x3 grid,\n"
+    "/// its bedrock sprite slug (`controls/<slug>`) and whether the stick\n"
+    "/// (`left`, up positive) presses it.\n"
+    "fn dpad(left: [f32; 2]) -> [([f32; 2], &'static str, bool); 4] {\n"
+    "    [\n"
+    "        ([1.0, 0.0], \"up\", left[1] > 0.2),\n"
+    "        ([0.0, 1.0], \"left\", left[0] < -0.2),\n"
+    "        ([2.0, 1.0], \"right\", left[0] > 0.2),\n"
+    "        ([1.0, 2.0], \"down\", left[1] < -0.2),\n"
+    "    ]\n"
+    "}\n\n"
+    "/// Zeryth H14: `base` with the `_pressed` suffix when the bundled pack has\n"
+    "/// that sprite and the arrow is held, else `base` itself.\n"
+    "fn dpad_sprite(a: &HudAtlas, base: &str, pressed: bool) -> String {\n"
+    "    if pressed && a.sprites.contains_key(&format!(\"gui/bedrock/{base}_pressed\")) {\n"
+    "        format!(\"{base}_pressed\")\n"
+    "    } else {\n"
+    "        base.to_owned()\n"
+    "    }\n"
+    "}\n",
+    "fn dpad_sprite(a: &HudAtlas, base: &str, pressed: bool) -> String {",
+)
+# dpad() test: assert the sprite slugs (cell positions and pressed unchanged).
+replace_once(
+    draw_rs,
+    "        assert_eq!(only([0.0, 0.5]), ([1.0, 0.0], \"^\"));\n"
+    "        assert_eq!(only([0.0, -0.5]), ([1.0, 2.0], \"v\"));\n"
+    "        assert_eq!(only([-0.5, 0.0]), ([0.0, 1.0], \"<\"));\n"
+    "        assert_eq!(only([0.5, 0.0]), ([2.0, 1.0], \">\"));\n",
+    "        assert_eq!(only([0.0, 0.5]), ([1.0, 0.0], \"up\"));\n"
+    "        assert_eq!(only([0.0, -0.5]), ([1.0, 2.0], \"down\"));\n"
+    "        assert_eq!(only([-0.5, 0.0]), ([0.0, 1.0], \"left\"));\n"
+    "        assert_eq!(only([0.5, 0.0]), ([2.0, 1.0], \"right\"));\n",
+    "assert_eq!(only([0.0, 0.5]), ([1.0, 0.0], \"up\"));",
+)
+# draw_control_texture + Starling sprite helpers, before the Back-button
+# helpers 19c inserts (the H13 Icon enum those used to precede is gone).
+replace_once(
+    draw_rs,
+    "/// Zeryth H13: Starling's screen Back button rect in GUI pixels\n",
     "/// Zeryth H14: port of Starling's android_controls draw: a fitted sprite from\n"
     "/// the bundled bedrock overlay (sprite key gui/bedrock/<name>). Returns false\n"
-    "/// when the texture is absent (the H13 rect art is then used).\n"
+    "/// when the texture is absent; callers then draw nothing (the bootlog\n"
+    "/// texture count flags the short pack) -- never rect art.\n"
     "fn fitted_tex(\n"
     "    b: &mut HudBatch,\n"
     "    a: &HudAtlas,\n"
@@ -7740,8 +7629,12 @@ replace_once(
     "    let (left, top, right, bottom) = (snap(x), snap(y), snap(x + w), snap(y + h));\n"
     "    b.rect_uv(left, top, right - left, bottom - top, r, color);\n"
     "}\n\n"
+    "/// Zeryth H14: the PNG count of the bundled bedrock touch pack\n"
+    "/// (packaging/android/bedrock-controls.json: 60 entries, 59 PNGs plus\n"
+    "/// LICENSE.md). The bootlog compares the atlas against it.\n"
+    "pub const TOUCH_TEXTURE_TOTAL: usize = 59;\n\n"
     "/// Zeryth H14: how many gui/bedrock/* textures the HUD atlas carries (the\n"
-    "/// bootlog line \"touch textures loaded count=<n>\" / missing fallback).\n"
+    "/// bootlog line \"touch textures loaded count=<n> expected=59\").\n"
     "pub fn touch_texture_count(a: &HudAtlas) -> usize {\n"
     "    a.sprites.keys().filter(|k| k.starts_with(\"gui/bedrock/\")).count()\n"
     "}\n\n"
@@ -7751,7 +7644,8 @@ replace_once(
     "    /// controls/* water/fly/dismount/dpad variants, ui/more-dots inventory,\n"
     "    /// menu_frame + ui/pause_icon/ui/gear, gui.png regions for chat/debug/\n"
     "    /// perspective). Returns false when no texture is available (Swap, Shield,\n"
-    "    /// More and custom buttons keep their text; missing textures use H13 art).\n"
+    "    /// More and custom buttons keep Starling's text plate; a missing sprite\n"
+    "    /// draws nothing and the bootlog texture count flags it).\n"
     "    fn draw_control_texture(\n"
     "        &self,\n"
     "        b: &mut HudBatch,\n"
@@ -7840,8 +7734,7 @@ replace_once(
     "            }\n"
     "        }\n"
     "    }\n"
-    "}\n\n"
-    "#[derive(Clone, Copy, PartialEq, Eq)]\nenum Icon {\n",
+    "}\n\n",
     "pub fn touch_texture_count(a: &HudAtlas) -> usize {",
 )
 
@@ -7862,8 +7755,8 @@ replace_once(
     "crate::android_main::mcpe_log_touch_textures(",
 )
 
-# 20d. Back button: dispatch through Horizon's own Escape key path
-# (dispatch_key_press, the screen close path), not mapped_key_event.
+# 20d. Back button: through Horizon's own pad Escape path (pad_back), the same
+# handler the keyboard Escape and the gamepad Back use.
 replace_once(
     pad_rs,
     "        let _ = event_loop;\n"
@@ -7878,28 +7771,26 @@ replace_once(
     "        }\n"
     "        true\n"
     "    }\n",
-    "        // Zeryth H14: Escape through the engine's own physical-key screen\n"
-    "        // path (dispatch_key_press: Inventory/Paused/Options/Chat/... close),\n"
-    "        // not mapped_key_event (which only handles bound game keys).\n"
+    "        // Zeryth H14: the screen Back button goes through pad_back, the same\n"
+    "        // handler the keyboard Escape and the gamepad Back use (prompt ->\n"
+    "        // options -> title -> editor -> mod screen -> Escape), not\n"
+    "        // mapped_key_event (which only handles bound game keys).\n"
     "        let _ = event_loop;\n"
-    "        let handled = match self.dispatch_key_press(\n"
-    "            winit::keyboard::KeyCode::Escape,\n"
-    "            winit::keyboard::KeyCode::Escape,\n"
-    "        ) {\n"
-    "            Ok(used) => used,\n"
-    "            Err(error) => {\n"
-    "                log::warn!(\"Zeryth back button Escape: {error}\");\n"
-    "                false\n"
-    "            }\n"
-    "        };\n"
-    "        crate::android_main::bootlog(&format!(\n"
-    "            \"back button tapped screen={:?} action={}\",\n"
-    "            self.screen,\n"
-    "            if handled { \"closed\" } else { \"noop\" }\n"
-    "        ));\n"
+    "        let before = self.screen;\n"
+    "        let error = self.pad_back().err();\n"
+    "        crate::android_main::bootlog(&match error {\n"
+    "            Some(error) => format!(\n"
+    "                \"back button tapped screen={:?} -> {:?} error={error}\",\n"
+    "                before, self.screen\n"
+    "            ),\n"
+    "            None => format!(\n"
+    "                \"back button tapped screen={:?} -> {:?}\",\n"
+    "                before, self.screen\n"
+    "            ),\n"
+    "        });\n"
     "        true\n"
     "    }\n",
-    "back button tapped screen={:?} action={}",
+    "back button tapped screen={:?} -> {:?}",
 )
 
 # 20e. Tap exclusivity: aim override only in the tap schemes at consumption,
