@@ -6096,7 +6096,7 @@ replace_once(
     "    }\n"
     "    Ok(out)\n"
     "}\n",
-    "Zeryth H10a: de_button_visibility",
+    "fn de_button_visibility<'de, D>(deserializer: D) -> Result<[u8; CONTROLS], D::Error>",
 )
 
 # 16c. touch.rs: the drawer module, its fields, the touch routing (editor
