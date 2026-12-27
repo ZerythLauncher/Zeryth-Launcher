@@ -468,6 +468,20 @@ pub fn zeryth_take_touch_settings() -> bool {
     ZERYTH_TOUCH_SETTINGS.swap(false, std::sync::atomic::Ordering::SeqCst)
 }
 
+/// Zeryth H14: bootlog the bundled MCPE touch textures found in the HUD
+/// atlas (sprites gui/bedrock/*), or that the fallback art is in use.
+pub(crate) fn mcpe_log_touch_textures(count: usize) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        if count > 0 {
+            bootlog(&format!("touch textures loaded count={count}"));
+        } else {
+            bootlog("touch textures missing, fallback art");
+        }
+    }
+}
+
 /// Zeryth H10a: bootlog the first MCPE "..." drawer action token.
 pub(crate) fn mcpe_log_drawer_action(token: &str) {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -7540,4 +7554,455 @@ replace_once(
     "            if !mcpe && !editor {\n",
     "let (mcpe, editor, consumed) = match self {",
 )
+
+# --- 20. H14: exact Starling MCPE textures, Back button fix, tap exclusivity ---
+# 20a. touch.rs: export the atlas texture count helper.
+replace_once(
+    touch_rs,
+    "pub use draw::{back_button_at, back_button_rect};\n",
+    "pub use draw::{back_button_at, back_button_rect};\n"
+    "// Zeryth H14: count of bundled gui/bedrock/* sprites in the HUD atlas.\n"
+    "pub use draw::touch_texture_count;\n",
+    "pub use draw::touch_texture_count;",
+)
+
+# 20b. draw.rs: Starling's exact bedrock textures (sprites gui/bedrock/<name>,
+# the H14 bundled Mojang overlay pack) with the H13 rect art only as fallback.
+replace_once(
+    draw_rs,
+    "            // Zeryth H13: Starling MCPE icon buttons (bevel plate + pixel\n"
+    "            // glyph: sword, arrows, cross, chevrons, dots, pause, gear,\n"
+    "            // chat/debug/perspective); Swap, Shield and the \"...\" More\n"
+    "            // button stay text labels as in Starling.\n"
+    "            match control_icon(\n"
+    "                control,\n"
+    "                self.swimming,\n"
+    "                self.vertical_movement,\n"
+    "                self.mounted,\n"
+    "                self.settings.mode,\n"
+    "            ) {\n"
+    "                Some(icon) => icon_button(b, a, bounds, icon, pressed, color),\n"
+    "                None => button(b, a, bounds, &self.label(control), pressed, color),\n"
+    "            }\n",
+    "            // Zeryth H14: Starling's exact MCPE textures (bundled bedrock\n"
+    "            // overlay: sprites gui/bedrock/ui/*, gui/bedrock/controls/*,\n"
+    "            // gui/bedrock/gui), with the H13 rect art only when a texture\n"
+    "            // is missing at runtime.\n"
+    "            if !self.draw_control_texture(b, a, control, bounds, pressed, color) {\n"
+    "                match control_icon(\n"
+    "                    control,\n"
+    "                    self.swimming,\n"
+    "                    self.vertical_movement,\n"
+    "                    self.mounted,\n"
+    "                    self.settings.mode,\n"
+    "                ) {\n"
+    "                    Some(icon) => icon_button(b, a, bounds, icon, pressed, color),\n"
+    "                    None => button(b, a, bounds, &self.label(control), pressed, color),\n"
+    "                }\n"
+    "            }\n",
+    "self.draw_control_texture(b, a, control, bounds, pressed, color)",
+)
+# joystick: textured first (Starling's frame + knob rects), H13 square fallback second.
+replace_once(
+    draw_rs,
+    "        let middle = [x + size / 2.0, y + size / 2.0];\n"
+    "        // Zeryth H13: Starling's square MCPE joystick (ui/joystick_frame +\n",
+    "        let middle = [x + size / 2.0, y + size / 2.0];\n"
+    "        // Zeryth H14: Starling's exact joystick textures: ui/joystick_frame\n"
+    "        // over the whole square and ui/joystick_knob at 0.33..0.67 shifted by\n"
+    "        // the stick (Starling android_controls.rs).\n"
+    "        if fitted_tex(b, a, \"ui/joystick_frame\", [x, y, size, size], color) {\n"
+    "            let kc = knob(middle, state.left, size);\n"
+    "            let k = size * 0.34;\n"
+    "            fitted_tex(\n"
+    "                b,\n"
+    "                a,\n"
+    "                \"ui/joystick_knob\",\n"
+    "                [kc[0] - k / 2.0, kc[1] - k / 2.0, k, k],\n"
+    "                color,\n"
+    "            );\n"
+    "            return;\n"
+    "        }\n"
+    "        // Zeryth H13: Starling's square MCPE joystick (ui/joystick_frame +\n",
+    "fitted_tex(b, a, \"ui/joystick_frame\", [x, y, size, size], color)",
+)
+# draw_control_texture + Starling sprite helpers, before the H13 Icon enum.
+replace_once(
+    draw_rs,
+    "#[derive(Clone, Copy, PartialEq, Eq)]\nenum Icon {\n",
+    "/// Zeryth H14: port of Starling's android_controls draw: a fitted sprite from\n"
+    "/// the bundled bedrock overlay (sprite key gui/bedrock/<name>). Returns false\n"
+    "/// when the texture is absent (the H13 rect art is then used).\n"
+    "fn fitted_tex(\n"
+    "    b: &mut HudBatch,\n"
+    "    a: &HudAtlas,\n"
+    "    name: &str,\n"
+    "    [x, y, w, h]: [f32; 4],\n"
+    "    color: u32,\n"
+    ") -> bool {\n"
+    "    let Some(rect) = a.sprites.get(&format!(\"gui/bedrock/{name}\")).copied() else {\n"
+    "        return false;\n"
+    "    };\n"
+    "    let scale = (w / rect.w as f32).min(h / rect.h as f32);\n"
+    "    let (width, height) = (rect.w as f32 * scale, rect.h as f32 * scale);\n"
+    "    texture_quad(\n"
+    "        b,\n"
+    "        a,\n"
+    "        x + (w - width) / 2.0,\n"
+    "        y + (h - height) / 2.0,\n"
+    "        width,\n"
+    "        height,\n"
+    "        rect,\n"
+    "        color,\n"
+    "    );\n"
+    "    true\n"
+    "}\n\n"
+    "/// Zeryth H14: Starling's `region`: a sub-rectangle (source px) of a\n"
+    "/// gui/bedrock/<name> sprite stretched over `bounds`.\n"
+    "fn region_tex(\n"
+    "    b: &mut HudBatch,\n"
+    "    a: &HudAtlas,\n"
+    "    name: &str,\n"
+    "    [sx, sy, sw, sh]: [f32; 4],\n"
+    "    bounds: [f32; 4],\n"
+    "    color: u32,\n"
+    ") -> bool {\n"
+    "    let Some(mut r) = a.sprites.get(&format!(\"gui/bedrock/{name}\")).copied() else {\n"
+    "        return false;\n"
+    "    };\n"
+    "    let (u, v) = (r.u0, r.v0);\n"
+    "    let (du, dv) = ((r.u1 - u) / r.w as f32, (r.v1 - v) / r.h as f32);\n"
+    "    r.u0 = u + sx * du;\n"
+    "    r.u1 = u + (sx + sw) * du;\n"
+    "    r.v0 = v + sy * dv;\n"
+    "    r.v1 = v + (sy + sh) * dv;\n"
+    "    texture_quad(b, a, bounds[0], bounds[1], bounds[2], bounds[3], r, color);\n"
+    "    true\n"
+    "}\n\n"
+    "/// Zeryth H14: Starling's `menu_frame` (the bedrock 9-slice from\n"
+    "/// gui/bedrock/gui at [200..218, 82..100]).\n"
+    "fn menu_frame_tex(b: &mut HudBatch, a: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32) -> bool {\n"
+    "    if !a.sprites.contains_key(\"gui/bedrock/gui\") {\n"
+    "        return false;\n"
+    "    }\n"
+    "    let border = (w / 18.0 * 2.0).min(h / 2.0);\n"
+    "    let xs = [200.0, 202.0, 216.0, 218.0];\n"
+    "    let ys = [82.0, 84.0, 96.0, 100.0];\n"
+    "    let dx = [x, x + border, x + w - border, x + w];\n"
+    "    let dy = [y, y + border, y + h - border, y + h];\n"
+    "    for row in 0..3 {\n"
+    "        for col in 0..3 {\n"
+    "            let source = if row == 1 && col == 1 {\n"
+    "                [202.0, 84.0, 1.0, 1.0]\n"
+    "            } else {\n"
+    "                [\n"
+    "                    xs[col],\n"
+    "                    ys[row],\n"
+    "                    xs[col + 1] - xs[col],\n"
+    "                    ys[row + 1] - ys[row],\n"
+    "                ]\n"
+    "            };\n"
+    "            region_tex(\n"
+    "                b,\n"
+    "                a,\n"
+    "                \"gui\",\n"
+    "                source,\n"
+    "                [\n"
+    "                    dx[col],\n"
+    "                    dy[row],\n"
+    "                    dx[col + 1] - dx[col],\n"
+    "                    dy[row + 1] - dy[row],\n"
+    "                ],\n"
+    "                color,\n"
+    "            );\n"
+    "        }\n"
+    "    }\n"
+    "    true\n"
+    "}\n\n"
+    "/// Zeryth H14: Starling's `control_quad`: texel-centred UVs, pixel-snapped\n"
+    "/// screen edges (Stirling's android_controls.rs:1935 ff.).\n"
+    "fn texture_quad(\n"
+    "    b: &mut HudBatch,\n"
+    "    a: &HudAtlas,\n"
+    "    x: f32,\n"
+    "    y: f32,\n"
+    "    w: f32,\n"
+    "    h: f32,\n"
+    "    mut r: crate::hud::Rect,\n"
+    "    color: u32,\n"
+    ") {\n"
+    "    let half = [0.5 / a.width.max(1) as f32, 0.5 / a.height.max(1) as f32];\n"
+    "    r.u0 += half[0];\n"
+    "    r.u1 -= half[0];\n"
+    "    r.v0 += half[1];\n"
+    "    r.v1 -= half[1];\n"
+    "    let snap = |v: f32| (v * b.scale).round() / b.scale;\n"
+    "    let (left, top, right, bottom) = (snap(x), snap(y), snap(x + w), snap(y + h));\n"
+    "    b.rect_uv(left, top, right - left, bottom - top, r, color);\n"
+    "}\n\n"
+    "/// Zeryth H14: how many gui/bedrock/* textures the HUD atlas carries (the\n"
+    "/// bootlog line \"touch textures loaded count=<n>\" / missing fallback).\n"
+    "pub fn touch_texture_count(a: &HudAtlas) -> usize {\n"
+    "    a.sprites.keys().filter(|k| k.starts_with(\"gui/bedrock/\")).count()\n"
+    "}\n\n"
+    "impl TouchControls {\n"
+    "    /// Zeryth H14: Starling's per-control sprite draw (android_controls.rs\n"
+    "    /// draw: ui/attack sword, ui/interact, ui/jump, ui/sneak, ui/sprint,\n"
+    "    /// controls/* water/fly/dismount/dpad variants, ui/more-dots inventory,\n"
+    "    /// menu_frame + ui/pause_icon/ui/gear, gui.png regions for chat/debug/\n"
+    "    /// perspective). Returns false when no texture is available (Swap, Shield,\n"
+    "    /// More and custom buttons keep their text; missing textures use H13 art).\n"
+    "    fn draw_control_texture(\n"
+    "        &self,\n"
+    "        b: &mut HudBatch,\n"
+    "        a: &HudAtlas,\n"
+    "        control: Control,\n"
+    "        bounds: [f32; 4],\n"
+    "        pressed: bool,\n"
+    "        color: u32,\n"
+    "    ) -> bool {\n"
+    "        let [x, y, size, _] = bounds;\n"
+    "        if control == Control::Move\n"
+    "            || matches!(control, Control::Offhand | Control::Shield | Control::More)\n"
+    "        {\n"
+    "            return false;\n"
+    "        }\n"
+    "        let vertical = self.swimming || self.vertical_movement;\n"
+    "        let name = match control {\n"
+    "            Control::Sprint => \"ui/sprint\",\n"
+    "            Control::Attack => \"ui/attack\",\n"
+    "            Control::Use => \"ui/interact\",\n"
+    "            Control::Jump if self.swimming => \"controls/waterascend\",\n"
+    "            Control::Sneak if self.swimming => \"controls/waterdescend\",\n"
+    "            Control::Jump if vertical => \"controls/flyingascend\",\n"
+    "            Control::Sneak if vertical => \"controls/flyingdescend\",\n"
+    "            Control::Sneak if self.mounted => \"controls/dismount\",\n"
+    "            Control::Jump if self.settings.mode == Mode::Dpad => \"controls/jump_dpad\",\n"
+    "            Control::Sneak if self.settings.mode == Mode::Dpad => \"controls/sneak_dpad\",\n"
+    "            Control::Jump => \"ui/jump\",\n"
+    "            Control::Sneak => \"ui/sneak\",\n"
+    "            Control::Pause => \"ui/pause_icon\",\n"
+    "            Control::Chat | Control::Debug | Control::Perspective => \"gui\",\n"
+    "            Control::Inventory => \"ui/more-dots\",\n"
+    "            Control::Settings => \"ui/gear\",\n"
+    "            Control::Move | Control::Offhand | Control::Shield | Control::More => return false,\n"
+    "        };\n"
+    "        match control {\n"
+    "            Control::Chat => {\n"
+    "                region_tex(b, a, \"gui\", [200.0, 82.0, 18.0, 18.0], bounds, color)\n"
+    "            }\n"
+    "            Control::Debug => {\n"
+    "                region_tex(b, a, \"gui\", [236.0, 82.0, 18.0, 18.0], bounds, color)\n"
+    "            }\n"
+    "            Control::Perspective => {\n"
+    "                region_tex(b, a, \"gui\", [236.0, 46.0, 18.0, 18.0], bounds, color)\n"
+    "            }\n"
+    "            Control::Inventory => {\n"
+    "                if !fitted_tex(b, a, \"ui/joystick_knob\", bounds, color) {\n"
+    "                    return false;\n"
+    "                }\n"
+    "                fitted_tex(\n"
+    "                    b,\n"
+    "                    a,\n"
+    "                    \"ui/more-dots\",\n"
+    "                    [x + size * 0.2, y + size * 0.2, size * 0.6, size * 0.6],\n"
+    "                    color,\n"
+    "                );\n"
+    "                true\n"
+    "            }\n"
+    "            Control::Pause | Control::Settings => {\n"
+    "                if !menu_frame_tex(b, a, bounds, color) {\n"
+    "                    return false;\n"
+    "                }\n"
+    "                fitted_tex(\n"
+    "                    b,\n"
+    "                    a,\n"
+    "                    name,\n"
+    "                    [x + size * 0.23, y + size * 0.23, size * 0.54, size * 0.54],\n"
+    "                    color,\n"
+    "                );\n"
+    "                true\n"
+    "            }\n"
+    "            _ => {\n"
+    "                // Starling uses the `_pressed` art while the control is held\n"
+    "                // (the button's own held state); otherwise the base sprite.\n"
+    "                let key = if pressed {\n"
+    "                    let pressed_key = format!(\"gui/bedrock/{name}_pressed\");\n"
+    "                    if a.sprites.contains_key(&pressed_key) {\n"
+    "                        format!(\"{name}_pressed\")\n"
+    "                    } else {\n"
+    "                        name.to_owned()\n"
+    "                    }\n"
+    "                } else {\n"
+    "                    name.to_owned()\n"
+    "                };\n"
+    "                fitted_tex(b, a, &key, bounds, color)\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "}\n\n"
+    "#[derive(Clone, Copy, PartialEq, Eq)]\nenum Icon {\n",
+    "pub fn touch_texture_count(a: &HudAtlas) -> usize {",
+)
+
+# 20c. hud.rs: bootlog the touch textures found in the atlas.
+replace_once(
+    hud_rs,
+    "        if self.mcpe_touch_active() && !self.ui.hide_gui {\n"
+    "            crate::android_main::mcpe_log_draw();\n"
+    "            self.touch_controls.draw(batch, &self.gui.atlas);\n"
+    "        }\n",
+    "        if self.mcpe_touch_active() && !self.ui.hide_gui {\n"
+    "            crate::android_main::mcpe_log_draw();\n"
+    "            crate::android_main::mcpe_log_touch_textures(\n"
+    "                horizon_client_render::touch::touch_texture_count(&self.gui.atlas),\n"
+    "            );\n"
+    "            self.touch_controls.draw(batch, &self.gui.atlas);\n"
+    "        }\n",
+    "crate::android_main::mcpe_log_touch_textures(",
+)
+
+# 20d. Back button: dispatch through Horizon's own Escape key path
+# (dispatch_key_press, the screen close path), not mapped_key_event.
+replace_once(
+    pad_rs,
+    "        let _ = event_loop;\n"
+    "        for down in [true, false] {\n"
+    "            if let Err(error) = self.mapped_key_event(\n"
+    "                winit::keyboard::KeyCode::Escape,\n"
+    "                down,\n"
+    "                false,\n"
+    "            ) {\n"
+    "                log::warn!(\"Zeryth back button Escape: {error}\");\n"
+    "            }\n"
+    "        }\n"
+    "        true\n"
+    "    }\n",
+    "        // Zeryth H14: Escape through the engine's own physical-key screen\n"
+    "        // path (dispatch_key_press: Inventory/Paused/Options/Chat/... close),\n"
+    "        // not mapped_key_event (which only handles bound game keys).\n"
+    "        let _ = event_loop;\n"
+    "        let handled = match self.dispatch_key_press(\n"
+    "            winit::keyboard::KeyCode::Escape,\n"
+    "            winit::keyboard::KeyCode::Escape,\n"
+    "        ) {\n"
+    "            Ok(used) => used,\n"
+    "            Err(error) => {\n"
+    "                log::warn!(\"Zeryth back button Escape: {error}\");\n"
+    "                false\n"
+    "            }\n"
+    "        };\n"
+    "        crate::android_main::bootlog(&format!(\n"
+    "            \"back button tapped screen={:?} action={}\",\n"
+    "            self.screen,\n"
+    "            if handled { \"closed\" } else { \"noop\" }\n"
+    "        ));\n"
+    "        true\n"
+    "    }\n",
+    "back button tapped screen={:?} action={}",
+)
+
+# 20e. Tap exclusivity: aim override only in the tap schemes at consumption,
+# tap dispatch only in tap schemes (or crosshair_gestures), bootlog clear.
+replace_once(
+    game_rs,
+    "        // Zeryth C2: a world tap in the tap schemes aims through the tapped\n"
+    "        // surface point (`aim::screen_direction`) instead of the crosshair for\n"
+    "        // the tick that consumes it; cleared by `release_tick_targets`.\n"
+    "        if let Some(point) = self.mcpe_tap_aim.get() {\n",
+    "        // Zeryth C2: a world tap in the tap schemes aims through the tapped\n"
+    "        // surface point (`aim::screen_direction`) instead of the crosshair for\n"
+    "        // the tick that consumes it; cleared by `release_tick_targets`.\n"
+    "        // Zeryth H14: defense in depth: a stale tap aim never overrides the\n"
+    "        // crosshair scheme (Crosshair mode aims at the crosshair; a held\n"
+    "        // projectile also aims there).\n"
+    "        if let Some(point) = self\n"
+    "            .mcpe_tap_aim\n"
+    "            .get()\n"
+    "            .filter(|_| !self.touch_controls.crosshair())\n"
+    "        {\n",
+    ".get()\n            .filter(|_| !self.touch_controls.crosshair())",
+)
+replace_once(
+    pad_rs,
+    "        let tap_scheme = !self.touch_controls.crosshair();\n"
+    "        if let Some(held_use) = touch_tap {\n"
+    "            // Zeryth H9: aim first, then the single tap press.\n"
+    "            let aim = if tap_scheme { touch_aim } else { None };\n"
+    "            self.mcpe_tap_aim.set(aim);\n",
+    "        let tap_scheme = !self.touch_controls.crosshair();\n"
+    "        // Zeryth H14: taps dispatch only in the tap schemes (Starling's\n"
+    "        // tap-to-interact) or while the crosshair-gestures option is on; a\n"
+    "        // tap never leaks into the plain Crosshair scheme, and the aim\n"
+    "        // override is set only in the tap schemes.\n"
+    "        let tap_ok = tap_scheme || self.touch_controls.settings.crosshair_gestures;\n"
+    "        if let Some(held_use) = touch_tap.filter(|_| tap_ok) {\n"
+    "            // Zeryth H9/H14: aim first, then the single tap press.\n"
+    "            let aim = if tap_scheme { touch_aim } else { None };\n"
+    "            self.mcpe_tap_aim.set(aim);\n",
+    "let tap_ok = tap_scheme || self.touch_controls.settings.crosshair_gestures;",
+)
+replace_once(
+    pad_rs,
+    "            self.mcpe_tap_aim.set(None);\n"
+    "            crate::android_main::zeryth_clear_held();\n"
+    "            crate::android_main::bootlog(\"zeryth touch reload applied\");\n",
+    "            self.mcpe_tap_aim.set(None);\n"
+    "            crate::android_main::bootlog(\"mcpe tap aim cleared (mode switch)\");\n"
+    "            crate::android_main::zeryth_clear_held();\n"
+    "            crate::android_main::bootlog(\"zeryth touch reload applied\");\n",
+    "mcpe tap aim cleared (mode switch)",
+)
+
+# 20f. Bootlog the tap-scheme crosshair/hidden state on changes.
+replace_once(
+    game_rs,
+    "    /// Zeryth H11: last logged touch-route bitmask (mcpe/overlay/drawer/editor).\n"
+    "    zeryth_route_bits: u8,\n",
+    "    /// Zeryth H11: last logged touch-route bitmask (mcpe/overlay/drawer/editor).\n"
+    "    zeryth_route_bits: u8,\n"
+    "    /// Zeryth H14: last logged tap-scheme state (crosshair/hidden/projectile).\n"
+    "    zeryth_tap_bits: u8,\n",
+    "zeryth_tap_bits: u8,",
+)
+replace_once(
+    game_rs,
+    "            zeryth_route_bits: 0,\n",
+    "            zeryth_route_bits: 0,\n"
+    "            zeryth_tap_bits: 0,\n",
+    "            zeryth_tap_bits: 0,",
+)
+replace_once(
+    wh_rs,
+    "        if route_bits != self.zeryth_route_bits {\n"
+    "            self.zeryth_route_bits = route_bits;\n"
+    "            crate::android_main::bootlog(&format!(\n"
+    "                \"touch route mcpe_active={mcpe_active} overlay={overlay} drawer={drawer} editor={editor}\"\n"
+    "            ));\n"
+    "        }\n",
+    "        if route_bits != self.zeryth_route_bits {\n"
+    "            self.zeryth_route_bits = route_bits;\n"
+    "            crate::android_main::bootlog(&format!(\n"
+    "                \"touch route mcpe_active={mcpe_active} overlay={overlay} drawer={drawer} editor={editor}\"\n"
+    "            ));\n"
+    "        }\n"
+    "        // Zeryth H14: the tap-scheme state on any flip (does this layout use\n"
+    "        // the tap schemes, is the crosshair hidden, is a projectile held),\n"
+    "        // so a device log shows Tap vs Crosshair mode and the aim source.\n"
+    "        let crosshair_scheme = self.touch_controls.crosshair();\n"
+    "        let crosshair_hidden = self.touch_hides_crosshair();\n"
+    "        let projectile = self.touch_controls.projectile_crosshair;\n"
+    "        let tap_bits = u8::from(crosshair_scheme)\n"
+    "            | (u8::from(crosshair_hidden) << 1)\n"
+    "            | (u8::from(projectile) << 2);\n"
+    "        if tap_bits != self.zeryth_tap_bits {\n"
+    "            self.zeryth_tap_bits = tap_bits;\n"
+    "            crate::android_main::bootlog(&format!(\n"
+    "                \"tap scheme crosshair={crosshair_scheme} hidden={crosshair_hidden} projectile={projectile} mode={}\",\n"
+    "                self.mcpe_mode_name(),\n"
+    "            ));\n"
+    "        }\n",
+    "tap scheme crosshair={crosshair_scheme} hidden={crosshair_hidden} projectile={projectile} mode={}",
+)
+
 print("patch: done")
