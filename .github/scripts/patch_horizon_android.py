@@ -6320,7 +6320,7 @@ impl TouchControls {
         let cell_w = 2.4 * s / aspect;
         let row_y = my + s + gap_y;
         let rows = (KEYS.len() + 3) / 4;
-        for (i, (label, action)) in KEYS.iter().enumerate() {
+        for (i, &(label, action)) in KEYS.iter().enumerate() {
             let col = i % 4;
             let row = i / 4;
             let bx = (mx + (col as f32) * (cell_w + gap_x))
@@ -6433,20 +6433,21 @@ impl TouchControls {
             return;
         }
         let (buttons, panel) = self.drawer_layout();
+        let (width, height) = (b.width, b.height);
         b.fill(
             a,
-            panel[0] * b.width,
-            panel[1] * b.height,
-            panel[2] * b.width,
-            panel[3] * b.height,
+            panel[0] * width,
+            panel[1] * height,
+            panel[2] * width,
+            panel[3] * height,
             rgba(16, 18, 24, 150),
         );
         for (rect, label, action) in buttons {
             let bounds = [
-                rect[0] * b.width,
-                rect[1] * b.height,
-                rect[2] * b.width,
-                rect[3] * b.height,
+                rect[0] * width,
+                rect[1] * height,
+                rect[2] * width,
+                rect[3] * height,
             ];
             let pressed = matches!(action, DrawerAction::LatchF3) && self.f3_latched;
             super::draw::button(b, a, bounds, label, pressed, rgba(255, 255, 255, 215));
