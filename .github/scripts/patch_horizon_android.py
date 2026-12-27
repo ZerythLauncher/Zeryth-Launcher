@@ -77,9 +77,9 @@ home fallback patch is needed.
    options' Changed/Close (bootlog `touch settings saved mode=.. split=..`).
    Hotbar taps select the slot via the number-key path (`mcpe hotbar slot=n`);
    Chat/Settings/Debug/Perspective buttons dispatch as their key shortcuts
-   (`mcpe button ...`); tap schemes aim a tap at its surface point
-   (`mcpe_tap_aim` consumed by Game::aim for that tick); touch look gets
-   Starling's 1.75x/0.15-floor mobile sensitivity ratio.
+   (`mcpe button ...`); a tap scheme aims a tap at its own surface point,
+   which rides the queued click into the action that consumes it; touch look
+   gets Starling's 1.75x/0.15-floor mobile sensitivity ratio.
 11. C3 (JNI bridge): HorizonActivity's natives (HorizonActivity.kt) call
    horizon-client android_main zeryth_* queues (touch, look, custom tokens,
    held set, playing/FPS/ball/reload/editor); horizon-game's android_main.rs
@@ -122,9 +122,9 @@ home fallback patch is needed.
    Starling's mobile_controls/mod.rs:375-406: hold_uses_item is Starling's
    mobile_hold_uses_item (food/bow/rocket, not item_uses_on_tap), projectile_
    crosshair, short tap = key.use press (or attack an entity under the tap),
-   hold_uses_item short tap does nothing; long press keeps mcpe_tap_aim at the
-   held point across polls (cleared per poll, not per tick) and rides the
-   pad trigger merge (LeftTrigger key.use / RightTrigger key.attack); HUD
+   hold_uses_item short tap does nothing; a long press aims at the held point
+   across polls (the touch engine keeps it for held actions and visuals) and
+   rides the pad trigger merge (LeftTrigger key.use / RightTrigger key.attack); HUD
    crosshair hidden in the tap schemes while MCPE owns play (Starling
    touch_hides_crosshair, forced shown under the overlay); hub Customize and
    pause Touch layout refresh the marker stat now and open the editor when
@@ -2237,10 +2237,8 @@ replace_once(
         } else {
             // Off play (menus, prompts, pause, overlay marker): release every
             // touch finger/button so nothing stays held while a menu owns the
-            // screen, let any custom-button releases go out, and drop a pending
-            // tap aim.
+            // screen, and let any custom-button releases go out.
             self.touch_controls.clear();
-            self.mcpe_tap_aim.set(None);
             (self.touch_controls.key_events(), None, None, [false; 4])
         };
 """,
@@ -2255,18 +2253,18 @@ replace_once(
     "        self.pad_drop_frame();\n"
     "        self.pad_output_frame();\n",
     r"""        self.pad.state = state;
-        // Zeryth C1/C2: touch tokens (custom buttons, offhand swap), a short
-        // world tap (with tap-scheme aim) and the icon buttons go through the
-        // physical-input mapping dispatch after the state is committed.
+        // Zeryth C1/C2/H15: touch tokens (custom buttons, offhand swap), a
+        // short world tap and the icon buttons go through the physical-input
+        // mapping dispatch after the state is committed. A tap carries its own
+        // surface point into the click it queues, so it needs no shared slot.
         self.mcpe_dispatch_touch_tokens(touch_keys);
         if let Some(held_use) = touch_tap {
-            // Zeryth C2: tap-mode aiming: a non-crosshair tap aims the click at
-            // the tapped surface point (`mcpe_tap_aim`, read by `aim()` for the
-            // tick that acts on it, cleared in `release_tick_targets`); the
-            // default Crosshair scheme keeps the crosshair ray untouched.
-            self.mcpe_tap_aim
-                .set(if self.touch_controls.crosshair() { None } else { touch_aim });
-            self.mcpe_dispatch_tap(held_use);
+            let aim = if self.touch_controls.crosshair() {
+                None
+            } else {
+                touch_aim
+            };
+            self.mcpe_dispatch_tap(held_use, aim);
         }
         self.mcpe_dispatch_button_requests(touch_requests);
         self.pad_radial_frame();
@@ -2795,7 +2793,9 @@ replace_once(
     "                    self.sync_touch_settings_from_options();\n                    let to_game = self.options_from_title;",
 )
 
-# 11d. game.rs: mcpe_tap_aim field + init, and the tap ray in aim().
+# 11d. game.rs: the Touch Controls page change flag (saved on Changed/Close).
+# Zeryth H15: the H14 `mcpe_tap_aim` cell that shared this block is gone; a
+# tap's point now rides its own queued click (section 21).
 replace_once(
     game_rs,
     r"""    zeryth_overlay_checked: Instant,
@@ -2803,104 +2803,20 @@ replace_once(
 """,
     r"""    zeryth_overlay_checked: Instant,
     zeryth_overlay: bool,
-    /// Zeryth C2: a tap-scheme world tap's surface aim point (normalized), read
-    /// by `aim()` for the tick that acts on it and cleared after that tick.
-    mcpe_tap_aim: std::cell::Cell<Option<[f32; 2]>>,
     /// Zeryth C2: the Touch Controls page changed the layout; save it on the
     /// options' Changed/Close (a dragged slider saves once on release).
     touch_settings_dirty: bool,
 """,
-    "    mcpe_tap_aim: std::cell::Cell<Option<[f32; 2]>>,",
+    "    touch_settings_dirty: bool,",
 )
 replace_once(
     game_rs,
     r"""            zeryth_overlay: crate::android_main::zeryth_controls_present(&Self::game_dir()),
 """,
     r"""            zeryth_overlay: crate::android_main::zeryth_controls_present(&Self::game_dir()),
-            mcpe_tap_aim: Default::default(),
             touch_settings_dirty: false,
 """,
-    "            mcpe_tap_aim: Default::default(),",
-)
-replace_once(
-    game_rs,
-    r"""    fn aim(&self) -> Option<([f64; 3], [f64; 3])> {
-        // Minecraft.pick: from the camera entity's eyes along its view
-""",
-    r"""    fn aim(&self) -> Option<([f64; 3], [f64; 3])> {
-        // Zeryth C2: a world tap in the tap schemes aims through the tapped
-        // surface point (`aim::screen_direction`) instead of the crosshair for
-        // the tick that consumes it; cleared by `release_tick_targets`.
-        if let Some(point) = self.mcpe_tap_aim.get() {
-            let (origin, yaw, pitch) = if let Some(e) = self.spectated_camera_snapshot() {
-                let [x, y, z] = e.position;
-                ([x, y + f64::from(e.eye_height), z], e.y_rot, e.x_rot)
-            } else {
-                (self.eye_position()?, self.yaw, self.pitch)
-            };
-            let fov = self.fov_degrees(1.0, origin);
-            let [width, height] = self
-                .renderer
-                .as_ref()
-                .map_or([1, 1], |r| [r.config.width.max(1), r.config.height.max(1)]);
-            let dir = horizon_client_render::touch::screen_direction(
-                pick_view_vector(yaw, pitch),
-                pick_view_vector(yaw, pitch - 90.0),
-                point,
-                f64::from(width) / f64::from(height),
-                f64::from(fov),
-            );
-            return Some((origin, dir));
-        }
-        // Minecraft.pick: from the camera entity's eyes along its view
-""",
-    "// Zeryth C2: a world tap in the tap schemes aims through the tapped",
-)
-
-# 11e. hand.rs: a pending tap aim covers one tick's picks, then clears.
-replace_once(
-    hand_rs,
-    r"""    pub(super) fn release_tick_targets(&mut self) {
-        self.tick_hit.set(None);
-        self.tick_mob = None;
-        self.physical_hotbar_presses.end_tick();
-    }
-""",
-    r"""    pub(super) fn release_tick_targets(&mut self) {
-        self.tick_hit.set(None);
-        self.tick_mob = None;
-        // Zeryth C2: a tap's aim covered this tick's picks only.
-        self.mcpe_tap_aim.set(None);
-        self.physical_hotbar_presses.end_tick();
-    }
-""",
-    "Zeryth C2: a tap's aim covered this tick's picks only",
-)
-replace_once(
-    hand_rs,
-    r"""            self.clicks.miss_time = 10000;
-            self.attack_clicks.clear();
-""",
-    r"""            self.clicks.miss_time = 10000;
-            self.mcpe_tap_aim.set(None);
-            self.attack_clicks.clear();
-""",
-    "self.clicks.miss_time = 10000;\n            self.mcpe_tap_aim.set(None);",
-)
-
-# 11f. remote input: a screen opening drops queued clicks and the tap aim with them.
-replace_once(
-    remote_input_rs,
-    r"""        if !ready {
-            // A screen's opening released the keys (`KeyMapping.releaseAll`).
-            self.hotbar_presses.clear();
-""",
-    r"""        if !ready {
-            // A screen's opening released the keys (`KeyMapping.releaseAll`).
-            self.mcpe_tap_aim.set(None);
-            self.hotbar_presses.clear();
-""",
-    "self.mcpe_tap_aim.set(None);\n            self.hotbar_presses.clear();",
+    "            touch_settings_dirty: false,",
 )
 
 # 11g. play_keys.rs: hotbar tap selects through the number-key path.
@@ -3246,7 +3162,6 @@ replace_once(
             self.touch_settings = fresh.clone();
             self.touch_controls.settings = fresh;
             self.touch_controls.clear();
-            self.mcpe_tap_aim.set(None);
             crate::android_main::zeryth_clear_held();
             crate::android_main::bootlog("zeryth touch reload applied");
         }
@@ -5725,8 +5640,10 @@ replace_once(
     "    /// hold-to-use one (food, bow...: a short tap does nothing there, the\n"
     "    /// long press uses it) and not a rocket boost, the tap is one key.use\n"
     "    /// press (right click: interact, place, use-on-tap items) at the tapped\n"
-    "    /// point `mcpe_tap_aim` carries. The old C1/C2 mapping sent left click\n"
-    "    /// for every non-bucket item (breaking blocks instead of interacting).\n"
+    "    /// point its click carries (section 21: `tap_click_point` -> the click\n"
+    "    /// queue -> the one action consuming that click). The old C1/C2 mapping\n"
+    "    /// sent left click for every non-bucket item (breaking blocks instead\n"
+    "    /// of interacting).\n"
     "    fn mcpe_dispatch_tap(&mut self, held_use: bool) {\n"
     "        if held_use {\n"
     "            return;\n"
@@ -5761,58 +5678,51 @@ replace_once(
 replace_once(
     pad_rs,
     "            self.touch_controls.clear();\n"
-    "            self.mcpe_tap_aim.set(None);\n"
     "            (self.touch_controls.key_events(), None, None, [false; 4])\n",
     "            self.touch_controls.clear();\n"
-    "            self.mcpe_tap_aim.set(None);\n"
     "            self.zeryth_touch_holding = false;\n"
     "            (self.touch_controls.key_events(), None, None, [false; 4])\n",
     "self.zeryth_touch_holding = false;",
 )
 replace_once(
     pad_rs,
-    "        // Zeryth C1/C2: touch tokens (custom buttons, offhand swap), a short\n"
-    "        // world tap (with tap-scheme aim) and the icon buttons go through the\n"
-    "        // physical-input mapping dispatch after the state is committed.\n"
+    "        // Zeryth C1/C2/H15: touch tokens (custom buttons, offhand swap), a\n"
+    "        // short world tap and the icon buttons go through the physical-input\n"
+    "        // mapping dispatch after the state is committed. A tap carries its own\n"
+    "        // surface point into the click it queues, so it needs no shared slot.\n"
     "        self.mcpe_dispatch_touch_tokens(touch_keys);\n"
     "        if let Some(held_use) = touch_tap {\n"
-    "            // Zeryth C2: tap-mode aiming: a non-crosshair tap aims the click at\n"
-    "            // the tapped surface point (`mcpe_tap_aim`, read by `aim()` for the\n"
-    "            // tick that acts on it, cleared in `release_tick_targets`); the\n"
-    "            // default Crosshair scheme keeps the crosshair ray untouched.\n"
-    "            self.mcpe_tap_aim\n"
-    "                .set(if self.touch_controls.crosshair() { None } else { touch_aim });\n"
-    "            self.mcpe_dispatch_tap(held_use);\n"
+    "            let aim = if self.touch_controls.crosshair() {\n"
+    "                None\n"
+    "            } else {\n"
+    "                touch_aim\n"
+    "            };\n"
+    "            self.mcpe_dispatch_tap(held_use, aim);\n"
     "        }\n",
-    "        // Zeryth C1/C2/H9: touch tokens (custom buttons, offhand swap), the\n"
-    "        // tap-scheme aim and a short world tap or long-press hold go through\n"
-    "        // the physical-input mapping dispatch after the state is committed\n"
-    "        // (Starling mobile_controls/mod.rs:375-406: touch_aim from\n"
-    "        // `controls.aim` is set before the click, `take_tap` after).\n"
+    "        // Zeryth C1/C2/H9/H15: touch tokens (custom buttons, offhand swap), a\n"
+    "        // short world tap or a long-press hold go through the physical-input\n"
+    "        // mapping dispatch after the state is committed (Starling\n"
+    "        // mobile_controls/mod.rs:375-406: `touch_aim` from `controls.aim` goes\n"
+    "        // in before the click, `take_tap` after). The tap's own surface point\n"
+    "        // rides the click it queues.\n"
     "        self.mcpe_dispatch_touch_tokens(touch_keys);\n"
     "        let tap_scheme = !self.touch_controls.crosshair();\n"
     "        if let Some(held_use) = touch_tap {\n"
-    "            // Zeryth H9: aim first, then the single tap press.\n"
+    "            // Zeryth H9: the single tap press, at the tapped point.\n"
     "            let aim = if tap_scheme { touch_aim } else { None };\n"
-    "            self.mcpe_tap_aim.set(aim);\n"
     "            if let Some(point) = aim {\n"
     "                crate::android_main::mcpe_log_tap_aim(point, self.mcpe_mode_name());\n"
     "            }\n"
-    "            self.mcpe_dispatch_tap(held_use);\n"
+    "            self.mcpe_dispatch_tap(held_use, aim);\n"
     "        } else if tap_scheme && self.touch_controls.holding {\n"
     "            // Zeryth H9: a long press (poll_state's committed look finger,\n"
-    "            // which also raises the use/attack trigger) keeps the aim at the\n"
-    "            // held point across polls until the finger lifts, so the\n"
-    "            // sustained mine/eat acts where the finger is (Starling\n"
-    "            // touch_aim_point = controls.aim.or(mobile.touch_aim)).\n"
+    "            // which also raises the use/attack trigger) aims at the held point\n"
+    "            // for as long as the finger stays down: the touch engine keeps\n"
+    "            // that aim for held actions and visuals, independently of any\n"
+    "            // queued click (Starling touch_aim_point = controls.aim).\n"
     "            if let Some(point) = touch_aim {\n"
-    "                self.mcpe_tap_aim.set(Some(point));\n"
     "                crate::android_main::mcpe_log_tap_aim(point, self.mcpe_mode_name());\n"
     "            }\n"
-    "        } else {\n"
-    "            // No tap and no hold: the aim ends with the finger; the next\n"
-    "            // poll's picks follow the crosshair again.\n"
-    "            self.mcpe_tap_aim.set(None);\n"
     "        }\n",
     "let tap_scheme = !self.touch_controls.crosshair();",
 )
@@ -6025,28 +5935,6 @@ replace_once(
     "        }\n"
     "        self.input_frame();\n",
     "let mcpe_active = self.mcpe_touch_active();",
-)
-
-# 15f. hand.rs: the tap aim lives with the finger (poll_pads), not one tick.
-replace_once(
-    CLIENT / "src" / "game" / "items" / "hand.rs",
-    "    pub(super) fn release_tick_targets(&mut self) {\n"
-    "        self.tick_hit.set(None);\n"
-    "        self.tick_mob = None;\n"
-    "        // Zeryth C2: a tap's aim covered this tick's picks only.\n"
-    "        self.mcpe_tap_aim.set(None);\n"
-    "        self.physical_hotbar_presses.end_tick();\n"
-    "    }\n",
-    "    pub(super) fn release_tick_targets(&mut self) {\n"
-    "        self.tick_hit.set(None);\n"
-    "        self.tick_mob = None;\n"
-    "        // Zeryth C2: a tap's aim covered this tick's picks only; Zeryth H9:\n"
-    "        // the tap aim's lifetime is the finger's (set and cleared each poll\n"
-    "        // in poll_pads, as Starling's mobile.touch_aim follows controls.aim),\n"
-    "        // so a frame's catch-up ticks all see it; not cleared per tick.\n"
-    "        self.physical_hotbar_presses.end_tick();\n"
-    "    }\n",
-    "the tap aim's lifetime is the finger's",
 )
 
 # 15g. hud.rs: crosshair hidden in the tap schemes while MCPE touch owns play.
@@ -6868,7 +6756,6 @@ replace_once(
     "            self.touch_settings = fresh.clone();\n"
     "            self.touch_controls.settings = fresh;\n"
     "            self.touch_controls.clear();\n"
-    "            self.mcpe_tap_aim.set(None);\n"
     "            crate::android_main::zeryth_clear_held();\n"
     "            crate::android_main::bootlog(\"zeryth touch reload applied\");\n"
     "        }\n",
@@ -6882,7 +6769,6 @@ replace_once(
     "            self.touch_settings = fresh.clone();\n"
     "            self.touch_controls.settings = fresh;\n"
     "            self.touch_controls.clear();\n"
-    "            self.mcpe_tap_aim.set(None);\n"
     "            crate::android_main::zeryth_clear_held();\n"
     "            crate::android_main::bootlog(\"zeryth touch reload applied\");\n"
     "        }\n",
@@ -7075,7 +6961,13 @@ replace_once(
     "        self.touch_controls.force_crosshair = present;\n"
     "        if present {\n"
     "            self.touch_controls.close_drawer();\n"
-    "            self.mcpe_tap_aim.set(None);\n"
+    "            // Zeryth H15: overlay touches never queue MCPE clicks, so any\n"
+    "            // tap click still queued is dropped with its point.\n"
+    "            self.attack_clicks.clear();\n"
+    "            self.use_clicks.clear();\n"
+    "            if let Some(remote) = self.remote.as_mut() {\n"
+    "                drop(remote.input.take_queued());\n"
+    "            }\n"
     "        }\n"
     "        // Zeryth C5: if the launcher's overlay becomes active while the\n",
     "Zeryth H11: while the launcher overlay owns controls the engine's",
@@ -7793,56 +7685,41 @@ replace_once(
     "back button tapped screen={:?} -> {:?}",
 )
 
-# 20e. Tap exclusivity: aim override only in the tap schemes at consumption,
-# tap dispatch only in tap schemes (or crosshair_gestures), bootlog clear.
-replace_once(
-    game_rs,
-    "        // Zeryth C2: a world tap in the tap schemes aims through the tapped\n"
-    "        // surface point (`aim::screen_direction`) instead of the crosshair for\n"
-    "        // the tick that consumes it; cleared by `release_tick_targets`.\n"
-    "        if let Some(point) = self.mcpe_tap_aim.get() {\n",
-    "        // Zeryth C2: a world tap in the tap schemes aims through the tapped\n"
-    "        // surface point (`aim::screen_direction`) instead of the crosshair for\n"
-    "        // the tick that consumes it; cleared by `release_tick_targets`.\n"
-    "        // Zeryth H14: defense in depth: a stale tap aim never overrides the\n"
-    "        // crosshair scheme (Crosshair mode aims at the crosshair; a held\n"
-    "        // projectile also aims there).\n"
-    "        if let Some(point) = self\n"
-    "            .mcpe_tap_aim\n"
-    "            .get()\n"
-    "            .filter(|_| !self.touch_controls.crosshair())\n"
-    "        {\n",
-    ".get()\n            .filter(|_| !self.touch_controls.crosshair())",
-)
+# 20e. Tap exclusivity: tap dispatch only in tap schemes (or crosshair_gestures),
+# and the tap's point reaches the action through the click it queues (section
+# 21: `with_tap_aim`), never a shared slot.
 replace_once(
     pad_rs,
     "        let tap_scheme = !self.touch_controls.crosshair();\n"
     "        if let Some(held_use) = touch_tap {\n"
-    "            // Zeryth H9: aim first, then the single tap press.\n"
-    "            let aim = if tap_scheme { touch_aim } else { None };\n"
-    "            self.mcpe_tap_aim.set(aim);\n",
+    "            // Zeryth H9: the single tap press, at the tapped point.\n",
     "        let tap_scheme = !self.touch_controls.crosshair();\n"
     "        // Zeryth H14: taps dispatch only in the tap schemes (Starling's\n"
     "        // tap-to-interact) or while the crosshair-gestures option is on; a\n"
-    "        // tap never leaks into the plain Crosshair scheme, and the aim\n"
-    "        // override is set only in the tap schemes.\n"
+    "        // tap never leaks into the plain Crosshair scheme, and a gesture in\n"
+    "        // that scheme acts at the crosshair (`aim` stays None).\n"
     "        let tap_ok = tap_scheme || self.touch_controls.settings.crosshair_gestures;\n"
     "        if let Some(held_use) = touch_tap.filter(|_| tap_ok) {\n"
-    "            // Zeryth H9/H14: aim first, then the single tap press.\n"
-    "            let aim = if tap_scheme { touch_aim } else { None };\n"
-    "            self.mcpe_tap_aim.set(aim);\n",
+    "            // Zeryth H9: the single tap press, at the tapped point.\n",
     "let tap_ok = tap_scheme || self.touch_controls.settings.crosshair_gestures;",
 )
 replace_once(
     pad_rs,
-    "            self.mcpe_tap_aim.set(None);\n"
+    "            self.touch_controls.clear();\n"
     "            crate::android_main::zeryth_clear_held();\n"
     "            crate::android_main::bootlog(\"zeryth touch reload applied\");\n",
-    "            self.mcpe_tap_aim.set(None);\n"
-    "            crate::android_main::bootlog(\"mcpe tap aim cleared (mode switch)\");\n"
+    "            self.touch_controls.clear();\n"
+    "            // Zeryth H15: a mode switch drops queued tap clicks with their\n"
+    "            // points, like every other release on the change.\n"
+    "            self.attack_clicks.clear();\n"
+    "            self.use_clicks.clear();\n"
+    "            if let Some(remote) = self.remote.as_mut() {\n"
+    "                drop(remote.input.take_queued());\n"
+    "            }\n"
+    "            crate::android_main::bootlog(\"zeryth touch mode switch: queued clicks cleared\");\n"
     "            crate::android_main::zeryth_clear_held();\n"
     "            crate::android_main::bootlog(\"zeryth touch reload applied\");\n",
-    "mcpe tap aim cleared (mode switch)",
+    "zeryth touch mode switch: queued clicks cleared",
 )
 
 # 20f. Bootlog the tap-scheme crosshair/hidden state on changes.
@@ -7894,6 +7771,836 @@ replace_once(
     "            ));\n"
     "        }\n",
     "tap scheme crosshair={crosshair_scheme} hidden={crosshair_hidden} projectile={projectile} mode={}",
+)
+
+# --- 21. H15: a tap's point rides its own queued click to the action that
+# consumes it. The H14 `mcpe_tap_aim` cell is gone: it was one global slot,
+# cleared by every idle poll and overwritten by a second tap.
+input_queue_rs = CRATES / "horizon-client-input" / "src" / "input_queue.rs"
+interaction_input_rs = CRATES / "horizon-client-input" / "src" / "interaction_input.rs"
+first_person_rs = CLIENT / "src" / "first_person.rs"
+native_presses_rs = CLIENT / "src" / "game" / "modding" / "native_mapping_presses.rs"
+remote_mod_rs = CLIENT / "src" / "game" / "network" / "remote" / "mod.rs"
+
+# 21a. ClickQueue: one entry per queued click, each carrying the surface point
+# its touch tap aimed at (`None` for an ordinary crosshair click).
+replace_once(
+    input_queue_rs,
+    "/// The clicks of one button waiting for the tick: a count, bounded as a queue is.\n"
+    "#[derive(Clone, Copy, Debug)]\n"
+    "pub struct ClickQueue {\n"
+    "    count: u32,\n"
+    "    limits: QueueLimits,\n"
+    "    refused: bool,\n"
+    "}\n",
+    "/// The clicks of one button waiting for the tick: one entry per click,\n"
+    "/// bounded as a queue is. A click can carry the surface point (`[f32; 2]`,\n"
+    "/// normalized to the surface) a touch tap aimed at: it travels with that\n"
+    "/// click through partial drains and merges, so an idle poll or another\n"
+    "/// click can neither clear it nor take it. `None` is an ordinary click and\n"
+    "/// acts along the crosshair; mouse, keyboard, controller and mod clicks all\n"
+    "/// press `None`.\n"
+    "#[derive(Clone, Debug)]\n"
+    "pub struct ClickQueue {\n"
+    "    points: std::collections::VecDeque<Option<[f32; 2]>>,\n"
+    "    limits: QueueLimits,\n"
+    "    refused: bool,\n"
+    "}\n",
+    "pub struct ClickQueue {\n    points: std::collections::VecDeque<Option<[f32; 2]>>,",
+)
+replace_once(
+    input_queue_rs,
+    "    pub const fn new(limits: QueueLimits) -> Self {\n"
+    "        Self {\n"
+    "            count: 0,\n"
+    "            limits,\n"
+    "            refused: false,\n"
+    "        }\n"
+    "    }\n"
+    "    fn max(&self) -> u32 {\n"
+    "        u32::try_from(self.limits.max_len).unwrap_or(u32::MAX)\n"
+    "    }\n"
+    "    /// One more click; at the maximum it is refused.\n"
+    "    pub fn press(&mut self) {\n"
+    "        self.add(1);\n"
+    "    }\n"
+    "    fn add(&mut self, clicks: u32) {\n"
+    "        let count = self.count.saturating_add(clicks).min(self.max());\n"
+    "        if count - self.count < clicks {\n"
+    "            refuse(&mut self.refused, self.limits);\n"
+    "        }\n"
+    "        self.count = count;\n"
+    "    }\n"
+    "    /// The clicks this tick acts on, at most `per_tick`; the rest stay queued.\n"
+    "    pub fn take_tick(&mut self) -> u32 {\n"
+    "        let taken = self\n"
+    "            .count\n"
+    "            .min(u32::try_from(self.limits.per_tick).unwrap_or(u32::MAX));\n"
+    "        self.count -= taken;\n"
+    "        taken\n"
+    "    }\n"
+    "    /// Add the clicks of `other`, queued after these.\n"
+    "    pub fn merge(&mut self, other: Self) {\n"
+    "        self.refused |= other.refused;\n"
+    "        self.add(other.count);\n"
+    "    }\n"
+    "    /// Drop every click.\n"
+    "    pub fn clear(&mut self) {\n"
+    "        self.count = 0;\n"
+    "    }\n"
+    "    /// Replace the queued count, respecting the same bound and diagnostic as\n"
+    "    /// `press`/`merge`. Used when a native hook replaces this tick's input.\n"
+    "    pub fn set_count(&mut self, count: u32) {\n"
+    "        let clamped = count.min(self.max());\n"
+    "        if clamped < count {\n"
+    "            refuse(&mut self.refused, self.limits);\n"
+    "        }\n"
+    "        self.count = clamped;\n"
+    "    }\n"
+    "    /// The queued clicks.\n"
+    "    pub fn count(&self) -> u32 {\n"
+    "        self.count\n"
+    "    }\n",
+    "    pub const fn new(limits: QueueLimits) -> Self {\n"
+    "        Self {\n"
+    "            points: std::collections::VecDeque::new(),\n"
+    "            limits,\n"
+    "            refused: false,\n"
+    "        }\n"
+    "    }\n"
+    "    fn max(&self) -> u32 {\n"
+    "        u32::try_from(self.limits.max_len).unwrap_or(u32::MAX)\n"
+    "    }\n"
+    "    /// One more click; at the maximum it is refused.\n"
+    "    pub fn press(&mut self) {\n"
+    "        self.press_point(None);\n"
+    "    }\n"
+    "    /// One more click that acts on the surface point `point` when its tick\n"
+    "    /// comes (`None` is `press`). A touch tap's point stays with this click\n"
+    "    /// alone: later presses and partial drains keep their own entries.\n"
+    "    pub fn press_at(&mut self, point: Option<[f32; 2]>) {\n"
+    "        self.press_point(point);\n"
+    "    }\n"
+    "    fn press_point(&mut self, point: Option<[f32; 2]>) {\n"
+    "        if self.points.len() as u32 >= self.max() {\n"
+    "            refuse(&mut self.refused, self.limits);\n"
+    "        } else {\n"
+    "            self.points.push_back(point);\n"
+    "        }\n"
+    "    }\n"
+    "    /// The clicks this tick acts on, at most `per_tick`; the rest stay queued.\n"
+    "    pub fn take_tick(&mut self) -> u32 {\n"
+    "        self.take_tick_points().len() as u32\n"
+    "    }\n"
+    "    /// The clicks `take_tick` takes, oldest first, each with the point it was\n"
+    "    /// pressed at. Count and points come from one drain, so they cannot\n"
+    "    /// diverge.\n"
+    "    pub fn take_tick_points(&mut self) -> Vec<Option<[f32; 2]>> {\n"
+    "        let taken = self.points.len().min(self.limits.per_tick);\n"
+    "        self.points.drain(..taken).collect()\n"
+    "    }\n"
+    "    /// Add the clicks of `other`, queued after these with their points.\n"
+    "    pub fn merge(&mut self, other: Self) {\n"
+    "        self.refused |= other.refused;\n"
+    "        for point in other.points {\n"
+    "            self.press_point(point);\n"
+    "        }\n"
+    "    }\n"
+    "    /// Drop every click.\n"
+    "    pub fn clear(&mut self) {\n"
+    "        self.points.clear();\n"
+    "    }\n"
+    "    /// Replace the queued count, respecting the same bound and diagnostic as\n"
+    "    /// `press`/`merge`. Used when a native hook replaces this tick's input;\n"
+    "    /// added clicks are ordinary ones, and a shorter count drops the newest\n"
+    "    /// clicks with their points.\n"
+    "    pub fn set_count(&mut self, count: u32) {\n"
+    "        let clamped = count.min(self.max());\n"
+    "        if clamped < count {\n"
+    "            refuse(&mut self.refused, self.limits);\n"
+    "        }\n"
+    "        while self.points.len() as u32 > clamped {\n"
+    "            self.points.pop_back();\n"
+    "        }\n"
+    "        while (self.points.len() as u32) < clamped {\n"
+    "            self.points.push_back(None);\n"
+    "        }\n"
+    "    }\n"
+    "    /// The queued clicks.\n"
+    "    pub fn count(&self) -> u32 {\n"
+    "        self.points.len() as u32\n"
+    "    }\n",
+    "    pub fn take_tick_points(&mut self) -> Vec<Option<[f32; 2]>> {",
+)
+# HotbarQueue: a non-Copy ClickQueue, so the slots are built, not repeated.
+replace_once(
+    input_queue_rs,
+    "    pub const fn new(limits: QueueLimits) -> Self {\n"
+    "        let per_slot = QueueLimits {\n"
+    "            per_tick: 1,\n"
+    "            ..limits\n"
+    "        };\n"
+    "        Self {\n"
+    "            slots: [ClickQueue::new(per_slot); HOTBAR_SLOTS],\n"
+    "            next_slot: 0,\n"
+    "        }\n"
+    "    }\n",
+    "    pub fn new(limits: QueueLimits) -> Self {\n"
+    "        let per_slot = QueueLimits {\n"
+    "            per_tick: 1,\n"
+    "            ..limits\n"
+    "        };\n"
+    "        Self {\n"
+    "            slots: std::array::from_fn(|_| ClickQueue::new(per_slot)),\n"
+    "            next_slot: 0,\n"
+    "        }\n"
+    "    }\n",
+    "            slots: std::array::from_fn(|_| ClickQueue::new(per_slot)),",
+)
+
+# 21a2. ClickQueue's unit test wrote the removed `count` field directly; with
+# the points deque as the only storage the same bounds hold via set_count/press.
+replace_once(
+    input_queue_rs,
+    "        let mut more = ClickQueue::new(SMALL);\n"
+    "        more.count = 7;\n"
+    "        clicks.merge(more);\n"
+    "        assert_eq!(clicks.count(), 8);\n"
+    "        let mut huge = ClickQueue::new(QueueLimits {\n"
+    "            max_len: usize::MAX,\n"
+    "            ..SMALL\n"
+    "        });\n"
+    "        huge.count = u32::MAX - 1;\n"
+    "        huge.press();\n"
+    "        huge.press();\n"
+    "        assert_eq!(huge.count(), u32::MAX);\n",
+    "        let mut more = ClickQueue::new(SMALL);\n"
+    "        for _ in 0..7 {\n"
+    "            more.press();\n"
+    "        }\n"
+    "        clicks.merge(more);\n"
+    "        assert_eq!(clicks.count(), 8);\n"
+    "        let mut small = ClickQueue::new(SMALL);\n"
+    "        small.set_count(7);\n"
+    "        small.press();\n"
+    "        small.press();\n"
+    "        assert_eq!(small.count(), 8);\n",
+    "        small.set_count(7);\n        small.press();",
+)
+
+# 21b. HotbarQueue: a ClickQueue is no longer Copy, so neither is it.
+replace_once(
+    input_queue_rs,
+    "#[derive(Clone, Copy, Debug)]\n"
+    "pub struct HotbarQueue {\n",
+    "#[derive(Clone, Debug)]\n"
+    "pub struct HotbarQueue {\n",
+    "#[derive(Clone, Debug)]\npub struct HotbarQueue {",
+)
+# 21c. ClickQueue: an empty copy keeping the limits and refusal latch (for
+# `InteractionInput::take_queued`).
+replace_once(
+    input_queue_rs,
+    "    /// The queued clicks.\n"
+    "    pub fn count(&self) -> u32 {\n"
+    "        self.points.len() as u32\n"
+    "    }\n",
+    "    /// The queued clicks.\n"
+    "    pub fn count(&self) -> u32 {\n"
+    "        self.points.len() as u32\n"
+    "    }\n"
+    "    /// An empty queue with these limits and refusal latch: clearing input\n"
+    "    /// must not restart diagnostics during the lifetime of the owning Remote.\n"
+    "    pub fn cleared(&self) -> Self {\n"
+    "        Self {\n"
+    "            points: std::collections::VecDeque::new(),\n"
+    "            limits: self.limits,\n"
+    "            refused: self.refused,\n"
+    "        }\n"
+    "    }\n",
+    "    pub fn cleared(&self) -> Self {",
+)
+
+# 21d. interaction_input.rs: press_at, the two non-Copy adjustments, per-click
+# begin_click/end_click around each action, and the trait defaults.
+replace_once(
+    interaction_input_rs,
+    "impl InteractionInput {\n"
+    "    pub fn press(&mut self, button: Button) {\n"
+    "        self.clicks[button as usize].press();\n"
+    "    }\n",
+    "impl InteractionInput {\n"
+    "    pub fn press(&mut self, button: Button) {\n"
+    "        self.clicks[button as usize].press();\n"
+    "    }\n"
+    "    /// Zeryth H15: one click at the surface point `point` (`None` is `press`).\n"
+    "    pub fn press_at(&mut self, button: Button, point: Option<[f32; 2]>) {\n"
+    "        self.clicks[button as usize].press_at(point);\n"
+    "    }\n",
+    "    pub fn press_at(&mut self, button: Button, point: Option<[f32; 2]>) {",
+)
+replace_once(
+    interaction_input_rs,
+    "    pub fn take_queued(&mut self) -> Self {\n"
+    "        let empty = Self {\n"
+    "            clicks: self.clicks.map(|mut clicks| {\n"
+    "                clicks.clear();\n"
+    "                clicks\n"
+    "            }),\n"
+    "        };\n"
+    "        std::mem::replace(self, empty)\n"
+    "    }\n",
+    "    pub fn take_queued(&mut self) -> Self {\n"
+    "        // Zeryth H15: ClickQueue is no longer Copy, so the empty queues are\n"
+    "        // built from the taken ones' limits and latches (`cleared`).\n"
+    "        let empty = Self {\n"
+    "            clicks: std::array::from_fn(|i| self.clicks[i].cleared()),\n"
+    "        };\n"
+    "        std::mem::replace(self, empty)\n"
+    "    }\n",
+    "clicks: std::array::from_fn(|i| self.clicks[i].cleared()),",
+)
+replace_once(
+    interaction_input_rs,
+    "    pub fn queued(&self) -> [u32; 3] {\n"
+    "        self.clicks.map(|clicks| clicks.count())\n"
+    "    }\n",
+    "    pub fn queued(&self) -> [u32; 3] {\n"
+    "        self.clicks.each_ref().map(|clicks| clicks.count())\n"
+    "    }\n",
+    "self.clicks.each_ref().map(|clicks| clicks.count())",
+)
+replace_once(
+    interaction_input_rs,
+    "    fn release_hit_result(&mut self);\n"
+    "    fn using_item(&self) -> bool;\n",
+    "    fn release_hit_result(&mut self);\n"
+    "    /// Zeryth H15: the surface point of the click about to act (`None` for an\n"
+    "    /// ordinary click); the world scopes its aim override for that one action.\n"
+    "    fn begin_click(&mut self, _point: Option<[f32; 2]>) {}\n"
+    "    fn end_click(&mut self) {}\n"
+    "    fn using_item(&self) -> bool;\n",
+    "    fn begin_click(&mut self, _point: Option<[f32; 2]>) {}",
+)
+replace_once(
+    interaction_input_rs,
+    "            // Up to each button's bound; the rest act on the next ticks (`CLICK_QUEUES`).\n"
+    "            let [attack, use_item, pick] = self.clicks.each_mut().map(|c| c.take_tick());\n"
+    "            for _ in 0..attack {\n"
+    "                instant |= world.start_attack();\n"
+    "            }\n"
+    "            for _ in 0..use_item {\n"
+    "                world.start_use(false);\n"
+    "            }\n"
+    "            for _ in 0..pick {\n"
+    "                world.pick();\n"
+    "            }\n",
+    "            // Up to each button's bound; the rest act on the next ticks (`CLICK_QUEUES`).\n"
+    "            // Zeryth H15: each click's own point scopes the action it queues for.\n"
+    "            let [attack, use_item, pick] = self.clicks.each_mut().map(|c| c.take_tick_points());\n"
+    "            for point in attack {\n"
+    "                world.begin_click(point);\n"
+    "                instant |= world.start_attack();\n"
+    "                world.end_click();\n"
+    "            }\n"
+    "            for point in use_item {\n"
+    "                world.begin_click(point);\n"
+    "                world.start_use(false);\n"
+    "                world.end_click();\n"
+    "            }\n"
+    "            for point in pick {\n"
+    "                world.begin_click(point);\n"
+    "                world.pick();\n"
+    "                world.end_click();\n"
+    "            }\n",
+    "let [attack, use_item, pick] = self.clicks.each_mut().map(|c| c.take_tick_points());",
+)
+
+# 21e. first_person.rs: the HandWorld point hooks and Clicks::tick_points.
+replace_once(
+    first_person_rs,
+    "pub trait HandWorld {\n"
+    "    /// What a break keeps of the main-hand stack it began with\n",
+    "pub trait HandWorld {\n"
+    "    /// Zeryth H15: the surface point of the click about to act (`None` for an\n"
+    "    /// ordinary click); a world scopes its aim override for that one action.\n"
+    "    fn begin_click(&mut self, _point: Option<[f32; 2]>) {}\n"
+    "    fn end_click(&mut self) {}\n"
+    "    /// What a break keeps of the main-hand stack it began with\n",
+    "    fn begin_click(&mut self, _point: Option<[f32; 2]>) {}\n    fn end_click(&mut self) {}\n    /// What a break keeps of the main-hand stack it began with",
+)
+replace_once(
+    first_person_rs,
+    "    pub fn tick(\n"
+    "        &mut self,\n"
+    "        w: &mut impl HandWorld<Held = H>,\n"
+    "        attack_clicks: u32,\n"
+    "        use_clicks: u32,\n"
+    "        attack_down: bool,\n"
+    "        use_down: bool,\n"
+    "    ) {\n"
+    "        if self.right_click_delay > 0 {\n"
+    "            self.right_click_delay -= 1;\n"
+    "        }\n"
+    "        let mut instant = false;\n"
+    "        if w.using_item() {\n"
+    "            if !use_down {\n"
+    "                w.release_using();\n"
+    "            }\n"
+    "        } else {\n"
+    "            for _ in 0..attack_clicks {\n"
+    "                instant |= self.start_attack(w);\n"
+    "            }\n"
+    "            for _ in 0..use_clicks {\n"
+    "                self.start_use_item(w);\n"
+    "            }\n"
+    "        }\n"
+    "        if use_down && self.right_click_delay == 0 && !w.using_item() {\n"
+    "            self.start_use_item(w);\n"
+    "        }\n"
+    "        self.continue_attack(w, !instant && attack_down);\n"
+    "        if self.miss_time > 0 {\n"
+    "            self.miss_time -= 1;\n"
+    "        }\n"
+    "    }\n",
+    "    pub fn tick(\n"
+    "        &mut self,\n"
+    "        w: &mut impl HandWorld<Held = H>,\n"
+    "        attack_clicks: u32,\n"
+    "        use_clicks: u32,\n"
+    "        attack_down: bool,\n"
+    "        use_down: bool,\n"
+    "    ) {\n"
+    "        let no_attack: Vec<Option<[f32; 2]>> = vec![None; attack_clicks as usize];\n"
+    "        let no_use: Vec<Option<[f32; 2]>> = vec![None; use_clicks as usize];\n"
+    "        self.tick_points(w, &no_attack, &no_use, attack_down, use_down);\n"
+    "    }\n"
+    "    /// Zeryth H15: `tick` for clicks that may carry the surface point a touch\n"
+    "    /// tap aimed at; each click's point arms `begin_click`/`end_click` around\n"
+    "    /// its own action only, and held repeats act with no point.\n"
+    "    pub fn tick_points(\n"
+    "        &mut self,\n"
+    "        w: &mut impl HandWorld<Held = H>,\n"
+    "        attack_points: &[Option<[f32; 2]>],\n"
+    "        use_points: &[Option<[f32; 2]>],\n"
+    "        attack_down: bool,\n"
+    "        use_down: bool,\n"
+    "    ) {\n"
+    "        if self.right_click_delay > 0 {\n"
+    "            self.right_click_delay -= 1;\n"
+    "        }\n"
+    "        let mut instant = false;\n"
+    "        if w.using_item() {\n"
+    "            if !use_down {\n"
+    "                w.release_using();\n"
+    "            }\n"
+    "        } else {\n"
+    "            for point in attack_points {\n"
+    "                w.begin_click(*point);\n"
+    "                instant |= self.start_attack(w);\n"
+    "                w.end_click();\n"
+    "            }\n"
+    "            for point in use_points {\n"
+    "                w.begin_click(*point);\n"
+    "                self.start_use_item(w);\n"
+    "                w.end_click();\n"
+    "            }\n"
+    "        }\n"
+    "        if use_down && self.right_click_delay == 0 && !w.using_item() {\n"
+    "            self.start_use_item(w);\n"
+    "        }\n"
+    "        self.continue_attack(w, !instant && attack_down);\n"
+    "        if self.miss_time > 0 {\n"
+    "            self.miss_time -= 1;\n"
+    "        }\n"
+    "    }\n",
+    "    pub fn tick_points(",
+)
+
+# 21f. hand.rs: local sink — points from the queues, the tap-aware attack-range
+# ray, and GameHands' begin_click/end_click.
+replace_once(
+    hand_rs,
+    "        let eye = v3(self.eye_position()?);\n"
+    "        let look = v3(super::view_vector(self.yaw, self.pitch));\n",
+    "        // Zeryth H15: the aim ray, which a tap click scopes to its own point.\n"
+    "        let (eye, look) = self.aim()?;\n"
+    "        let eye = v3(eye);\n"
+    "        let look = v3(look);\n",
+    "the aim ray, which a tap click scopes",
+)
+replace_once(
+    hand_rs,
+    "            let attack_clicks = self.attack_clicks.take_tick();\n"
+    "            let use_clicks = self.use_clicks.take_tick();\n"
+    "            let mut world = GameHands {\n"
+    "                game: self,\n"
+    "                error: None,\n"
+    "            };\n"
+    "            clicks.tick(&mut world, attack_clicks, 0, down, false);\n",
+    "            // Zeryth H15: each queued click carries the point its tap aimed at.\n"
+    "            let attack_points = self.attack_clicks.take_tick_points();\n"
+    "            let use_points = self.use_clicks.take_tick_points();\n"
+    "            let mut world = GameHands {\n"
+    "                game: self,\n"
+    "                error: None,\n"
+    "            };\n"
+    "            clicks.tick_points(&mut world, &attack_points, &[], down, false);\n",
+    "let attack_points = self.attack_clicks.take_tick_points();",
+)
+replace_once(
+    hand_rs,
+    "            let mut used = Ok(());\n"
+    "            for _ in 0..use_clicks {\n"
+    "                if self.using.is_some() {\n"
+    "                    break;\n"
+    "                }\n"
+    "                used = self.use_with_hand();\n",
+    "            let mut used = Ok(());\n"
+    "            for point in use_points {\n"
+    "                if self.using.is_some() {\n"
+    "                    break;\n"
+    "                }\n"
+    "                // Zeryth H15: this use click acts at its own tap point.\n"
+    "                used = self.with_tap_aim(point, |g| g.use_with_hand());\n",
+    "used = self.with_tap_aim(point, |g| g.use_with_hand());",
+)
+replace_once(
+    hand_rs,
+    "impl HandWorld for GameHands<'_, '_> {\n"
+    "    type Held = Option<ItemStack>;\n",
+    "impl HandWorld for GameHands<'_, '_> {\n"
+    "    type Held = Option<ItemStack>;\n"
+    "    fn begin_click(&mut self, point: Option<[f32; 2]>) {\n"
+    "        self.game.set_tap_aim(point);\n"
+    "    }\n"
+    "    fn end_click(&mut self) {\n"
+    "        self.game.set_tap_aim(None);\n"
+    "    }\n",
+    "        self.game.set_tap_aim(point);",
+)
+
+# 21g. remote/mod.rs: RemoteInputWorld scopes the same point per click.
+replace_once(
+    remote_mod_rs,
+    "impl horizon_client::interaction_input::InteractionWorld for RemoteInputWorld<'_, '_> {\n"
+    "    fn pick_hit_result(&mut self) {\n"
+    "        self.0.pick_tick_targets();\n"
+    "    }\n",
+    "impl horizon_client::interaction_input::InteractionWorld for RemoteInputWorld<'_, '_> {\n"
+    "    fn begin_click(&mut self, point: Option<[f32; 2]>) {\n"
+    "        self.0.set_tap_aim(point);\n"
+    "    }\n"
+    "    fn end_click(&mut self) {\n"
+    "        self.0.set_tap_aim(None);\n"
+    "    }\n"
+    "    fn pick_hit_result(&mut self) {\n"
+    "        self.0.pick_tick_targets();\n"
+    "    }\n",
+    "impl horizon_client::interaction_input::InteractionWorld for RemoteInputWorld<'_, '_> {\n    fn begin_click",
+)
+
+# 21h. game.rs: the per-click aim cells, the scoped helpers, the tap-aware aim
+# ray, and the cached tick picks bypassed for a tap's own action.
+replace_once(
+    game_rs,
+    "    zeryth_jni_touch: std::cell::Cell<bool>,\n",
+    "    zeryth_jni_touch: std::cell::Cell<bool>,\n"
+    "    /// Zeryth H15: the surface point of the click being acted on, armed only\n"
+    "    /// for that one action (`aim` aims along it; never between ticks).\n"
+    "    tap_aim: std::cell::Cell<Option<[f32; 2]>>,\n"
+    "    /// Zeryth H15: the surface point for the next queued click, set only\n"
+    "    /// around a tap's synchronous press dispatch.\n"
+    "    tap_click_point: std::cell::Cell<Option<[f32; 2]>>,\n",
+    "    tap_aim: std::cell::Cell<Option<[f32; 2]>>,\n    /// Zeryth H15: the surface point for the next queued click",
+)
+replace_once(
+    game_rs,
+    "            zeryth_jni_touch: Default::default(),\n",
+    "            zeryth_jni_touch: Default::default(),\n"
+    "            tap_aim: Default::default(),\n"
+    "            tap_click_point: Default::default(),\n",
+    "            tap_aim: Default::default(),\n            tap_click_point: Default::default(),",
+)
+replace_once(
+    game_rs,
+    "    fn aim(&self) -> Option<([f64; 3], [f64; 3])> {\n"
+    "        // Minecraft.pick: from the camera entity's eyes along its view\n",
+    "    /// Zeryth H15: run one click action with `point` as its aim surface point\n"
+    "    /// (`None`: the ordinary camera aim), restoring the previous point after\n"
+    "    /// it returns, early returns included.\n"
+    "    pub(in crate::game) fn with_tap_aim<R>(\n"
+    "        &mut self,\n"
+    "        point: Option<[f32; 2]>,\n"
+    "        action: impl FnOnce(&mut Self) -> R,\n"
+    "    ) -> R {\n"
+    "        let previous = self.tap_aim.replace(point);\n"
+    "        let out = action(self);\n"
+    "        self.tap_aim.set(previous);\n"
+    "        out\n"
+    "    }\n"
+    "    /// Zeryth H15: arm or clear the active click's surface point, for the\n"
+    "    /// per-click sinks whose action runs behind a trait world.\n"
+    "    pub(in crate::game) fn set_tap_aim(&self, point: Option<[f32; 2]>) {\n"
+    "        self.tap_aim.set(point);\n"
+    "    }\n"
+    "    /// Zeryth H15: the live surface point of an MCPE long-press hold while\n"
+    "    /// the finger stays down, independent of any queued click.\n"
+    "    fn held_touch_aim(&self) -> Option<[f32; 2]> {\n"
+    "        if !self.mcpe_touch_active()\n"
+    "            || self.touch_controls.crosshair()\n"
+    "            || !self.touch_controls.holding\n"
+    "        {\n"
+    "            return None;\n"
+    "        }\n"
+    "        self.touch_controls.aim\n"
+    "    }\n"
+    "    fn aim(&self) -> Option<([f64; 3], [f64; 3])> {\n"
+    "        // Zeryth H15: a touch click aims through its own surface point\n"
+    "        // (`screen_direction`) for the one action that consumes it; a\n"
+    "        // long-press hold aims at the held finger's point. Crosshair, split\n"
+    "        // and projectile aim never take a touch point (defense in depth:\n"
+    "        // `mcpe_dispatch_tap` passes None in those schemes).\n"
+    "        if let Some(point) = self\n"
+    "            .tap_aim\n"
+    "            .get()\n"
+    "            .filter(|_| !self.touch_controls.crosshair())\n"
+    "            .or_else(|| self.held_touch_aim())\n"
+    "        {\n"
+    "            let (origin, yaw, pitch) = if let Some(e) = self.spectated_camera_snapshot() {\n"
+    "                let [x, y, z] = e.position;\n"
+    "                ([x, y + f64::from(e.eye_height), z], e.y_rot, e.x_rot)\n"
+    "            } else {\n"
+    "                (self.eye_position()?, self.yaw, self.pitch)\n"
+    "            };\n"
+    "            let fov = self.fov_degrees(1.0, origin);\n"
+    "            let [width, height] = self\n"
+    "                .renderer\n"
+    "                .as_ref()\n"
+    "                .map_or([1, 1], |r| [r.config.width.max(1), r.config.height.max(1)]);\n"
+    "            let dir = horizon_client_render::touch::screen_direction(\n"
+    "                pick_view_vector(yaw, pitch),\n"
+    "                pick_view_vector(yaw, pitch - 90.0),\n"
+    "                point,\n"
+    "                f64::from(width) / f64::from(height),\n"
+    "                f64::from(fov),\n"
+    "            );\n"
+    "            return Some((origin, dir));\n"
+    "        }\n"
+    "        // Minecraft.pick: from the camera entity's eyes along its view\n",
+    "    pub(in crate::game) fn with_tap_aim<R>(",
+)
+replace_once(
+    game_rs,
+    "        if let Some(hit) = self.tick_hit.get() {\n"
+    "            return hit;\n"
+    "        }\n",
+    "        // Zeryth H15: a tap's click re-picks along its own point; the tick's\n"
+    "        // cached crosshair hit covers only ordinary clicks.\n"
+    "        if let Some(hit) = self\n"
+    "            .tick_hit\n"
+    "            .get()\n"
+    "            .filter(|_| self.tap_aim.get().is_none())\n"
+    "        {\n"
+    "            return hit;\n"
+    "        }\n",
+    ".tick_hit\n            .get()\n            .filter(|_| self.tap_aim.get().is_none())",
+)
+replace_once(
+    game_rs,
+    "        if let Some(hit) = self.tick_mob {\n"
+    "            // The tick's pick was cached before its clicks ran: a mob one of them discarded\n",
+    "        // Zeryth H15: a tap's click re-picks mobs along its own point.\n"
+    "        if let Some(hit) = self.tick_mob.filter(|_| self.tap_aim.get().is_none()) {\n"
+    "            // The tick's pick was cached before its clicks ran: a mob one of them discarded\n",
+    "self.tick_mob.filter(|_| self.tap_aim.get().is_none())",
+)
+
+# 21i. native_mapping_presses.rs: the click the tap's press queues carries the
+# point left by mcpe_dispatch_tap.
+replace_once(
+    native_presses_rs,
+    "    pub(super) fn mouse_mapping_click(&mut self, button: MouseButton) {\n"
+    "        use horizon_client::interaction_input::Button;\n"
+    "        if button == MouseButton::Right {\n",
+    "    pub(super) fn mouse_mapping_click(&mut self, button: MouseButton) {\n"
+    "        use horizon_client::interaction_input::Button;\n"
+    "        // Zeryth H15: the tap's surface point, set only around its own\n"
+    "        // synchronous press dispatch, rides the click this queues.\n"
+    "        let tap_point = self.tap_click_point.take();\n"
+    "        if button == MouseButton::Right {\n",
+    "let tap_point = self.tap_click_point.take();",
+)
+replace_once(
+    native_presses_rs,
+    "            remote.input.press(input);\n"
+    "            return;\n",
+    "            remote.input.press_at(input, tap_point);\n"
+    "            return;\n",
+    "remote.input.press_at(input, tap_point);",
+)
+replace_once(
+    native_presses_rs,
+    "            MouseButton::Left => self.attack_clicks.press(),\n",
+    "            MouseButton::Left => self.attack_clicks.press_at(tap_point),\n",
+    "MouseButton::Left => self.attack_clicks.press_at(tap_point),",
+)
+replace_once(
+    native_presses_rs,
+    "                if self.using.is_none() {\n"
+    "                    self.use_clicks.press();\n"
+    "                }\n",
+    "                if self.using.is_none() {\n"
+    "                    self.use_clicks.press_at(tap_point);\n"
+    "                }\n",
+    "self.use_clicks.press_at(tap_point);",
+)
+
+# 21j. pad/mod.rs: the tap passes its own point into the press, and the
+# entity-first short-tap check reads it too.
+replace_once(
+    pad_rs,
+    "    fn mcpe_dispatch_tap(&mut self, held_use: bool) {\n"
+    "        if held_use {\n"
+    "            return;\n"
+    "        }\n"
+    "        let button = if self.using.is_none() && self.pick_entity_hit().is_some() {\n"
+    "            MouseButton::Left\n"
+    "        } else if self.mcpe_rocket_boost() {\n"
+    "            return;\n"
+    "        } else {\n"
+    "            MouseButton::Right\n"
+    "        };\n"
+    "        for pressed in [true, false] {\n"
+    "            if let Err(error) = self.mouse_mapping(button, pressed, Source::Keyboard) {\n"
+    "                log::warn!(\"Zeryth MCPE tap: {error}\");\n"
+    "            }\n"
+    "        }\n"
+    "    }\n",
+    "    fn mcpe_dispatch_tap(&mut self, held_use: bool, aim: Option<[f32; 2]>) {\n"
+    "        if held_use {\n"
+    "            return;\n"
+    "        }\n"
+    "        // Zeryth H15: the entity-first choice reads the tap's own aim, as\n"
+    "        // Starling checks the entity before held-use suppression.\n"
+    "        let entity = self.with_tap_aim(aim, |g| g.pick_entity_hit().is_some());\n"
+    "        let button = if self.using.is_none() && entity {\n"
+    "            MouseButton::Left\n"
+    "        } else if self.mcpe_rocket_boost() {\n"
+    "            return;\n"
+    "        } else {\n"
+    "            MouseButton::Right\n"
+    "        };\n"
+    "        for pressed in [true, false] {\n"
+    "            // Zeryth H15: the press's queued click carries `aim`; the field\n"
+    "            // lives only across this synchronous dispatch and is cleared\n"
+    "            // whatever the mapping returns, so no other input can take it.\n"
+    "            if pressed {\n"
+    "                self.tap_click_point.set(aim);\n"
+    "            }\n"
+    "            let result = self.mouse_mapping(button, pressed, Source::Keyboard);\n"
+    "            self.tap_click_point.set(None);\n"
+    "            if let Err(error) = result {\n"
+    "                log::warn!(\"Zeryth MCPE tap: {error}\");\n"
+    "            }\n"
+    "        }\n"
+    "    }\n",
+    "let entity = self.with_tap_aim(aim, |g| g.pick_entity_hit().is_some());",
+)
+
+# 21k. interaction_input.rs unit tests for the per-click point carrier.
+replace_once(
+    interaction_input_rs,
+    "            [\n"
+    "                \"held_repeat_input(false,false)\",\n"
+    "                \"use_held\",\n"
+    "                \"continue_attack(true)\",\n"
+    "            ]\n"
+    "        );\n"
+    "    }\n"
+    "}\n",
+    "            [\n"
+    "                \"held_repeat_input(false,false)\",\n"
+    "                \"use_held\",\n"
+    "                \"continue_attack(true)\",\n"
+    "            ]\n"
+    "        );\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "#[cfg(test)]\n"
+    "mod zeryth_tap_click_tests {\n"
+    "    use super::*;\n"
+    "\n"
+    "    #[derive(Default)]\n"
+    "    struct Picking {\n"
+    "        points: Vec<Option<[f32; 2]>>,\n"
+    "    }\n"
+    "    impl InteractionWorld for Picking {\n"
+    "        fn pick_hit_result(&mut self) {}\n"
+    "        fn release_hit_result(&mut self) {}\n"
+    "        fn begin_click(&mut self, point: Option<[f32; 2]>) {\n"
+    "            self.points.push(point);\n"
+    "        }\n"
+    "        fn using_item(&self) -> bool {\n"
+    "            false\n"
+    "        }\n"
+    "        fn release_using(&mut self) {}\n"
+    "        fn start_attack(&mut self) -> bool {\n"
+    "            true\n"
+    "        }\n"
+    "        fn start_use(&mut self, _held: bool) {}\n"
+    "        fn pick(&mut self) {}\n"
+    "        fn use_delay(&self) -> u32 {\n"
+    "            1\n"
+    "        }\n"
+    "        fn continue_attack(&mut self, _down: bool) {}\n"
+    "    }\n"
+    "\n"
+    "    #[test]\n"
+    "    fn a_taps_point_rides_its_own_click() {\n"
+    "        let mut input = InteractionInput::default();\n"
+    "        input.press_at(Button::Attack, Some([0.25, 0.75]));\n"
+    "        input.press(Button::Attack);\n"
+    "        input.press_at(Button::Attack, Some([0.5, 0.1]));\n"
+    "        let mut world = Picking::default();\n"
+    "        input.tick(&mut world, false, false);\n"
+    "        assert_eq!(world.points, [Some([0.25, 0.75]), None, Some([0.5, 0.1])]);\n"
+    "    }\n"
+    "\n"
+    "    #[test]\n"
+    "    fn a_native_count_override_keeps_the_points_it_keeps() {\n"
+    "        let mut input = InteractionInput::default();\n"
+    "        input.press_at(Button::Use, Some([0.1, 0.2]));\n"
+    "        input.press(Button::Use);\n"
+    "        input.set_queued(Button::Use, 1);\n"
+    "        let mut world = Picking::default();\n"
+    "        input.tick(&mut world, false, false);\n"
+    "        assert_eq!(world.points, [Some([0.1, 0.2])]);\n"
+    "        // Growing with an override adds ordinary clicks, never a stale point.\n"
+    "        input.set_queued(Button::Use, 2);\n"
+    "        let mut world = Picking::default();\n"
+    "        input.tick(&mut world, false, false);\n"
+    "        assert_eq!(world.points, [None, None]);\n"
+    "    }\n"
+    "\n"
+    "    #[test]\n"
+    "    fn a_partial_drain_keeps_the_remaining_points() {\n"
+    "        let mut input = InteractionInput::default();\n"
+    "        for i in 0..65 {\n"
+    "            input.press_at(Button::Attack, Some([i as f32 / 100.0, 0.5]));\n"
+    "        }\n"
+    "        let mut first = Picking::default();\n"
+    "        input.tick(&mut first, false, false);\n"
+    "        assert_eq!(first.points.len(), 64);\n"
+    "        assert_eq!(first.points[0], Some([0.0, 0.5]));\n"
+    "        assert_eq!(first.points[63], Some([0.63, 0.5]));\n"
+    "        let mut second = Picking::default();\n"
+    "        input.tick(&mut second, false, false);\n"
+    "        assert_eq!(second.points, [Some([0.64, 0.5])]);\n"
+    "    }\n"
+    "}\n",
+    "mod zeryth_tap_click_tests {",
 )
 
 print("patch: done")
