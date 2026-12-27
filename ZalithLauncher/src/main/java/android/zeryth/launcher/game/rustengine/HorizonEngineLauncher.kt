@@ -248,7 +248,7 @@ object HorizonEngineLauncher {
     }
 
     /** Zeryth H14: touch overlay root inside the prepared resources tree
-     *  (assets/minecraft/textures/gui/bedrock -> HUD sprites gui/bedrock/*). */
+     *  (assets/minecraft/textures/gui/bedrock -> HUD sprites under gui/bedrock). */
     private const val TOUCH_OVERLAY_ASSET_DIR = "assets/minecraft/textures/gui/bedrock"
 
     /** Version marker written into the overlay by the CI fetch script. */
