@@ -34,6 +34,13 @@ import java.io.File
  */
 class RustCatalogOverlayActivity : ComponentActivity() {
 
+    companion object {
+        /** Zeryth H10b: which engine launched the catalog ("starling" when absent). */
+        const val EXTRA_ENGINE_KIND = "zeryth_engine_kind"
+        const val ENGINE_KIND_STARLING = "starling"
+        const val ENGINE_KIND_HORIZON = "horizon"
+    }
+
     private fun hideSystemBars() {
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior =
@@ -68,6 +75,8 @@ class RustCatalogOverlayActivity : ComponentActivity() {
             return
         }
         val gameHome = File(routedHome)
+        val engineKind = intent?.getStringExtra(EXTRA_ENGINE_KIND)
+            ?.takeIf { it.isNotEmpty() } ?: ENGINE_KIND_STARLING
 
         setContent {
             var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -84,7 +93,8 @@ class RustCatalogOverlayActivity : ComponentActivity() {
                             errorMessage = it.message.toAndroidString(applicationContext)
                         },
                         onClose = { finish() },
-                        embedded = true
+                        embedded = true,
+                        engineKind = engineKind
                     )
                 }
                 errorMessage?.let { message ->

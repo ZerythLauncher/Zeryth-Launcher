@@ -220,6 +220,78 @@ object RustContentStore {
         }
     }
 
+    // ------------------------------- Zeryth H10b: Horizon hub touch adapter
+    // The hub edits Starling's sunrise-touch.json; the Horizon engine reads its
+    // own vendored layout (`horizon-touch.json`, touch::Settings). These helpers
+    // translate between the hub's key names and Horizon's Settings JSON so the
+    // hub's scheme, sensitivity, mode and button switches act on Horizon too.
+
+    /** Horizon engine's touch layout file (beside options.txt). */
+    const val HORIZON_TOUCH_FILE = "horizon-touch.json"
+
+    /** Hub keys shared 1:1 with Horizon's touch::Settings. */
+    private val HORIZON_TOUCH_SHARED = listOf(
+        "mode", "split_controls", "left_handed", "sprint_button", "offhand_button",
+        "shield_button", "sensitivity", "sensitivity_horizontal", "sensitivity_vertical",
+        "attack_button_look", "crosshair_gestures", "contextual_interact", "dynamic_joystick",
+        "button_scale", "circle_size"
+    )
+
+    /** Reads the hub's touch JSON from the running engine's file. */
+    fun readHubTouchConfig(gameHome: File, horizon: Boolean): JSONObject {
+        if (!horizon) return readTouchConfig(gameHome)
+        val file = File(gameHome, HORIZON_TOUCH_FILE)
+        if (!file.isFile) return JSONObject()
+        val raw = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+        val out = JSONObject()
+        for (key in HORIZON_TOUCH_SHARED) if (raw.has(key)) out.put(key, raw.opt(key))
+        if (raw.has("sprint_toggle")) out.put("toggle_sprint", raw.optBoolean("sprint_toggle", false))
+        if (raw.has("more_button")) out.put("show_control_hub", raw.optBoolean("more_button", true))
+        out.put(
+            "joystick_style",
+            JSONObject().put(
+                "move_area",
+                if (raw.optBoolean("dynamic_joystick", false)) "follow-finger" else "absolute-fixed"
+            )
+        )
+        return out
+    }
+
+    /** Writes the hub's touch JSON into the running engine's file. */
+    fun writeHubTouchConfig(gameHome: File, horizon: Boolean, config: JSONObject) {
+        if (!horizon) {
+            writeTouchConfig(gameHome, config)
+            return
+        }
+        val file = File(gameHome, HORIZON_TOUCH_FILE)
+        val raw = if (file.isFile) {
+            runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+        } else {
+            JSONObject()
+        }
+        for (key in HORIZON_TOUCH_SHARED) if (config.has(key)) raw.put(key, config.opt(key))
+        val mode = config.optString("mode", raw.optString("mode", "crosshair"))
+        if (mode == "crosshair" || mode == "tap" || mode == "dpad") raw.put("mode", mode)
+        if (config.has("toggle_sprint")) {
+            raw.put("sprint_toggle", config.optBoolean("toggle_sprint", false))
+        }
+        if (config.has("show_control_hub")) {
+            raw.put("more_button", config.optBoolean("show_control_hub", true))
+        }
+        val moveArea = config.optJSONObject("joystick_style")?.optString("move_area")
+        if (moveArea != null) {
+            raw.put("dynamic_joystick", moveArea == "follow-finger")
+        } else if (config.has("dynamic_joystick")) {
+            raw.put("dynamic_joystick", config.optBoolean("dynamic_joystick", false))
+        }
+        val part = File(gameHome, "$HORIZON_TOUCH_FILE.tmp")
+        part.writeText(raw.toString(2))
+        if (!part.renameTo(file)) {
+            part.copyTo(file, overwrite = true)
+            part.delete()
+        }
+    }
+
     // ------------------------------------------------------ launcher config
 
     fun readLauncherConfig(gameHome: File): JSONObject {
@@ -703,10 +775,15 @@ object RustContentStore {
      * fields the engine preserves across applies, remembers it active for
      * the style, and writes sunrise-touch.json. Returns the new touch JSON.
      */
-    fun applyHubPreset(gameHome: File, style: String, presetId: String): JSONObject {
+    fun applyHubPreset(
+        gameHome: File,
+        style: String,
+        presetId: String,
+        horizon: Boolean = false
+    ): JSONObject {
         val clean = sanitizePresetId(presetId)
         val dir = hubPresetsDir(gameHome, style)
-        val current = readTouchConfig(gameHome)
+        val current = readHubTouchConfig(gameHome, horizon)
         val loaded: JSONObject = when {
             clean == "default" && File(dir, "default.json").isFile ->
                 runCatching { JSONObject(File(dir, "default.json").readText()) }
@@ -728,7 +805,7 @@ object RustContentStore {
             result.put("preset_name", if (clean == "default") "Default" else clean)
         }
         result.put(activePresetKey(style), clean)
-        writeTouchConfig(gameHome, result)
+        writeHubTouchConfig(gameHome, horizon, result)
         return result
     }
 
@@ -738,7 +815,8 @@ object RustContentStore {
         style: String,
         currentTouch: JSONObject,
         name: String,
-        description: String
+        description: String,
+        horizon: Boolean = false
     ): HubPreset {
         require(name.trim().isNotEmpty()) { "Preset name cannot be empty" }
         require(!name.trim().equals("default", ignoreCase = true)) { "Cannot name a preset Default" }
@@ -769,7 +847,7 @@ object RustContentStore {
         copy.put("preset_description", desc)
         copy.put(activePresetKey(style), id)
         File(dir, "$id.json").writeText(copy.toString(2))
-        writeTouchConfig(gameHome, copy)
+        writeHubTouchConfig(gameHome, horizon, copy)
         return HubPreset(id, displayName, desc, isDefault = false)
     }
 
@@ -778,7 +856,8 @@ object RustContentStore {
         style: String,
         presetId: String,
         name: String,
-        description: String
+        description: String,
+        horizon: Boolean = false
     ) {
         val clean = sanitizePresetId(presetId)
         if (clean == "default") return
@@ -788,19 +867,24 @@ object RustContentStore {
         json.put("preset_name", name.trim().take(44))
         json.put("preset_description", description.trim().take(120))
         file.writeText(json.toString(2))
-        val touch = readTouchConfig(gameHome)
+        val touch = readHubTouchConfig(gameHome, horizon)
         if (touch.optString("preset_id") == clean) {
             touch.put("preset_name", name.trim().take(44))
             touch.put("preset_description", description.trim().take(120))
-            writeTouchConfig(gameHome, touch)
+            writeHubTouchConfig(gameHome, horizon, touch)
         }
     }
 
-    fun deleteHubPreset(gameHome: File, style: String, presetId: String) {
+    fun deleteHubPreset(
+        gameHome: File,
+        style: String,
+        presetId: String,
+        horizon: Boolean = false
+    ) {
         val clean = sanitizePresetId(presetId)
         if (clean == "default") return
         File(hubPresetsDir(gameHome, style), "$clean.json").delete()
-        val touch = readTouchConfig(gameHome)
+        val touch = readHubTouchConfig(gameHome, horizon)
         var changed = false
         if (activeHubPresetId(touch, style) == clean) {
             touch.put(activePresetKey(style), "default")
@@ -810,10 +894,10 @@ object RustContentStore {
             sanitizePresetId(touch.optString("preset_id", "default")) == clean
         ) {
             // Active preset deleted: fall back to Default (preserving prefs).
-            applyHubPreset(gameHome, style, "default")
+            applyHubPreset(gameHome, style, "default", horizon)
             return
         }
-        if (changed) writeTouchConfig(gameHome, touch)
+        if (changed) writeHubTouchConfig(gameHome, horizon, touch)
     }
 
     fun exportHubPreset(
@@ -842,7 +926,28 @@ object RustContentStore {
      * visible in game; MCPE hides all in menu, GoyControl hides movement
      * controls in menu. Custom buttons follow by label/key classification.
      */
-    fun applyStandardVisibility(gameHome: File): JSONObject {
+    fun applyStandardVisibility(gameHome: File, horizon: Boolean = false): JSONObject {
+        if (horizon) {
+            // Zeryth H10b: Horizon has one visibility model (button_visibility:
+            // 0 follow scheme, 1 shown, 2 hidden); "standard" shows every
+            // built-in control (Move..More = 15 entries).
+            val file = File(gameHome, HORIZON_TOUCH_FILE)
+            val raw = if (file.isFile) {
+                runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+            } else {
+                JSONObject()
+            }
+            val visibility = JSONArray()
+            repeat(15) { visibility.put(1) }
+            raw.put("button_visibility", visibility)
+            val part = File(gameHome, "$HORIZON_TOUCH_FILE.tmp")
+            part.writeText(raw.toString(2))
+            if (!part.renameTo(file)) {
+                part.copyTo(file, overwrite = true)
+                part.delete()
+            }
+            return readHubTouchConfig(gameHome, true)
+        }
         val touch = readTouchConfig(gameHome)
         val isMcpe = touch.optString("control_style", "mcpe") != "goy-control"
         // Control order: Move0 Sprint1 Jump2 Sneak3 Attack4 Use5 Chat6 Pause7

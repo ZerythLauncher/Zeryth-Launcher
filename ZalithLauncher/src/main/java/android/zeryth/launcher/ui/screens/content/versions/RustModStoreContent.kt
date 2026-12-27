@@ -101,10 +101,18 @@ fun RustModStoreContent(
     submitError: (ErrorViewModel.ThrowableMessage) -> Unit,
     onClose: (() -> Unit)? = null,
     /** In-game overlay mode: fullscreen container + kind selector. */
-    embedded: Boolean = false
+    embedded: Boolean = false,
+    /**
+     * Zeryth H10b: which engine launched the catalog ("starling" when absent,
+     * "horizon" from HorizonBridge.openCatalog). Horizon has no Starling-ABI
+     * mods or native Mod Lab: those sections are hidden with a note, while
+     * resource packs and shaders install into the shared game dir as usual.
+     */
+    engineKind: String = "starling"
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isHorizon = engineKind == "horizon"
     var reloadCounter by remember { mutableIntStateOf(0) }
     var registryReload by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
@@ -113,7 +121,7 @@ fun RustModStoreContent(
     var registryError by remember { mutableStateOf<String?>(null) }
     var installingId by remember { mutableStateOf<String?>(null) }
     var detailProject by remember { mutableStateOf<RustContentStore.RegistryProject?>(null) }
-    var kindFilter by remember { mutableStateOf("mods") }
+    var kindFilter by remember { mutableStateOf(if (isHorizon) "packs" else "mods") }
     var kindMenuExpanded by remember { mutableStateOf(false) }
     var debouncedQuery by remember { mutableStateOf("") }
     var modrinthProjects by remember { mutableStateOf<List<RustContentStore.ModrinthProject>>(emptyList()) }
@@ -298,7 +306,9 @@ fun RustModStoreContent(
     }
 
     // Mod Lab: store index + persisted job ids for the selected backend/build/ABI.
-    LaunchedEffect(registryReload, labBackend.id) {
+    LaunchedEffect(registryReload, labBackend.id, isHorizon) {
+        // Zeryth H10b: the Mod Lab compiles Starling-ABI native mods; not Horizon's.
+        if (isHorizon) return@LaunchedEffect
         val backend = labBackend
         val filesDir = context.filesDir
         labIndex = withContext(Dispatchers.IO) {
@@ -328,6 +338,7 @@ fun RustModStoreContent(
         project: RustContentStore.RegistryProject,
         file: RustContentStore.RegistryFile?
     ): RustContentStore.ModLabStatus {
+        if (isHorizon) return RustContentStore.ModLabStatus.Unknown()
         if (file == null) return RustContentStore.ModLabStatus.Unknown()
         val jobId = labJobIdFor(file)
         return RustContentStore.resolveModLabStatus(
@@ -370,12 +381,19 @@ fun RustModStoreContent(
         val installed = remember(reloadCounter) {
             RustContentStore.listInstalledMods(gameHome)
         }
-        val filteredProjects = remember(registry, searchQuery, kindFilter, embedded) {
+        val filteredProjects = remember(registry, searchQuery, kindFilter, embedded, isHorizon) {
             val all = registry?.projects ?: emptyList()
             val q = searchQuery.trim().lowercase()
             // Version-manager tab is store-only (mods). The in-game overlay
             // is multi-kind: mods, resource packs, shader packs.
-            val byKind = all.filter { p ->
+            // Zeryth H10b: Horizon shows only resource packs and shaders (no
+            // Starling mods / native Mod Lab) and notes why at the top.
+            val byKind = if (isHorizon) all.filter { p ->
+                when (kindFilter) {
+                    "shaders" -> p.kind == "shader" || p.kind == "shaderpack"
+                    else -> p.kind == "resourcepack"
+                }
+            } else all.filter { p ->
                 if (!embedded) {
                     p.kind == "mod" || p.kind == "native-mod"
                 } else when (kindFilter) {
@@ -564,11 +582,14 @@ fun RustModStoreContent(
                                     expanded = kindMenuExpanded,
                                     onDismissRequest = { kindMenuExpanded = false }
                                 ) {
-                                    listOf(
+                                    (if (isHorizon) listOf(
+                                        "packs" to R.string.rust_store_filter_packs,
+                                        "shaders" to R.string.rust_store_filter_shaders
+                                    ) else listOf(
                                         "mods" to R.string.rust_store_filter_mods,
                                         "packs" to R.string.rust_store_filter_packs,
                                         "shaders" to R.string.rust_store_filter_shaders
-                                    ).forEach { (value, labelRes) ->
+                                    )).forEach { (value, labelRes) ->
                                         DropdownMenuItem(
                                             text = { Text(text = stringResource(labelRes)) },
                                             onClick = {
@@ -650,6 +671,17 @@ fun RustModStoreContent(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         state = scrollState
                     ) {
+                        if (isHorizon) {
+                            item(key = "horizon_mods_note") {
+                                Text(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    text = stringResource(R.string.rust_store_horizon_mods_note),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
                         if ((!isModrinthMode && registry == null && registryError == null) ||
                             (isModrinthMode && modrinthLoading)
                         ) {
