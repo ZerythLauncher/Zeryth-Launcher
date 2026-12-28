@@ -1076,12 +1076,12 @@ private fun ZalithControlsLayer(
         hideLayerWhen = HideLayerWhen.None,
         isDark = isLauncherInDarkTheme()
     ) {
-        val hideMouse = ControlSettings.hideMouse.state
         val slideMode = ControlSettings.mouseControlMode.state == MouseControlMode.SLIDE
-        // Hide Virtual Mouse only governs Click/Tap mode; Swipe always shows
-        // the cursor (vanilla hideMouseInClickMode). Without the layer the
-        // raw finger is replayed directly (MCPE-like) and no cursor appears.
-        if (isCursorGrabbing || slideMode || !hideMouse) {
+        // Zeryth H19: in a menu Tap Control (CLICK) hands the finger to the
+        // engine's menu touch pointer (tap clicks on lift, drag scrolls lists,
+        // sideways drag drags), so the mouse layer is composed only in
+        // gameplay or for Swipe Control (SLIDE unchanged, cursor visible).
+        if (isCursorGrabbing || slideMode) {
         // The same mouse/pointer layer GameScreen adds as ControlBoxLayout's
         // trailing content, in menus too (cursor visible) and in gameplay
         // (cursor hidden, captured look/tap). It owns empty-area pointers, so

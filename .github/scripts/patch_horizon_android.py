@@ -555,35 +555,164 @@ pub fn zeryth_take_touch_events() -> Vec<(i32, i32, f32, f32)> {
         .unwrap_or_default()
 }
 
-/// Zeryth H18: fingers whose DOWN the menu touch synthesis (H7) turned
-/// into a mouse-left press. Menus act on the press (vanilla buttons click
-/// on mouseClicked), so the finger's UP can arrive after the screen went
-/// back to Playing; its synthetic release is then sent from the gameplay
-/// branch, and a cancelled menu touch still releases the button. A press
-/// left in the physical button set makes every later Source::Pad attack
-/// release look "held elsewhere" and wedges a touch hold's mining on.
-pub static ZERYTH_SYNTH_FINGERS: std::sync::Mutex<Vec<u64>> =
-    std::sync::Mutex::new(Vec::new());
-
-pub fn zeryth_synth_press(id: u64) {
-    if let Ok(mut fingers) = ZERYTH_SYNTH_FINGERS.lock() {
-        if !fingers.contains(&id) && fingers.len() < 32 {
-            fingers.push(id);
-        }
-    }
+/// Zeryth H19: the menu touch pointer. Out of play the first finger is a
+/// desktop mouse: it lands the cursor where it touches, a lift where it
+/// landed clicks, a vertical drag scrolls the list under it with wheel
+/// events sized so the list follows the finger, and a sideways drag (or a
+/// drag that started on a scrollbar, or a hold on an item screen) presses
+/// and drags as a held mouse button does. Other fingers are ignored.
+pub enum ZerythMenuOp {
+    Cursor(f32, f32),
+    Press,
+    Release,
+    Wheel(f32),
 }
 
-pub fn zeryth_synth_take(id: u64) -> bool {
-    ZERYTH_SYNTH_FINGERS
-        .lock()
-        .map(|mut fingers| match fingers.iter().position(|finger| *finger == id) {
-            Some(index) => {
-                fingers.remove(index);
-                true
+pub struct ZerythMenuPointer {
+    finger: u64,
+    start: [f32; 2],
+    last: [f32; 2],
+    down: std::time::Instant,
+    gesture: u8,
+    slop: f32,
+    drag: bool,
+    scroll_only: bool,
+    slider: bool,
+    hold_presses: bool,
+    scroll_scale: f32,
+}
+
+pub static ZERYTH_MENU_POINTER: std::sync::Mutex<Option<ZerythMenuPointer>> =
+    std::sync::Mutex::new(None);
+
+/// Zeryth H19: a menu finger landed. `slop` is the window-pixel travel before
+/// a tap becomes a scroll or a drag; `scroll_scale` turns a window pixel of
+/// finger travel into the wheel pixels that move a list the same distance.
+#[allow(clippy::too_many_arguments)]
+pub fn zeryth_menu_start(
+    id: u64,
+    x: f32,
+    y: f32,
+    slop: f32,
+    scroll_scale: f32,
+    drag: bool,
+    scroll_only: bool,
+    slider: bool,
+    hold_presses: bool,
+) -> Vec<ZerythMenuOp> {
+    let mut guard = match ZERYTH_MENU_POINTER.lock() {
+        Ok(guard) => guard,
+        Err(_) => return Vec::new(),
+    };
+    if guard.is_some() {
+        return Vec::new();
+    }
+    *guard = Some(ZerythMenuPointer {
+        finger: id,
+        start: [x, y],
+        last: [x, y],
+        down: std::time::Instant::now(),
+        gesture: 0,
+        slop,
+        drag,
+        scroll_only,
+        slider,
+        hold_presses,
+        scroll_scale,
+    });
+    vec![ZerythMenuOp::Cursor(x, y)]
+}
+
+pub fn zeryth_menu_move(id: u64, x: f32, y: f32) -> Vec<ZerythMenuOp> {
+    let mut guard = match ZERYTH_MENU_POINTER.lock() {
+        Ok(guard) => guard,
+        Err(_) => return Vec::new(),
+    };
+    let Some(pointer) = guard.as_mut() else {
+        return Vec::new();
+    };
+    if pointer.finger != id {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if pointer.gesture == 0 {
+        let (dx, dy) = (x - pointer.start[0], y - pointer.start[1]);
+        if dx.hypot(dy) > pointer.slop {
+            let sideways = if pointer.slider {
+                dx.abs() > 2.0 * dy.abs()
+            } else {
+                dy.abs() <= dx.abs()
+            };
+            if pointer.scroll_only || (!sideways && !pointer.drag) {
+                pointer.gesture = 1;
+                // Scrolling picks up from where the finger landed.
+                pointer.last = pointer.start;
+            } else {
+                pointer.gesture = 2;
+                out.push(ZerythMenuOp::Press);
             }
-            None => false,
-        })
+        }
+    }
+    match pointer.gesture {
+        1 => out.push(ZerythMenuOp::Wheel((y - pointer.last[1]) * pointer.scroll_scale)),
+        2 => out.push(ZerythMenuOp::Cursor(x, y)),
+        _ => {}
+    }
+    pointer.last = [x, y];
+    out
+}
+
+/// Zeryth H19: a finger held still past 300 ms presses (item drags on the
+/// inventory and creative screens), as a held mouse button does.
+pub fn zeryth_menu_hold() -> Vec<ZerythMenuOp> {
+    let mut guard = match ZERYTH_MENU_POINTER.lock() {
+        Ok(guard) => guard,
+        Err(_) => return Vec::new(),
+    };
+    let Some(pointer) = guard.as_mut() else {
+        return Vec::new();
+    };
+    if pointer.hold_presses
+        && pointer.gesture == 0
+        && pointer.down.elapsed() >= std::time::Duration::from_millis(300)
+    {
+        pointer.gesture = 2;
+        return vec![ZerythMenuOp::Press];
+    }
+    Vec::new()
+}
+
+/// Zeryth H19: whether `id` is the menu pointer's finger.
+pub fn zeryth_menu_owned(id: u64) -> bool {
+    ZERYTH_MENU_POINTER
+        .lock()
+        .map(|guard| guard.as_ref().is_some_and(|pointer| pointer.finger == id))
         .unwrap_or(false)
+}
+
+/// Zeryth H19: the finger's lift (or cancel). `None` when this finger is not
+/// the menu pointer; the ops end the gesture wherever it landed, even in
+/// play: a menu press must not stay held in the physical button set.
+pub fn zeryth_menu_end(id: u64, x: f32, y: f32, cancelled: bool) -> Option<Vec<ZerythMenuOp>> {
+    let mut guard = match ZERYTH_MENU_POINTER.lock() {
+        Ok(guard) => guard,
+        Err(_) => return None,
+    };
+    if guard.as_ref().is_none_or(|pointer| pointer.finger != id) {
+        return None;
+    }
+    let Some(pointer) = guard.take() else {
+        return None;
+    };
+    Some(match pointer.gesture {
+        0 if !cancelled => vec![
+            ZerythMenuOp::Cursor(x, y),
+            ZerythMenuOp::Press,
+            ZerythMenuOp::Release,
+        ],
+        2 => vec![ZerythMenuOp::Cursor(x, y), ZerythMenuOp::Release],
+        _ => Vec::new(),
+    })
 }
 
 /// Look drags from the overlay (surface fractions, as TouchControls::update
@@ -8661,17 +8790,18 @@ replace_once(
     "Zeryth H17: the launcher's hidden IME editor forwards typed text",
 )
 
-# --- 24. Zeryth H18: menu-synthesized mouse presses never leak into play -----
-# H7's menu touch synthesis turns a touch DOWN into a MouseInput Left press
-# (menus act on Pressed, like vanilla AbstractButton.mouseClicked) and its UP
-# into a Left release. When a menu button closes the screen on that press, the
-# finger's UP arrives after the screen is Playing again: it takes the gameplay
-# branch, the synthetic release was never sent, and `physical_buttons` keeps
-# Left for the rest of the session. A touch hold's attack is a pad action
-# (RightTrigger -> key.attack, Source::Pad), and apply_mouse_mapping ignores a
-# release that is "held elsewhere" by a physical button: `self.left` stays
-# true and the game keeps mining after the finger lifts. Track the fingers the
-# synthesis pressed and send the matching release wherever their UP lands.
+# --- 24. Zeryth H19: the menu touch pointer (finger scroll, tap on lift) ----
+# Out of play the first finger is a desktop mouse (Starling's TouchPointer):
+# touch-down just moves the cursor; lifting without dragging clicks on lift;
+# a vertical drag becomes synthetic mouse-wheel events sized so a list
+# follows the finger (18 GUI px per notch, the game's own LIST_PIXELS_PER_STEP);
+# a sideways drag presses, moves and releases (sliders, item drags, creative
+# scrollbar). The Options screen needs a clearly sideways drag (dx > 2*dy) to
+# move a slider, otherwise the finger scrolls; every other screen scrolls on
+# any drag (so a drag never presses a menu button). Inventory/Creative press
+# after a 300 ms hold for item drags. Extra fingers are ignored. A finger the
+# pointer owns stays the menu's wherever it lifts: its UP landing back in play
+# ends the gesture there (a held press is released), the H18 invariant.
 replace_once(
     pad_rs,
     "            let touch = winit::event::WindowEvent::Touch(winit::event::Touch {\n"
@@ -8690,34 +8820,37 @@ replace_once(
     "                force: None,\n"
     "                id: touch_id,\n"
     "            });\n"
-    "            // Zeryth H18: a finger the menu synthesis pressed (its DOWN took\n"
-    "            // the menu branch) finished in play: send its synthetic release\n"
-    "            // now, else the left button stays in the physical state and\n"
-    "            // every Source::Pad attack release is taken as held elsewhere.\n"
-    "            if matches!(\n"
-    "                phase,\n"
-    "                winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled\n"
-    "            ) && crate::android_main::zeryth_synth_take(touch_id)\n"
-    "            {\n"
-    "                let released = winit::event::WindowEvent::Touch(winit::event::Touch {\n"
-    "                    device_id: winit::event::DeviceId::dummy(),\n"
-    "                    phase: winit::event::TouchPhase::Ended,\n"
-    "                    location: position,\n"
-    "                    force: None,\n"
-    "                    id: touch_id,\n"
-    "                });\n"
-    "                for event in crate::android_main::touch_events(&released) {\n"
-    "                    self.handle_window_event(\n"
-    "                        event_loop,\n"
-    "                        window_id,\n"
-    "                        event,\n"
-    "                        super::input_trace::InputOrigin::User,\n"
-    "                    );\n"
-    "                }\n"
-    "                continue;\n"
-    "            }\n"
     "            let gameplay = self.screen == Screen::Playing\n",
     "let touch_id = pointer.max(0) as u64;",
+)
+replace_once(
+    pad_rs,
+    "            if gameplay {\n"
+    "                // In play the overlay's touches are the engine's control touches\n",
+    "            if gameplay {\n"
+    "                // Zeryth H19: a finger the menu pointer owns (its DOWN took\n"
+    "                // the menu branch) is the menu's wherever it lifts: end its\n"
+    "                // gesture (a held press is released) and keep it out of\n"
+    "                // play. A press left in the physical button set makes every\n"
+    "                // later Source::Pad attack release look \"held elsewhere\".\n"
+    "                if crate::android_main::zeryth_menu_owned(touch_id) {\n"
+    "                    if matches!(\n"
+    "                        phase,\n"
+    "                        winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled\n"
+    "                    ) && let Some(ops) = crate::android_main::zeryth_menu_end(\n"
+    "                        touch_id,\n"
+    "                        position.x as f32,\n"
+    "                        position.y as f32,\n"
+    "                        phase == winit::event::TouchPhase::Cancelled,\n"
+    "                    ) {\n"
+    "                        for op in ops {\n"
+    "                            self.zeryth_menu_op(event_loop, window_id, op);\n"
+    "                        }\n"
+    "                    }\n"
+    "                    continue;\n"
+    "                }\n"
+    "                // In play the overlay's touches are the engine's control touches\n",
+    "crate::android_main::zeryth_menu_owned(touch_id)",
 )
 replace_once(
     pad_rs,
@@ -8733,40 +8866,162 @@ replace_once(
     "            }\n"
     "        }\n"
     "        let look = crate::android_main::zeryth_take_touch_look();\n",
-    "                // Zeryth H18: a finger pressed by the menu synthesis\n"
-    "                // finished here: its UP (Ended, or Cancelled, which the\n"
-    "                // synthesis otherwise drops) is the release.\n"
-    "                let synth = matches!(\n"
-    "                    phase,\n"
-    "                    winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled\n"
-    "                ) && crate::android_main::zeryth_synth_take(touch_id);\n"
-    "                let touch = if synth && phase == winit::event::TouchPhase::Cancelled {\n"
-    "                    winit::event::WindowEvent::Touch(winit::event::Touch {\n"
-    "                        device_id: winit::event::DeviceId::dummy(),\n"
-    "                        phase: winit::event::TouchPhase::Ended,\n"
-    "                        location: position,\n"
-    "                        force: None,\n"
-    "                        id: touch_id,\n"
-    "                    })\n"
-    "                } else {\n"
-    "                    touch\n"
+    "                // Zeryth H19: the menu touch pointer (android_main's\n"
+    "                // ZerythMenuPointer): a tap clicks on lift, a vertical drag\n"
+    "                // scrolls the list under the finger with wheel events sized\n"
+    "                // so it follows the finger, and a sideways drag (or a drag\n"
+    "                // from a scrollbar, or a hold on an item screen) drags as a\n"
+    "                // held mouse button does.\n"
+    "                let (px, py) = (position.x as f32, position.y as f32);\n"
+    "                let ops = match phase {\n"
+    "                    winit::event::TouchPhase::Started => {\n"
+    "                        let mut slop = 12.0;\n"
+    "                        let mut scroll_scale = 0.5;\n"
+    "                        let mut drag = false;\n"
+    "                        let mut scroll_only = true;\n"
+    "                        let mut slider = false;\n"
+    "                        let mut hold_presses = false;\n"
+    "                        if let Some(b) = self.pointer_metrics() {\n"
+    "                            slop = 12.0 * b.scale;\n"
+    "                            scroll_scale = 30.0\n"
+    "                                / (18.0\n"
+    "                                    * b.scale.max(0.1)\n"
+    "                                    * self.settings.mouse_wheel_sensitivity.max(0.01));\n"
+    "                            let gui = b.project(position).position;\n"
+    "                            let (gx, gy) = (gui.0 as f32, gui.1 as f32);\n"
+    "                            match self.screen {\n"
+    "                                Screen::Options => {\n"
+    "                                    slider = horizon_client_render::widgets::last_targets()\n"
+    "                                        .iter()\n"
+    "                                        .any(|target| {\n"
+    "                                            matches!(\n"
+    "                                                target.kind,\n"
+    "                                                horizon_client_render::widgets::Kind::Slider { .. }\n"
+    "                                            ) && (target.rect[0]..target.rect[0] + target.rect[2])\n"
+    "                                                .contains(&gx)\n"
+    "                                                && (target.rect[1]..target.rect[1] + target.rect[3])\n"
+    "                                                    .contains(&gy)\n"
+    "                                        });\n"
+    "                                    scroll_only = !slider;\n"
+    "                                }\n"
+    "                                Screen::Creative => {\n"
+    "                                    let mut batch = horizon_client::hud::HudBatch::scratch(b.gui.size);\n"
+    "                                    batch.reset_with_gui_size(b.gui);\n"
+    "                                    let (ox, oy) = Self::creative_origin(&batch);\n"
+    "                                    drag = self.creative_screen.inside_scrollbar(gx - ox, gy - oy);\n"
+    "                                    scroll_only = false;\n"
+    "                                    hold_presses = true;\n"
+    "                                }\n"
+    "                                Screen::Inventory => {\n"
+    "                                    scroll_only = false;\n"
+    "                                    hold_presses = true;\n"
+    "                                }\n"
+    "                                _ => {}\n"
+    "                            }\n"
+    "                        }\n"
+    "                        crate::android_main::zeryth_menu_start(\n"
+    "                            touch_id,\n"
+    "                            px,\n"
+    "                            py,\n"
+    "                            slop,\n"
+    "                            scroll_scale,\n"
+    "                            drag,\n"
+    "                            scroll_only,\n"
+    "                            slider,\n"
+    "                            hold_presses,\n"
+    "                        )\n"
+    "                    }\n"
+    "                    winit::event::TouchPhase::Moved => {\n"
+    "                        crate::android_main::zeryth_menu_move(touch_id, px, py)\n"
+    "                    }\n"
+    "                    _ => crate::android_main::zeryth_menu_end(\n"
+    "                        touch_id,\n"
+    "                        px,\n"
+    "                        py,\n"
+    "                        phase == winit::event::TouchPhase::Cancelled,\n"
+    "                    )\n"
+    "                    .unwrap_or_default(),\n"
     "                };\n"
-    "                // Menus/title/pause: replay as the H7 cursor + left-click events.\n"
-    "                for event in crate::android_main::touch_events(&touch) {\n"
-    "                    self.handle_window_event(\n"
-    "                        event_loop,\n"
-    "                        window_id,\n"
-    "                        event,\n"
-    "                        super::input_trace::InputOrigin::User,\n"
-    "                    );\n"
-    "                }\n"
-    "                if phase == winit::event::TouchPhase::Started {\n"
-    "                    crate::android_main::zeryth_synth_press(touch_id);\n"
+    "                for op in ops {\n"
+    "                    self.zeryth_menu_op(event_loop, window_id, op);\n"
     "                }\n"
     "            }\n"
     "        }\n"
+    "        // Zeryth H19: a finger resting on the inventory or creative screen\n"
+    "        // presses after 300 ms (item drags), as a held mouse button does.\n"
+    "        // Never in play: a finger left over from a closed menu must not\n"
+    "        // press the mouse there.\n"
+    "        if !(self.screen == Screen::Playing\n"
+    "            && self.title.is_none()\n"
+    "            && !self.pause\n"
+    "            && !self.pad_in_menu())\n"
+    "        {\n"
+    "            for op in crate::android_main::zeryth_menu_hold() {\n"
+    "                self.zeryth_menu_op(event_loop, window_id, op);\n"
+    "            }\n"
+    "        }\n"
     "        let look = crate::android_main::zeryth_take_touch_look();\n",
-    "crate::android_main::zeryth_synth_press(touch_id);",
+    "crate::android_main::zeryth_menu_start(",
+)
+replace_once(
+    pad_rs,
+    "    /// Zeryth C3: drain the JNI bridge queues (HorizonActivity's natives feed\n"
+    "    /// them from the launcher overlay): touch-settings reload, editor request,\n"
+    "    /// held/one-shot custom tokens, synthetic touches and look drags. Runs once\n"
+    "    /// per loop iteration at the top of `poll_pads`; the queues live in\n"
+    "    /// horizon-client::android_main and never hold a lock across JNI or game\n"
+    "    /// logic.\n"
+    "    fn zeryth_drain(&mut self, event_loop: &dyn EventLoopCtl) {\n"
+    "        if crate::android_main::zeryth_take_touch_reload() {\n",
+    "    /// Zeryth H19: one menu touch pointer operation dispatched as the window\n"
+    "    /// event it stands for (cursor move, left press/release, wheel).\n"
+    "    fn zeryth_menu_op(\n"
+    "        &mut self,\n"
+    "        event_loop: &dyn EventLoopCtl,\n"
+    "        window_id: winit::window::WindowId,\n"
+    "        op: crate::android_main::ZerythMenuOp,\n"
+    "    ) {\n"
+    "        use crate::android_main::ZerythMenuOp;\n"
+    "        let event = match op {\n"
+    "            ZerythMenuOp::Cursor(x, y) => winit::event::WindowEvent::CursorMoved {\n"
+    "                device_id: winit::event::DeviceId::dummy(),\n"
+    "                position: winit::dpi::PhysicalPosition::new(f64::from(x), f64::from(y)),\n"
+    "            },\n"
+    "            ZerythMenuOp::Press => winit::event::WindowEvent::MouseInput {\n"
+    "                device_id: winit::event::DeviceId::dummy(),\n"
+    "                state: winit::event::ElementState::Pressed,\n"
+    "                button: winit::event::MouseButton::Left,\n"
+    "            },\n"
+    "            ZerythMenuOp::Release => winit::event::WindowEvent::MouseInput {\n"
+    "                device_id: winit::event::DeviceId::dummy(),\n"
+    "                state: winit::event::ElementState::Released,\n"
+    "                button: winit::event::MouseButton::Left,\n"
+    "            },\n"
+    "            ZerythMenuOp::Wheel(dy) => winit::event::WindowEvent::MouseWheel {\n"
+    "                device_id: winit::event::DeviceId::dummy(),\n"
+    "                delta: winit::event::MouseScrollDelta::PixelDelta(\n"
+    "                    winit::dpi::PhysicalPosition::new(0.0, f64::from(dy)),\n"
+    "                ),\n"
+    "                phase: winit::event::TouchPhase::Moved,\n"
+    "            },\n"
+    "        };\n"
+    "        self.handle_window_event(\n"
+    "            event_loop,\n"
+    "            window_id,\n"
+    "            event,\n"
+    "            super::input_trace::InputOrigin::User,\n"
+    "        );\n"
+    "    }\n"
+    "\n"
+    "    /// Zeryth C3: drain the JNI bridge queues (HorizonActivity's natives feed\n"
+    "    /// them from the launcher overlay): touch-settings reload, editor request,\n"
+    "    /// held/one-shot custom tokens, synthetic touches and look drags. Runs once\n"
+    "    /// per loop iteration at the top of `poll_pads`; the queues live in\n"
+    "    /// horizon-client::android_main and never hold a lock across JNI or game\n"
+    "    /// logic.\n"
+    "    fn zeryth_drain(&mut self, event_loop: &dyn EventLoopCtl) {\n"
+    "        if crate::android_main::zeryth_take_touch_reload() {\n",
+    "fn zeryth_menu_op(",
 )
 
 print("patch: done")
