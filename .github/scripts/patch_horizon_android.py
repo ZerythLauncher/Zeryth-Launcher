@@ -9024,4 +9024,109 @@ replace_once(
     "fn zeryth_menu_op(",
 )
 
+# --- 25. Zeryth H20: load native mod libraries from the game directory ---------
+# The desktop executable sits in the game directory and loads its checked native
+# libraries from beside itself; on Android the engine is libhorizon.so inside the
+# APK's native lib dir (read-only, /system/bin/app_process), so the record
+# (native-mods.json), the libraries and horizon-native-mods/<id>/ all live in the
+# game directory (--game-dir).
+# horizon-mod-host gains main_with_folder(&Path, Startup) (the Android-aware copy of
+# main() that loads from the given folder), horizon-game::main passes the --game-dir
+# (written to HORIZON_NATIVE_ROOT for horizon-mod-package's Runtime::load), and
+# Runtime::load prefers HORIZON_NATIVE_ROOT over the executable's directory.
+mod_host_nl = CRATES / "horizon-mod-host" / "src" / "native_libraries.rs"
+replace_once(
+    mod_host_nl,
+    "/// Start the fixed executable, registering checked native libraries before the engine seal.\n"
+    "pub fn main() {\n",
+    "/// Zeryth Android: load the checked native libraries of `folder` (the desktop's fixed\n"
+    "/// executable loads them from beside itself) and start the engine with them, as [`main`]\n"
+    "/// does with its executable's parent folder.\n"
+    "pub fn main_with_folder(folder: &Path, startup: horizon_client::entry::Startup) {\n"
+    "    let libraries = match load(folder) {\n"
+    "        Ok(libraries) => libraries,\n"
+    "        Err(error) => {\n"
+    "            eprintln!(\"Horizon: refusing native startup: {error}\");\n"
+    "            std::process::exit(1);\n"
+    "        }\n"
+    "    };\n"
+    "    let mut entries = Vec::new();\n"
+    "    let mut slots = Vec::new();\n"
+    "    let mut built = Vec::new();\n"
+    "    let mut installs = Vec::new();\n"
+    "    for library in &libraries {\n"
+    "        installs.extend((library.installs)());\n"
+    "    }\n"
+    "    horizon_client::entry::installed(&installs);\n"
+    "    for library in libraries {\n"
+    "        entries.extend((library.entries)());\n"
+    "        slots.extend((library.slots)());\n"
+    "        built.extend_from_slice(library.built);\n"
+    "    }\n"
+    "    crate::main_with(entries, &slots, Box::leak(built.into_boxed_slice()), startup);\n"
+    "}\n"
+    "\n"
+    "/// Start the fixed executable, registering checked native libraries before the engine seal.\n"
+    "pub fn main() {\n",
+    "pub fn main_with_folder(",
+)
+
+mod_host_lib = CRATES / "horizon-mod-host" / "src" / "lib.rs"
+replace_once(
+    mod_host_lib,
+    "pub use native_libraries::{GAME_BUILD_ID, RUSTC_VERSION, main};\n",
+    "pub use native_libraries::{GAME_BUILD_ID, RUSTC_VERSION, main, main_with_folder};\n",
+    "main_with_folder",
+)
+
+runtime_rs = CRATES / "horizon-mod-package" / "src" / "runtime.rs"
+replace_once(
+    runtime_rs,
+    "    pub fn load(executable: &Path, built: &'static [BuiltMod]) -> Result<Self, RuntimeError> {\n"
+    "        let root = executable.with_file_name(NATIVE_DIR);\n",
+    "    pub fn load(executable: &Path, built: &'static [BuiltMod]) -> Result<Self, RuntimeError> {\n"
+    "        // Zeryth Android: the packages live in the game directory (HORIZON_NATIVE_ROOT, set\n"
+    "        // from --game-dir by horizon_game::main), not beside the app_process executable.\n"
+    "        let root = match std::env::var_os(\"HORIZON_NATIVE_ROOT\") {\n"
+    "            Some(dir) if !dir.is_empty() => std::path::PathBuf::from(dir).join(NATIVE_DIR),\n"
+    "            _ => executable.with_file_name(NATIVE_DIR),\n"
+    "        };\n",
+    "HORIZON_NATIVE_ROOT",
+)
+
+replace_once(
+    game_lib_rs,
+    "    horizon_mod_host::main_with(Vec::new(), &[], &[], startup);\n",
+    "    // Zeryth Android: the checked native mod libraries live in the game directory\n"
+    "    // (--game-dir), as the desktop's fixed executable loads them from beside itself.\n"
+    "    #[cfg(target_os = \"android\")]\n"
+    "    {\n"
+    "        let game_dir = startup.launch().context.game_dir.clone();\n"
+    "        zeryth_set_native_root(&game_dir);\n"
+    "        horizon_mod_host::main_with_folder(&game_dir, startup);\n"
+    "    }\n"
+    "    #[cfg(not(target_os = \"android\"))]\n"
+    "    horizon_mod_host::main_with(Vec::new(), &[], &[], startup);\n",
+    "zeryth_set_native_root",
+)
+
+replace_once(
+    game_lib_rs,
+    "/// Runs the game with the hooks registered so far, and returns when it ends. Register hooks\n",
+    "/// Zeryth Android: tell the package loader (`horizon_mod_package::runtime::Runtime::load`)\n"
+    "/// where the game directory is, whose `horizon-native-mods/` holds the installed packages.\n"
+    "#[cfg(target_os = \"android\")]\n"
+    "#[allow(unsafe_code)]\n"
+    "fn zeryth_set_native_root(game_dir: &std::path::Path) {\n"
+    "    // SAFETY: called once at the start of `main`, before the engine starts any thread that\n"
+    "    // reads the environment, and the value is never changed after.\n"
+    "    unsafe {\n"
+    "        std::env::set_var(\"HORIZON_NATIVE_ROOT\", game_dir);\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "/// Runs the game with the hooks registered so far, and returns when it ends. Register hooks\n",
+    "fn zeryth_set_native_root(",
+)
+
 print("patch: done")
