@@ -3586,7 +3586,7 @@
     <string name="rust_hub_export_preset">Export JSON</string>
     <string name="rust_hub_preset_name">Preset name</string>
     <string name="rust_hub_preset_desc">Description (optional)</string>
-    <string name="rust_store_horizon_mods_note">Horizon mods are compiled by Zeryth&apos;s build service on demand: native mods are Rust code, content mods and packs install as usual. Turning on a native mod needs a one-time confirmation.</string>
+    <string name="rust_store_horizon_mods_note">Horizon mods are compiled by Zeryth\'s build service on demand: native mods are Rust code, content mods and packs install as usual. Turning on a native mod needs a one-time confirmation.</string>
     <string name="rust_settings_resolution_scale">Client resolution scale</string>
     <string name="rust_settings_menu_blur">Menu background blur</string>
     <string name="rust_settings_theme_title">Theme</string>
