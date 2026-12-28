@@ -632,10 +632,15 @@ jobs:
           count=0
           for lib in horizon-libs-arm64/*.so; do
             name=$(basename "$lib")
-            if [ -e "$OUT/$name" ]; then
-              echo "::error::Horizon library $name collides with a Starling engine library already in jniLibs"
-              exit 1
-            fi
+            # Horizon's own libraries (restored from the Starling jniLibs cache of an earlier build)
+            # are replaced; any other existing name is a Starling library and a real collision.
+            case "$name" in
+              libhorizon.so|libhz_*.so) ;;
+              *) if [ -e "$OUT/$name" ]; then
+                   echo "::error::Horizon library $name collides with a Starling engine library already in jniLibs"
+                   exit 1
+                 fi ;;
+            esac
             cp "$lib" "$OUT/$name"
             count=$((count + 1))
           done
