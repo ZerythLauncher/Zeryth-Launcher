@@ -1083,7 +1083,9 @@ object RustContentStore {
         val library: String,
         val sha256: String,
         val size: Long,
-        val release: String
+        val release: String,
+        /** "&lt;build&gt; &lt;id&gt; &lt;version&gt; &lt;rustc release&gt;", as the engine's loader reads it. */
+        val identity: String = ""
     )
 
     data class ModLabFailure(
@@ -1191,7 +1193,8 @@ object RustContentStore {
                     library = library,
                     sha256 = sha,
                     size = size,
-                    release = r.optString("release")
+                    release = r.optString("release"),
+                    identity = identity
                 )
             }
         }
@@ -1720,7 +1723,7 @@ object RustContentStore {
 
     /**
      * Installed Horizon mods for the manager's "Installed" marks: content mods
-     * from `horizon-mods/*.hmod` and native mods from
+     * from `horizon-mods/<id>.hmod` and native mods from
      * `horizon-native-mods/<id>/horizon-mod.toml` directories.
      */
     fun listInstalledHorizonMods(gameHome: File): List<InstalledRustMod> {
