@@ -8603,4 +8603,49 @@ replace_once(
     "mod zeryth_tap_click_tests {",
 )
 
+# 22. Zeryth H16: the launcher overlay panel routes every Android touch
+# through the JNI queue (Game::zeryth_drain), so winit never delivers
+# WindowEvent::Touch and App::window_event's H13 Back-button hook never
+# fires there. Check the Back tap in zeryth_drain's menu branch before the
+# H7 cursor + click synthesis, and keep the Back finger out of the synthesis
+# until it lifts so its release cannot click what lies under it.
+replace_once(
+    pad_rs,
+    "            } else {\n"
+    "                // Menus/title/pause: replay as the H7 cursor + left-click events.\n"
+    "                for event in crate::android_main::touch_events(&touch) {\n",
+    "            } else {\n"
+    "                // Zeryth H16: the launcher overlay panel takes every Android\n"
+    "                // touch and replays it through this JNI queue (never winit's\n"
+    "                // WindowEvent::Touch), so the H13 Back-button tap is checked\n"
+    "                // here before the H7 cursor + left-click synthesis. The\n"
+    "                // finger that pressed Back stays out of the synthesis until\n"
+    "                // it lifts, so its release cannot click what lies under it.\n"
+    "                static BACK_FINGER: std::sync::atomic::AtomicU64 =\n"
+    "                    std::sync::atomic::AtomicU64::new(u64::MAX);\n"
+    "                if let winit::event::WindowEvent::Touch(ref back) = touch {\n"
+    "                    if self.android_back_button_touch(event_loop, back) {\n"
+    "                        BACK_FINGER.store(back.id, std::sync::atomic::Ordering::Relaxed);\n"
+    "                        continue;\n"
+    "                    }\n"
+    "                    if matches!(\n"
+    "                        back.phase,\n"
+    "                        winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled\n"
+    "                    ) && BACK_FINGER\n"
+    "                        .compare_exchange(\n"
+    "                            back.id,\n"
+    "                            u64::MAX,\n"
+    "                            std::sync::atomic::Ordering::Relaxed,\n"
+    "                            std::sync::atomic::Ordering::Relaxed,\n"
+    "                        )\n"
+    "                        .is_ok()\n"
+    "                    {\n"
+    "                        continue;\n"
+    "                    }\n"
+    "                }\n"
+    "                // Menus/title/pause: replay as the H7 cursor + left-click events.\n"
+    "                for event in crate::android_main::touch_events(&touch) {\n",
+    "Zeryth H16: the launcher overlay panel takes every Android",
+)
+
 print("patch: done")

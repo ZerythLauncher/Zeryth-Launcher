@@ -150,7 +150,14 @@ object HorizonEngineLauncher {
         val have = countFiles(overlayDest)
         if (installedMarker != overlayVersion || have < expected) {
             val started = System.currentTimeMillis()
-            val copied = extractAssetTree(context, overlayAsset, overlayDest)
+            // Zeryth H16: a new overlay version replaces the files it ships;
+            // only a short count with the same version resumes around them.
+            val copied = extractAssetTree(
+                context,
+                overlayAsset,
+                overlayDest,
+                overwrite = installedMarker != overlayVersion
+            )
             File(overlayDest, TOUCH_OVERLAY_MARKER).writeText(overlayVersion + "\n")
             Logger.info(
                 TAG,
@@ -164,6 +171,29 @@ object HorizonEngineLauncher {
             !File(overlayDest, "gui.png").isFile
         ) {
             return "Touch texture overlay incomplete ($after/$expected files in ${overlayDest.absolutePath})"
+        }
+        // Zeryth H16: horizon-data.bin caches prepared assets by name and does
+        // not fall back to disk for assets/ paths missing from it. Builds
+        // upgraded from before H14 wrote it before the touch overlay PNGs were
+        // extracted, so the HUD atlas could not read gui/bedrock sprites.
+        // Tie the cache to the installed overlay version: delete the stale bin
+        // once per overlay version and leave the engine to rewrite it.
+        val touchCacheStamp = File(targetDir, TOUCH_CACHE_STAMP)
+        val stamp = touchCacheStamp.takeIf { it.isFile }?.readText()?.trim()
+        if (stamp != overlayVersion) {
+            val bin = File(targetDir, "horizon-data.bin")
+            val deleted = bin.isFile && bin.delete()
+            // Record the overlay version only once the stale bin is gone, so a
+            // failed delete is retried on the next launch.
+            if (!bin.isFile) {
+                touchCacheStamp.parentFile?.mkdirs()
+                touchCacheStamp.writeText(overlayVersion + "\n")
+            }
+            Logger.info(
+                TAG,
+                "Invalidated Horizon prepared cache for overlay $overlayVersion " +
+                    "(stamp=${stamp ?: "none"}, deleted horizon-data.bin=$deleted)"
+            )
         }
         val manifest = File(targetDir, "horizon-resources.json")
         if (manifest.isFile) {
@@ -192,7 +222,12 @@ object HorizonEngineLauncher {
     }
 
     /** Recursively copies an APK asset folder tree; returns the number of files written. */
-    private fun extractAssetTree(context: Context, assetPath: String, destDir: File): Int {
+    private fun extractAssetTree(
+        context: Context,
+        assetPath: String,
+        destDir: File,
+        overwrite: Boolean = false
+    ): Int {
         val assets = context.assets
         val entries = assets.list(assetPath) ?: return 0
         destDir.mkdirs()
@@ -202,7 +237,7 @@ object HorizonEngineLauncher {
             val childDest = File(destDir, name)
             val nested = assets.list(childAsset)
             if (!nested.isNullOrEmpty()) {
-                written += extractAssetTree(context, childAsset, childDest)
+                written += extractAssetTree(context, childAsset, childDest, overwrite)
                 continue
             }
             val stream = runCatching { assets.open(childAsset) }.getOrNull()
@@ -212,8 +247,9 @@ object HorizonEngineLauncher {
                 continue
             }
             stream.use { input ->
-                // Cheap resume: an existing file is kept (extracted trees are immutable).
-                if (!childDest.isFile) {
+                // Cheap resume: an existing file is kept, except when the
+                // overlay version changed and its files must be replaced.
+                if (overwrite || !childDest.isFile) {
                     childDest.parentFile?.mkdirs()
                     val part = File(childDest.parentFile, childDest.name + ".part")
                     part.outputStream().buffered().use { output -> input.copyTo(output) }
@@ -253,4 +289,7 @@ object HorizonEngineLauncher {
 
     /** Version marker written into the overlay by the CI fetch script. */
     private const val TOUCH_OVERLAY_MARKER = "zeryth-touch-overlay.txt"
+
+    /** Zeryth H16: stamp tying horizon-data.bin to the installed overlay version. */
+    private const val TOUCH_CACHE_STAMP = "zeryth-touch-cache.txt"
 }
