@@ -187,7 +187,7 @@ def emutls_shared(root: Path, ndk: Path, abi: str) -> Path:
     object_file = folder / members[0]
     if not object_file.is_file():
         run([ar, "x", archive, members[0]], cwd=folder)
-    compiler = TARGETS[abi].replace("-linux-android", f"{MIN_SDK}-clang")
+    compiler = f"{TARGETS[abi]}{MIN_SDK}-clang"
     run([ndk_tool(ndk, compiler), "-shared", "-o", library, object_file,
          f"-Wl,-soname,{EMUTLS_SONAME}", "-Wl,-z,max-page-size=16384", "-Wl,--build-id=sha1"])
     return library
