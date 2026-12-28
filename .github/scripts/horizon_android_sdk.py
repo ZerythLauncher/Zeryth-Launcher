@@ -79,6 +79,10 @@ BUILD_ID_FLAGS = "-C link-arg=-Wl,--build-id=sha1"
 TLS_FLAGS = "-Z has-thread-local=yes"
 BUILD_STD = "-Zbuild-std=std,panic_unwind"
 EMUTLS_SONAME = "libhz_emutls.so"
+# The dylibs of the engine (the API closure and the anchor): their SONAME is libhz_<crate>.so (and the
+# collector ships them under that name), so they never replace Starling's libmod_api.so & co in jniLibs.
+API_DYLIB_CRATES = ("mod_api", "mod_vocab", "horizon_mod_runtime", "horizon_core", "horizon_simd",
+                    "mod_points", "horizon_dylib_anchor")
 PREFER_DYNAMIC = "-C prefer-dynamic"
 
 # The mod's own crate name as a Rust library name (the API route's `crate_name`).
@@ -206,6 +210,38 @@ def rustflags(root: Path, ndk: Path, abi: str) -> str:
     ])
 
 
+def rustc_wrapper(root: Path) -> Path:
+    """A RUSTC_WRAPPER giving the engine's dylibs (API_DYLIB_CRATES) SONAME libhz_<crate>.so and running
+    sccache under it when the CI has it. Cargo offers no per-crate link argument, and the soname is what
+    the linker records in DT_NEEDED (the engine library's and every mod's)."""
+    path = root / "target" / "hz-rustc"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    crates = " ".join(API_DYLIB_CRATES)
+    path.write_text(
+        "#!/bin/sh\n"
+        "# Zeryth Android SDK: SONAME libhz_<crate>.so for the engine's dylibs, then sccache/rustc.\n"
+        'real="$1"; shift\n'
+        'crate=""; dylib=0; prev=""\n'
+        'for a in "$@"; do\n'
+        '  if [ "$prev" = "--crate-name" ]; then crate="$a"; fi\n'
+        '  if [ "$prev" = "--crate-type" ] && [ "$a" = "dylib" ]; then dylib=1; fi\n'
+        '  if [ "$prev" = "--crate-type" ] && [ "$a" = "cdylib" ]; then dylib=0; fi\n'
+        '  prev="$a"\n'
+        'done\n'
+        'case " ' + crates + ' " in\n'
+        '  *" $crate "*) if [ "$dylib" = 1 ] && [ -n "$crate" ]; then\n'
+        '      set -- "$@" -C "link-arg=-Wl,-soname,libhz_${crate}.so"\n'
+        '    fi ;;\n'
+        'esac\n'
+        'if command -v sccache >/dev/null 2>&1 && [ -n "${SCCACHE_PATH:-}" ]; then\n'
+        '  exec sccache "$real" "$@"\n'
+        'fi\n'
+        'exec "$real" "$@"\n'
+    )
+    path.chmod(0o755)
+    return path
+
+
 def cargo_env(root: Path, ndk: Path, abi: str, commit: str, extra=None) -> dict:
     env = {key: value for key, value in os.environ.items() if key != "CARGO_ENCODED_RUSTFLAGS"}
     env.update({
@@ -217,6 +253,7 @@ def cargo_env(root: Path, ndk: Path, abi: str, commit: str, extra=None) -> dict:
         "RUSTC_BOOTSTRAP": "1",
         "RUSTFLAGS": rustflags(root, ndk, abi),
         "HORIZON_GAME_BUILD_ID": commit,
+        "RUSTC_WRAPPER": str(rustc_wrapper(root)),
     })
     if extra:
         env.update(extra)
@@ -472,6 +509,26 @@ def build(root: Path, out: Path, profile: str, abi: str) -> None:
     triple = TARGETS[abi]
     folders = (root / "target" / triple / profile / "deps", root / "target" / triple / profile,
                root / "target" / triple / "emutls")
+    sonames: dict[str, Path] = {}
+
+    def by_soname(name: str) -> Path | None:
+        if not sonames:
+            for folder in folders:
+                if not folder.is_dir():
+                    continue
+                for candidate in sorted(folder.glob("*.so")):
+                    if candidate.name == "libhorizon.so":
+                        continue
+                    try:
+                        text = subprocess.run([str(readelf), "-d", str(candidate)], text=True,
+                                              capture_output=True).stdout
+                    except OSError:
+                        continue
+                    match = re.search(r"\(SONAME\)\s+Library soname: \[(.+?)\]", text)
+                    if match:
+                        sonames.setdefault(match.group(1), candidate)
+        return sonames.get(name)
+
     copied: list[str] = []
     pending = [built]
     seen = {"libhorizon.so"}
@@ -482,8 +539,7 @@ def build(root: Path, out: Path, profile: str, abi: str) -> None:
                 continue
             found = next((folder / name for folder in folders if (folder / name).is_file()), None)
             if found is None:
-                founds = [p for folder in folders if folder.is_dir() for p in folder.glob(name.replace(".so", "-*.so"))]
-                found = founds[0] if founds else None
+                found = by_soname(name)
             if found is None:
                 if name == EMUTLS_SONAME:
                     sys.exit(f"horizon_android_sdk: {name} was not built")
