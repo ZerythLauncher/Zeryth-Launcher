@@ -13,10 +13,11 @@ unstaged copy in `<root>/.unstaged` (what a mixin build copies game functions ou
 
 `prepare` rewrites the staged workspace for the multi-library build the way tools/prebuilt_game.py rewrites
 its staged copy for the desktop SDK: the mod API closure (horizon-mod-api, horizon-mod-points and their
-normal dependencies), horizon-mod-host, horizon-mod-wasm, and the game libraries horizon-game itself links
-directly (horizon-client, horizon-mod-package, horizon-guest-stack, horizon-theme) become `rlib` and `dylib`
-so the game, every mod and the API share one copy of each. `native-mods-build/*` joins the workspace
-members and an empty placeholder keeps the glob matching a package.
+normal dependencies) becomes `rlib` and `dylib` so the game and every mod link the same API libraries
+dynamically; every one of them also links one small anchor dylib (`native-mods-build/_anchor`), so only that
+one dylib statically carries std (build-std builds std as an rlib) and no two dylibs of a link share a
+statically included crate. `native-mods-build/*` joins the workspace members and an empty placeholder keeps
+the glob matching a package.
 
 `build` compiles the Android engine for one ABI (cargo ndk, `-Zbuild-std=std,panic_unwind`,
 `-C prefer-dynamic`, `-Z has-thread-local=yes`, the shared `libhz_emutls.so`) and collects the entry library
@@ -56,12 +57,13 @@ MODS_DIR = "native-mods-build"
 
 # The mod API closure's roots (`tools/prebuilt_game.py` API_ROOTS).
 API_ROOTS = ("horizon-mod-api", "horizon-mod-points")
-# What becomes a library of its own besides the API closure: the game libraries (`GAME_LIBRARIES`), the
-# engine the APK's entry library links, and the crates horizon-game and horizon-mod-host share (so one
-# copy of each runs for the game and its mods).
-GAME_LIBRARIES = ("horizon-mod-host", "horizon-mod-wasm")
-GAME_LINKS = ("horizon-client", "horizon-mod-package", "horizon-guest-stack", "horizon-theme")
-DYLIB_EXTRAS = frozenset((*GAME_LIBRARIES, *GAME_LINKS))
+# Only the API closure becomes dylibs on Android: the entry library (horizon-game, a cdylib) and the whole
+# game stay one library (the engine's crates are statically inside it, so one copy of every static runs,
+# including the Android statics of horizon-client); the API closure's crates are linked dynamically from it
+# and by every mod. Making the game's own crates dylibs as well (as the desktop SDK does for its fixed
+# executable) runs into rustc's dylib dependency-format rule: a dylib root may not link two dylibs that
+# statically include the same crate ("cannot satisfy dependencies so `X` only shows up once").
+DYLIB_EXTRAS = frozenset()
 # The entry library (the NativeActivity cdylib): never a dylib.
 ENTRY = "horizon-game"
 
