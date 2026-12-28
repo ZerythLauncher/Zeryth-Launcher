@@ -63,7 +63,20 @@ class Fixture:
     def stage(self, files, stem="a"):
         path = self.tmp / f"{stem}.hmod"
         path.write_bytes(hmod(files))
-        return sdk.stage_mod(path, self.pkg_root, "f" * 40, "1.99.1", self.template, self.out)
+        pkg = sdk.read_package(path, self.out)
+        sdk.install_package(pkg, self.out)
+        if pkg["mixin"]:
+            return sdk.stage_mixin_mod(pkg, self.pkg_root, self.root)
+        return sdk.stage_api_mod(pkg, self.pkg_root, "f" * 40, "1.99.1", self.template, self.out)
+
+    def stage_refused(self, files, stem):
+        path = self.tmp / f"{stem}.hmod"
+        path.write_bytes(hmod(files))
+        pkg = sdk.read_package(path, self.out)
+        sdk.install_package(pkg, self.out)
+        if pkg["mixin"]:
+            return sdk.stage_mixin_mod(pkg, self.pkg_root, self.root)
+        return sdk.stage_api_mod(pkg, self.pkg_root, "f" * 40, "1.99.1", self.template, self.out)
 
 
 def mod_files(mod_id, cargo, source="pub fn x() {}", native="", extra=None):
@@ -101,7 +114,8 @@ class StageMod(unittest.TestCase):
             manifest = (work / "Cargo.toml").read_text()
             self.assertIn('name = "smod-demo"', manifest)
             self.assertIn('[lib]\nname = "mod_demo"\npath = "src/lib.rs"\ncrate-type = ["dylib"]', manifest)
-            self.assertIn('horizon-mod-api = { path = "../../crates/horizon-mod-api" }', manifest)
+            self.assertIn('horizon-mod-api = { path = "../../crates/horizon-mod-api", default-features = false }',
+                          manifest)
             self.assertNotIn(".horizon/sdk", manifest)
             entry = (work / "src/__horizon_entry.rs").read_text()
             self.assertIn('"demo" => crate::hooks,', entry)
@@ -130,7 +144,8 @@ class StageMod(unittest.TestCase):
                                extra={"src/hooks_mod.rs": "#[api::horizon_mod]\nimpl api::Hooks for X {}\n"}),
                      stem="b")
             work = fx.pkg_root / "aliased"
-            self.assertIn('api = { path = "../../crates/horizon-mod-api" }', (work / "Cargo.toml").read_text())
+            self.assertIn('api = { path = "../../crates/horizon-mod-api", default-features = false }',
+                          (work / "Cargo.toml").read_text())
             entry = (work / "src/__horizon_entry.rs").read_text()
             self.assertIn('"aliased" => crate::hooks_mod::hooks,', entry)
             self.assertNotIn("mod_api", entry)
@@ -167,8 +182,20 @@ class StageMod(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             fx = Fixture(tmp)
             cases = [
-                ("mixin", mod_files("mix", API_CARGO.format(id="mix"),
-                                    native="[[native.mixin]]\nid = 'x'\n"), "E_MIXIN_UNSUPPORTED"),
+                ("state", mod_files("state", API_CARGO.format(id="state"),
+                                    native="[[native.state]]\nid = 'x'\n"), "E_MIXIN_UNSUPPORTED"),
+                ("bridge", mod_files("bridge", API_CARGO.format(id="bridge"),
+                                     native="[[native.bridge]]\nid = 'x'\n"), "E_MIXIN_UNSUPPORTED"),
+                ("loop", mod_files("loop", API_CARGO.format(id="loop"),
+                                   native="[[native.loop]]\nid = 'x'\n"), "E_MIXIN_UNSUPPORTED"),
+                ("internals", {**mod_files("internals", API_CARGO.format(id="internals")),
+                               "horizon-mod.toml": MANIFEST.format(id="internals", native="")
+                                                    + "[[internals]]\npath = 'x'\n"},
+                 "E_MIXIN_UNSUPPORTED: [[internals]] rows"),
+                ("patch", mod_files("patch", API_CARGO.format(id="patch") + "\n[patch.crates-io]\n"),
+                 "[patch] table"),
+                ("workspace", mod_files("workspace", API_CARGO.format(id="workspace")
+                                        + "\n[workspace]\nmembers = []\n"), "[workspace] table"),
                 ("notnative", {**mod_files("notnative", API_CARGO.format(id="notnative")),
                                "horizon-mod.toml": "id = 'notnative'\nname = 'notnative'\nversion = '1.0.0'\n"
                                                     "api = '0.2'\n"}, "not a native mod"),
@@ -189,11 +216,9 @@ class StageMod(unittest.TestCase):
                  "E_GAME_DEPENDENCY"),
             ]
             for stem, files, expected in cases:
-                path = fx.tmp / f"{stem}.hmod"
-                path.write_bytes(hmod(files))
                 with self.subTest(stem):
                     with self.assertRaises(sdk.Refused) as caught:
-                        sdk.stage_mod(path, fx.pkg_root, "f" * 40, "1.99.1", fx.template, fx.out)
+                        fx.stage_refused(files, stem)
                     self.assertIn(expected, str(caught.exception))
 
     def test_zip_slip_is_dropped(self):
@@ -212,6 +237,43 @@ class StageMod(unittest.TestCase):
             fx.stage(mod_files("reg", cargo, source="#[mod_api::horizon_mod]\nimpl mod_api::Hooks for X {}\n"))
             manifest = (fx.pkg_root / "reg/Cargo.toml").read_text()
             self.assertIn('serde_json = { version = "1", features = ["preserve_order"] }', manifest)
+
+
+    def test_mixin_mod_stages_as_an_rlib(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            native = ("[[native.mixin]]\nid = 'x'\ntarget = 'game::f'\nkind = 'HEAD'\n"
+                      "helper = 'src/helper.rs'\n")
+            staged = fx.stage(mod_files(
+                "mix", API_CARGO.format(id="mix"),
+                source="#[mod_api::horizon_mod]\nimpl mod_api::Hooks for X {}\n",
+                native=native, extra={"src/helper.rs": "// helper\n"}))
+            self.assertEqual((staged["id"], staged["crate"], staged["hooks"]),
+                             ("mix", "mod_mix", "mod_mix::hooks"))
+            manifest = (fx.pkg_root / "mix/Cargo.toml").read_text()
+            self.assertIn('name = "smod-mix"', manifest)
+            self.assertIn('crate-type = ["rlib"]', manifest)
+            self.assertIn('horizon-mod-api = { path = "../../crates/horizon-mod-api", default-features = false }',
+                          manifest)
+            self.assertFalse((fx.pkg_root / "mix/src/__horizon_entry.rs").exists())
+            self.assertFalse((fx.pkg_root / "mix/src/lib.rs").read_text().count("__horizon_entry"))
+
+    def test_module_row_is_a_mixin_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            native = ("[[native.module]]\nid = 'm'\nfile = 'crates/x/src/lib.rs'\nname = 'm'\n"
+                      "source = 'src/module.rs'\n")
+            staged = fx.stage(mod_files("mixed", API_CARGO.format(id="mixed"),
+                                        native=native, extra={"src/module.rs": "// module\n"}),
+                              stem="m")
+            self.assertTrue(staged["mixin"])
+            self.assertIn('crate-type = ["rlib"]', (fx.pkg_root / "mixed/Cargo.toml").read_text())
+
+    def test_hooks_in_a_submodule_are_qualified_by_the_crate(self):
+        self.assertEqual(sdk.hooks_in_crate("crate::hooks", "demo_mod"), "demo_mod::hooks")
+        self.assertEqual(sdk.hooks_in_crate("crate::a::hooks", "demo_mod"), "demo_mod::a::hooks")
+        self.assertEqual(sdk.hooks_in_crate("other::hooks", "demo_mod"), "other::hooks")
+
 
 
 class PrepareManifest(unittest.TestCase):
@@ -350,6 +412,127 @@ class DylibChain(unittest.TestCase):
                           'default-features = false }', manifest.read_text())
             self.assertIn("extern crate mod_platform as _;", source.read_text())
             self.assertFalse(sdk.link_package(root, manifest, source, "horizon-mod-api", directory, "mod_api"))
+
+
+class MixinHelpers(unittest.TestCase):
+    def test_sdk_dep_sets_default_features_false_and_keeps_optional(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "root"
+            work = root / "native-mods-build" / "demo"
+            (root / "crates/horizon-mod-api").mkdir(parents=True)
+            (root / "crates/horizon-mod-api/Cargo.toml").write_text("[package]\nname = 'horizon-mod-api'\n")
+            work.mkdir(parents=True)
+            spec = {"path": ".horizon/sdk/api/crates/horizon-mod-api"}
+            self.assertEqual(sdk.sdk_dep(spec, "horizon-mod-api", "horizon-mod-api", root, work),
+                             'horizon-mod-api = { path = "../../crates/horizon-mod-api", default-features = false }')
+            self.assertEqual(sdk.sdk_dep({**spec, "optional": True}, "horizon-mod-api", "horizon-mod-api",
+                                         root, work),
+                             'horizon-mod-api = { path = "../../crates/horizon-mod-api", '
+                             'default-features = false, optional = true }')
+
+    def test_mixin_identity_one_and_many(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            one = tmp / "a.hmod"
+            one.write_bytes(b"one")
+            two = tmp / "b.hmod"
+            two.write_bytes(b"two")
+            a = {"id": "alpha", "version": "1.2.3", "path": one}
+            self.assertEqual(sdk.mixin_identity([a], "f" * 40, "1.99.1"),
+                             ("alpha", "1.2.3", "ffffffffffffffffffffffffffffffffffffffff alpha 1.2.3 1.99.1"))
+            b = {"id": "beta", "version": "0.1.0", "path": two}
+            import hashlib
+            rows = sorted([f"alpha 1.2.3 {sdk.sha256(one)}", f"beta 0.1.0 {sdk.sha256(two)}"])
+            version = "set-" + hashlib.sha256("\n".join(rows).encode("utf-8")).hexdigest()[:12]
+            self.assertEqual(sdk.mixin_identity([b, a], "f" * 40, "1.99.1"),
+                             ("mixins", version, f"{'f' * 40} mixins {version} 1.99.1"))
+
+    def test_patched_manifest_deps_and_common_externs(self):
+        packages = [{"id": "alpha", "crate": "alpha_mod"}, {"id": "beta", "crate": "beta_mod"}]
+        deps = [
+            {"lib": "horizon_client", "package": "horizon-client", "path": "crates/horizon-client"},
+            {"lib": "log", "package": "log", "path": "crates/log"},
+        ]
+        text = sdk.patched_manifest("alpha", "horizon_patched", packages, deps)
+        self.assertIn('name = "hzpatch-alpha-horizon_patched"', text)
+        self.assertIn('[lib]\nname = "horizon_patched"\npath = "src/lib.rs"\ncrate-type = ["rlib"]', text)
+        self.assertIn('alpha_mod = { path = "../alpha", package = "smod-alpha" }', text)
+        self.assertIn('beta_mod = { path = "../beta", package = "smod-beta" }', text)
+        self.assertIn('horizon_client = { path = "../../crates/horizon-client", package = "horizon-client", '
+                      'default-features = false }', text)
+        self.assertIn('log = { path = "../../crates/log", package = "log", default-features = false }', text)
+        self.assertIn('serde = { version = "1", features = ["derive"] }', text)
+        self.assertIn('serde_json = "1"', text)
+        self.assertIn('bytemuck = { version = "1", features = ["derive"] }', text)
+        self.assertIn('glam = "0.30"', text)
+        self.assertNotIn('log = "0.4"', text)
+        import tomllib
+        data = tomllib.loads(text)
+        self.assertEqual(data["dependencies"]["log"]["path"], "../../crates/log")
+        for name in ("serde", "serde_json", "bytemuck", "glam", "alpha_mod", "beta_mod"):
+            self.assertIn(name, data["dependencies"])
+
+    def test_library_manifest(self):
+        packages = [{"id": "alpha", "crate": "alpha_mod"}]
+        text = sdk.library_manifest("alpha", packages, ["horizon_patched"])
+        self.assertIn('name = "smod-alpha-library"', text)
+        self.assertIn('name = "alpha_library"', text)
+        self.assertIn('crate-type = ["dylib"]', text)
+        self.assertIn('horizon-mod-api = { path = "../../crates/horizon-mod-api", default-features = false }', text)
+        self.assertIn('horizon-mod-host = { path = "../../crates/horizon-mod-host", default-features = false }', text)
+        self.assertIn('alpha_mod = { path = "../alpha", package = "smod-alpha" }', text)
+        self.assertIn('horizon_patched = { path = "../alpha-patched-horizon_patched", '
+                      'package = "hzpatch-alpha-horizon_patched" }', text)
+        import tomllib
+        tomllib.loads(text)
+
+    def test_library_entry_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            packages = [
+                {"id": "alpha", "version": "1.2.3", "side": "Both", "crate": "alpha_mod", "hooks": "alpha_mod::hooks"},
+                {"id": "beta", "version": "0.1.0", "side": "Client", "crate": "beta_mod",
+                 "hooks": "beta_mod::hooks"},
+            ]
+            installs = ['("horizon_client::game::tick", &["alpha"], true)']
+            entry = sdk.library_entry(fx.template, "f" * 40 + " mixins set-abc 1.99.1", packages, installs)
+            self.assertNotIn("/* MOD_", entry)
+            self.assertIn('"alpha" => alpha_mod::hooks,', entry)
+            self.assertIn('"beta" => beta_mod::hooks,', entry)
+            self.assertIn('mod_api::__private::native::BuiltMod { id: "alpha", version: "1.2.3", '
+                          'side: mod_api::Side::Both },', entry)
+            self.assertIn('mod_api::__private::native::BuiltMod { id: "beta", version: "0.1.0", '
+                          'side: mod_api::Side::Client },', entry)
+            self.assertIn('        ("horizon_client::game::tick", &["alpha"], true),', entry)
+            self.assertIn('b"ffffffffffffffffffffffffffffffffffffffff mixins set-abc 1.99.1\\0"', entry)
+            self.assertTrue(entry.endswith("\nextern crate alpha_mod;\n\nextern crate beta_mod;\n"
+                                           "\nextern crate horizon_mod_host as _;\n"))
+
+    def test_patch_error_parsing(self):
+        good = json.dumps({"dir": "/x", "crates": [], "installs": [], "mods": []})
+        self.assertEqual(sdk.parse_patch_output("noise\n" + good + "\n"), json.loads(good))
+        self.assertIsNone(sdk.patch_error(good, "", 0, json.loads(good)))
+        refused = json.dumps({"error": "E_MIXIN_TARGET: nope"})
+        self.assertEqual(sdk.parse_patch_output(refused), {"error": "E_MIXIN_TARGET: nope"})
+        self.assertEqual(sdk.patch_error(refused, "", 2, sdk.parse_patch_output(refused)),
+                         "E_MIXIN_TARGET: nope")
+        self.assertEqual(sdk.patch_error("", "boom", 1, None), "boom")
+        self.assertEqual(sdk.patch_error(good, "", 0, None), "horizon-android-patch wrote no result")
+
+    def test_patched_sources_keep_relative_paths_and_skip_cargo_toml(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            src = tmp / "patch/dir"
+            (src / "src").mkdir(parents=True)
+            (src / "Cargo.toml").write_text("[package]\n")
+            (src / "src/lib.rs").write_text("lib")
+            (src / "src/extra.rs").write_text("extra")
+            target = tmp / "target"
+            sdk.copy_patched_sources(src, target)
+            self.assertEqual((target / "src/lib.rs").read_text(), "lib")
+            self.assertEqual((target / "src/extra.rs").read_text(), "extra")
+            self.assertFalse((target / "Cargo.toml").exists())
+
 
 
 class EntrySource(unittest.TestCase):

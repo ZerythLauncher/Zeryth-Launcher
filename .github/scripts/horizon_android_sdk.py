@@ -29,8 +29,10 @@ a package.
 features and std, so the game's libraries are the ones the APK ships and only the mods compile. OUT gets
 `native-mods.json`, each `lib<id>.so`, and each mod's package in `horizon-native-mods/<id>/` (the layout the
 Android engine loads from `--game-dir`: horizon_game::main -> horizon_mod_host::main_with_folder +
-HORIZON_NATIVE_ROOT). Mods with `[native]` mixin/module/bridge/loop rows are refused until the patch path
-is ported (E_MIXIN_UNSUPPORTED).
+HORIZON_NATIVE_ROOT). API-only mods build as dylib libraries of their own; mods with `[[native.mixin]]` or
+`[[native.module]]` rows build as one `horizon_patched` rlib chain plus its entry library dylib, via
+horizon-android-patch and horizon-mixins; `[native.state]`, `[[native.bridge]]`, `[[native.loop]]` and
+`[[internals]]` rows are refused (E_MIXIN_UNSUPPORTED).
 """
 
 import argparse
@@ -939,7 +941,7 @@ def sdk_dep(spec, name: str, package: str, root: Path, work: Path) -> str:
     if not (target / "Cargo.toml").is_file():
         raise Refused(f"E_SDK_SOURCE: {name}: {package} is not in this game's crates")
     rel = os.path.relpath(target, work).replace("\\", "/")
-    fields = [f'path = "{rel}"']
+    fields = [f'path = "{rel}"', "default-features = false"]
     if spec.get("optional"):
         fields.append("optional = true")
     return f'{name} = {{ {", ".join(fields)} }}'
@@ -993,7 +995,8 @@ def is_sdk(name: str, spec) -> bool:
     return name == "mod_api" or name == "mod_vocab" or name == "mod_points"
 
 
-def package_manifest(mod_id: str, version: str, crate: str, cargo: dict, work: Path, root: Path) -> str:
+def package_manifest(mod_id: str, version: str, crate: str, cargo: dict, work: Path, root: Path,
+                     crate_type: str = "dylib") -> str:
     package = cargo.get("package") or {}
     edition = str(package.get("edition") or "2024")
     if edition not in ("2015", "2018", "2021", "2024"):
@@ -1002,7 +1005,7 @@ def package_manifest(mod_id: str, version: str, crate: str, cargo: dict, work: P
     path = lib_path(cargo)
     lines = ["[package]", f'name = "smod-{mod_id}"', 'version = "0.0.0"', f'edition = "{edition}"',
              "publish = false", "", "[lib]", f'name = "{crate}"', f'path = "{path}"',
-             'crate-type = ["dylib"]', "", "[dependencies]"]
+             f'crate-type = ["{crate_type}"]', "", "[dependencies]"]
     for name, spec in (cargo.get("dependencies") or {}).items():
         package_name = spec.get("package", name) if isinstance(spec, dict) else name
         if is_sdk(name, spec):
@@ -1049,8 +1052,8 @@ def entry_source(template: str, mod_id: str, version: str, side: str, build: str
     return entry
 
 
-def stage_mod(path: Path, package_root: Path, build: str, release: str, template: str, out: Path) -> tuple[str, str, str, str]:
-    """One `.hmod` into the workspace; returns (id, version, crate, identity)."""
+def read_package(path: Path, out: Path) -> dict:
+    """Unpacks one `.hmod` under `<out>/pkg/<stem>` and validates everything a build refuses by name."""
     folder = out / "pkg" / path.stem
     if folder.exists():
         shutil.rmtree(folder)
@@ -1071,12 +1074,24 @@ def stage_mod(path: Path, package_root: Path, build: str, release: str, template
         raise Refused(f"has an invalid id {mod_id!r}")
     if not isinstance(version, str) or not version:
         raise Refused("has no version")
-    rows = sorted(key for key, value in native.items() if key not in ("game", "horizon", "mixins") and value)
-    if rows:
-        raise Refused("E_MIXIN_UNSUPPORTED: it has [native." + "], [native.".join(rows)
-                      + "] rows, which this compiler does not build yet")
     if manifest.get("api") not in ("0.2", None):
         raise Refused(f"is made for mod API {manifest.get('api')}, not this game's 0.2")
+    if manifest.get("internals"):
+        raise Refused("E_MIXIN_UNSUPPORTED: [[internals]] rows are not supported by this compiler yet")
+    for table, key in (("[native.state]", "state"), ("[[native.bridge]]", "bridge"),
+                       ("[[native.loop]]", "loop")):
+        if native.get(key):
+            raise Refused(f"E_MIXIN_UNSUPPORTED: {table} rows are not supported by this compiler yet")
+    other = sorted(key for key, value in native.items()
+                   if key not in ("game", "horizon", "mixins", "mixin", "module", "state", "bridge", "loop")
+                   and value)
+    if other:
+        raise Refused("E_MIXIN_UNSUPPORTED: it has [native." + "], [native.".join(other)
+                      + "] rows, which this compiler does not build yet")
+    mixins = native.get("mixin") or []
+    modules = native.get("module") or []
+    if not isinstance(mixins, list) or not isinstance(modules, list):
+        raise Refused("E_MIXIN_UNSUPPORTED: its [native] mixin/module rows are not rows")
     cargo_file = folder / "Cargo.toml"
     if not cargo_file.is_file():
         raise Refused("has no Cargo.toml")
@@ -1090,9 +1105,8 @@ def stage_mod(path: Path, package_root: Path, build: str, release: str, template
     workspace = cargo.get("workspace")
     if workspace and set(workspace) - {"exclude", "resolver"}:
         raise Refused("has a [workspace] table beyond exclude/resolver")
-    for section in ("features",):
-        if cargo.get(section):
-            raise Refused(f"E_NATIVE_FEATURES: it declares [{section}]")
+    if cargo.get("features"):
+        raise Refused("E_NATIVE_FEATURES: it declares [features]")
     package = cargo.get("package") or {}
     if package.get("build") not in (None, False) or (folder / "build.rs").is_file():
         raise Refused("E_NATIVE_BUILD_SCRIPT: it has a build script")
@@ -1105,43 +1119,301 @@ def stage_mod(path: Path, package_root: Path, build: str, release: str, template
     if not any((s.get("package", n) if isinstance(s, dict) else n) == "horizon-mod-api"
                for n, s in dependencies.items()):
         raise Refused("E_NO_API: its Cargo.toml has no horizon-mod-api dependency")
+    lib = lib_path(cargo)
+    crate = crate_ident(cargo)
+    side = SIDES.get(str(manifest.get("side", "both")), "None")
+    if side == "None":
+        raise Refused(f"has an invalid side {manifest.get('side')!r}")
+    return {
+        "path": path, "folder": folder, "manifest": manifest, "cargo": cargo,
+        "id": mod_id, "version": version, "crate": crate, "api_alias": api_alias,
+        "side": side, "lib_path": lib, "mixins": mixins, "modules": modules,
+        "mixin": bool(mixins or modules),
+    }
 
-    # The copy the workspace builds (the original stays in OUT/horizon-native-mods/<id>/).
+
+def install_package(pkg: dict, out: Path) -> None:
+    """The installed package the engine reads back at start: the original, untouched."""
+    install = out / "horizon-native-mods" / pkg["id"]
+    if install.exists():
+        shutil.rmtree(install)
+    shutil.copytree(pkg["folder"], install, symlinks=False)
+
+
+def hooks_in_crate(hooks: str, crate: str) -> str:
+    """The mod's hooks path seen from its own crate: `crate::hooks` -> `<crate>::hooks`."""
+    if hooks == "crate":
+        return crate
+    if hooks.startswith("crate::"):
+        return crate + hooks[len("crate"):]
+    return hooks
+
+
+def stage_api_mod(pkg: dict, package_root: Path, build: str, release: str, template: str,
+                  out: Path) -> tuple[str, str, str, str]:
+    """One API-only `.hmod` into the workspace as a dylib; returns (id, version, crate, identity)."""
+    mod_id, version, crate, side = pkg["id"], pkg["version"], pkg["crate"], pkg["side"]
     work = package_root / mod_id
     if work.exists():
         shutil.rmtree(work)
-    shutil.copytree(folder, work, symlinks=False)
-    crate = crate_ident(cargo)
+    shutil.copytree(pkg["folder"], work, symlinks=False)
     root = package_root.parent
-    rewrite_own(work, root, cargo)
-    (work / "Cargo.toml").write_text(package_manifest(mod_id, version, crate, cargo, work, root), encoding="utf-8")
-    source = work / lib_path(cargo)
+    rewrite_own(work, root, pkg["cargo"])
+    (work / "Cargo.toml").write_text(
+        package_manifest(mod_id, version, crate, pkg["cargo"], work, root, "dylib"),
+        encoding="utf-8")
+    source = work / pkg["lib_path"]
     if not source.is_file():
-        raise Refused(f"has no crate root {lib_path(cargo)}")
+        raise Refused(f"has no crate root {pkg['lib_path']}")
     root_text = source.read_text(encoding="utf-8")
     forbidden = [match for match in FORBID.finditer(root_text)
                  if "unsafe_code" in [lint.strip() for lint in match.group(1).split(",")]]
     if forbidden:
         raise Refused("uses #![forbid(unsafe_code)], which the entry module cannot be added to")
     hooks = hooks_module(work, source)
+    api_alias = pkg["api_alias"]
     if api_alias:
         hooks = HOOKS_TOKEN.sub(api_alias, hooks)
-    side = SIDES.get(str(manifest.get("side", "both")), "None")
-    if side == "None":
-        raise Refused(f"has an invalid side {manifest.get('side')!r}")
     entry = entry_source(template, mod_id, version, side, build, release, hooks, api_alias or "mod_api")
     entry_file = source.with_name("__horizon_entry.rs")
     entry_file.write_text(entry, encoding="utf-8")
     source.write_text(root_text + '\n#[allow(unsafe_code)]\n#[path = "__horizon_entry.rs"] mod __horizon_entry;\n',
                       encoding="utf-8")
-    # The installed package the engine reads back at start: the original, untouched.
-    install = out / "horizon-native-mods" / mod_id
-    if install.exists():
-        shutil.rmtree(install)
-    shutil.copytree(folder, install, symlinks=False)
     identity = f"{build} {mod_id} {version} {release}"
     print(f"mods: staged {mod_id} {version} (crate {crate}, hooks {hooks}, side {side})", flush=True)
     return mod_id, version, crate, identity
+
+
+def stage_mixin_mod(pkg: dict, package_root: Path, root: Path) -> dict:
+    """A mixin mod's own crate as an rlib package `smod-<id>`; returns the package with work/hooks."""
+    work = package_root / pkg["id"]
+    if work.exists():
+        shutil.rmtree(work)
+    shutil.copytree(pkg["folder"], work, symlinks=False)
+    rewrite_own(work, root, pkg["cargo"])
+    (work / "Cargo.toml").write_text(
+        package_manifest(pkg["id"], pkg["version"], pkg["crate"], pkg["cargo"], work, root, "rlib"),
+        encoding="utf-8")
+    source = work / pkg["lib_path"]
+    if not source.is_file():
+        raise Refused(f"has no crate root {pkg['lib_path']}")
+    hooks = hooks_module(work, source)
+    if pkg["api_alias"]:
+        hooks = HOOKS_TOKEN.sub(pkg["api_alias"], hooks)
+    return {**pkg, "work": work, "hooks": hooks_in_crate(hooks, pkg["crate"])}
+
+
+def mixin_identity(packages: list[dict], build: str, release: str) -> tuple[str, str, str]:
+    """(set id, version, identity) of the one mixin set a build stages."""
+    if len(packages) == 1:
+        set_id, version = packages[0]["id"], packages[0]["version"]
+    else:
+        digests = sorted(f"{pkg['id']} {pkg['version']} {sha256(pkg['path'])}" for pkg in packages)
+        set_id = "mixins"
+        version = "set-" + hashlib.sha256("\n".join(digests).encode("utf-8")).hexdigest()[:12]
+    return set_id, version, f"{build} {set_id} {version} {release}"
+
+
+# Registry crates copied game bodies may name; every patch crate depends on them.
+COMMON_PATCH_DEPS = (
+    ("serde", 'serde = { version = "1", features = ["derive"] }'),
+    ("serde_json", 'serde_json = "1"'),
+    ("log", 'log = "0.4"'),
+    ("bytemuck", 'bytemuck = { version = "1", features = ["derive"] }'),
+    ("glam", 'glam = "0.30"'),
+)
+
+
+def patched_manifest(set_id: str, name: str, packages: list[dict], deps: list[dict]) -> str:
+    """`Cargo.toml` of one patch crate `hzpatch-<set_id>-<name>`: its mods, workspace deps, common externs."""
+    lines = [
+        "[package]",
+        f'name = "hzpatch-{set_id}-{name}"',
+        'version = "0.0.0"',
+        'edition = "2024"',
+        "publish = false",
+        "",
+        "[lib]",
+        f'name = "{name}"',
+        'path = "src/lib.rs"',
+        'crate-type = ["rlib"]',
+        "",
+        "[dependencies]",
+    ]
+    entries: dict[str, str] = {}
+    for pkg in packages:
+        entries[pkg["crate"]] = (f'{pkg["crate"]} = {{ path = "../{pkg["id"]}", '
+                                 f'package = "smod-{pkg["id"]}" }}')
+    mod_keys = set(entries)
+    for dep in deps:
+        lib = dep["lib"]
+        if lib in mod_keys:
+            continue
+        entries[lib] = (f'{lib} = {{ path = "../../{dep["path"]}", package = "{dep["package"]}", '
+                        f'default-features = false }}')
+    for key, line in COMMON_PATCH_DEPS:
+        entries.setdefault(key, line)
+    lines.extend(entries.values())
+    return "\n".join(lines) + "\n"
+
+
+def library_manifest(set_id: str, packages: list[dict], patches: list[str]) -> str:
+    """`Cargo.toml` of the mixin set's entry library dylib `smod-<set_id>-library`."""
+    lines = [
+        "[package]",
+        f'name = "smod-{set_id}-library"',
+        'version = "0.0.0"',
+        'edition = "2024"',
+        "publish = false",
+        "",
+        "[lib]",
+        f'name = "{set_id}_library"',
+        'path = "src/lib.rs"',
+        'crate-type = ["dylib"]',
+        "",
+        "[dependencies]",
+        'horizon-mod-api = { path = "../../crates/horizon-mod-api", default-features = false }',
+        'horizon-mod-host = { path = "../../crates/horizon-mod-host", default-features = false }',
+    ]
+    for pkg in packages:
+        lines.append(f'{pkg["crate"]} = {{ path = "../{pkg["id"]}", package = "smod-{pkg["id"]}" }}')
+    for name in patches:
+        lines.append(f'{name} = {{ path = "../{set_id}-patched-{name}", '
+                     f'package = "hzpatch-{set_id}-{name}" }}')
+    return "\n".join(lines) + "\n"
+
+
+def library_entry(template: str, identity: str, packages: list[dict], installs: list[str]) -> str:
+    """The mixin set's entry library source: one `hooks` entry and `BuiltMod` per mod, the copies'
+    installation expressions, and the mod crates it calls."""
+    entries = "\n        ".join(f'"{pkg["id"]}" => {pkg["hooks"]},' for pkg in packages)
+    built = "\n".join(
+        f'mod_api::__private::native::BuiltMod {{ id: "{pkg["id"]}", version: "{pkg["version"]}", '
+        f'side: mod_api::Side::{pkg["side"]} }},' for pkg in packages)
+    redirects = "\n".join(f"        {install}," for install in installs)
+    rows = {
+        "NATIVE_BUILD": identity,
+        "MOD_ENTRIES": entries,
+        "BUILT_MODS": built,
+        "MOD_SLOTS": "",
+        "MOD_REDIRECTS": redirects,
+    }
+    entry = template
+    for marker, value in rows.items():
+        if f"/* {marker} */" not in entry:
+            raise Refused(f"the entry template has no /* {marker} */ marker")
+        entry = entry.replace(f"/* {marker} */", value)
+    for pkg in packages:
+        entry += f"\nextern crate {pkg['crate']};\n"
+    entry += "\nextern crate horizon_mod_host as _;\n"
+    return entry
+
+
+def parse_patch_output(stdout: str) -> dict | None:
+    """The JSON object horizon-android-patch prints on the last non-empty stdout line."""
+    for line in reversed(stdout.splitlines()):
+        if line.strip():
+            try:
+                value = json.loads(line)
+            except json.JSONDecodeError:
+                return None
+            return value if isinstance(value, dict) else None
+    return None
+
+
+def patch_error(stdout: str, stderr: str, returncode: int, result: dict | None) -> str | None:
+    """Why horizon-android-patch refused or failed a mixin set, or None when it succeeded."""
+    if isinstance(result, dict) and isinstance(result.get("error"), str):
+        return result["error"]
+    if returncode != 0:
+        return (stdout + "\n" + stderr).strip() or f"horizon-android-patch failed ({returncode})"
+    if not isinstance(result, dict):
+        return "horizon-android-patch wrote no result"
+    return None
+
+
+def run_patch(root: Path, out: Path, build: str, packages: list[dict]) -> dict:
+    """Runs horizon-android-patch over the mixin set; returns its JSON result."""
+    tool = Path(os.environ.get("HORIZON_ANDROID_PATCH")
+                or (root / "target" / "horizon-tools" / "horizon-android-patch"))
+    mixins = Path(os.environ.get("HORIZON_MIXINS_TOOL")
+                  or (root / "target" / "horizon-tools" / "horizon-mixins"))
+    work = out / "patchwork"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True, exist_ok=True)
+    command = [str(tool), "--game", str(root), "--source", str(root / ".unstaged"),
+               "--commit", build, "--out", str(work), "--mixins", str(mixins)]
+    for pkg in packages:
+        command += ["--mod", str(pkg["folder"])]
+    print("+", " ".join(command), flush=True)
+    try:
+        done = subprocess.run(command, text=True, capture_output=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        raise Refused("took too long to compile its patch") from None
+    except OSError as error:
+        raise Refused(f"could not run horizon-android-patch: {error}") from None
+    result = parse_patch_output(done.stdout)
+    error = patch_error(done.stdout, done.stderr, done.returncode, result)
+    if error:
+        raise Refused(error)
+    return result
+
+
+def copy_patched_sources(source: Path, target: Path) -> None:
+    """Copies a patch crate's source files (every non-Cargo.toml file, relative paths kept)."""
+    if target.exists():
+        shutil.rmtree(target)
+    target.mkdir(parents=True)
+    if not source.is_dir():
+        raise Refused("has no patch crate directory")
+    for path in sorted(source.rglob("*")):
+        if path.is_symlink() or not path.is_file() or path.name == "Cargo.toml":
+            continue
+        dest = target / path.relative_to(source)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest)
+
+
+def stage_mixin_set(packages: list[dict], root: Path, out: Path, build: str, release: str,
+                    template: str) -> dict:
+    """Stages one mixin set: its rlib mods, patch crates and entry library dylib via the patch tool."""
+    package_root = root / MODS_DIR
+    packages = sorted(packages, key=lambda pkg: pkg["id"])
+    set_id, version, identity = mixin_identity(packages, build, release)
+    result = run_patch(root, out, build, packages)
+    crates = result.get("crates")
+    if not isinstance(crates, list):
+        raise Refused("wrote no crates")
+    installs = result.get("installs") or []
+    if not isinstance(installs, list) or not all(isinstance(row, str) for row in installs):
+        raise Refused("wrote invalid installs")
+    patches = []
+    for crate in crates:
+        if not isinstance(crate, dict) or not isinstance(crate.get("name"), str):
+            raise Refused("wrote an invalid patch crate")
+        name = crate["name"]
+        if not IDENT.fullmatch(name):
+            raise Refused(f"wrote an invalid patch crate name {name!r}")
+        folder = package_root / f"{set_id}-patched-{name}"
+        copy_patched_sources(Path(str(crate.get("dir", ""))), folder)
+        deps = crate.get("deps") or []
+        if not isinstance(deps, list):
+            raise Refused("wrote invalid patch crate dependencies")
+        (folder / "Cargo.toml").write_text(patched_manifest(set_id, name, packages, deps),
+                                           encoding="utf-8")
+        patches.append(name)
+    library = package_root / f"{set_id}-library"
+    if library.exists():
+        shutil.rmtree(library)
+    (library / "src").mkdir(parents=True)
+    (library / "Cargo.toml").write_text(library_manifest(set_id, packages, patches), encoding="utf-8")
+    (library / "src" / "lib.rs").write_text(
+        library_entry(template, identity, packages, installs), encoding="utf-8")
+    print(f"mods: staged mixin set {set_id} {version} ({len(packages)} mod(s), "
+          f"{len(patches)} patch crate(s))", flush=True)
+    return {"set_id": set_id, "version": version, "identity": identity,
+            "mods": [pkg["id"] for pkg in packages], "package": f"{set_id}-library"}
 
 
 def mods(root: Path, out: Path, packages: list[Path], profile: str, abi: str, check=False) -> None:
@@ -1164,25 +1436,57 @@ def mods(root: Path, out: Path, packages: list[Path], profile: str, abi: str, ch
     if out.exists():
         shutil.rmtree(out)
     (out / "horizon-native-mods").mkdir(parents=True)
-    staged, refused = [], {}
+    loaded, refused = [], {}
+    seen = set()
     for path in packages:
-        before = {p.name for p in package_root.iterdir()}
         try:
-            staged.append(stage_mod(path, package_root, build, release, template, out))
+            pkg = read_package(path, out)
+            if pkg["id"] in seen:
+                raise Refused(f"appears twice in one build (id {pkg['id']})")
+            seen.add(pkg["id"])
+            install_package(pkg, out)
+            loaded.append(pkg)
         except Refused as error:
             if not check:
                 sys.exit(f"{path.name}: this mod {error}.")
             refused[path.name] = str(error)
-            for left in [p for p in package_root.iterdir() if p.name not in before]:
-                shutil.rmtree(left, ignore_errors=True)
-    if not staged and not check:
+    staged, staged_mixin = [], []
+    for pkg in loaded:
+        path = pkg["path"]
+        try:
+            if pkg["mixin"]:
+                staged_mixin.append(stage_mixin_mod(pkg, package_root, root))
+            else:
+                staged.append(stage_api_mod(pkg, package_root, build, release, template, out))
+        except Refused as error:
+            if not check:
+                sys.exit(f"{path.name}: this mod {error}.")
+            refused[path.name] = str(error)
+            shutil.rmtree(package_root / pkg["id"], ignore_errors=True)
+    mixin = None
+    if staged_mixin:
+        try:
+            mixin = stage_mixin_set(staged_mixin, root, out, build, release, template)
+        except Refused as error:
+            if not check:
+                for pkg in staged_mixin:
+                    print(f"{pkg['path'].name}: this mod {error}.", file=sys.stderr)
+                sys.exit(1)
+            for pkg in staged_mixin:
+                refused[pkg["path"].name] = str(error)
+    if not staged and mixin is None and not check:
         sys.exit("mods: nothing to build")
     ndk = ndk_dir()
     env = cargo_env(root, ndk, abi, build)
     names = [f"smod-{mod_id}" for mod_id, *_ in staged]
+    if mixin:
+        names.append(mixin["package"])
     if check:
         cargo_ndk_build(root, env, abi, profile, [ENTRY, *names], check=True)
         answer = {"packages": {mod_id: {"ok": True} for mod_id, *_ in staged}, "refused": refused}
+        if mixin:
+            for mod_id in mixin["mods"]:
+                answer["packages"][mod_id] = {"ok": True}
         for name, why in refused.items():
             answer["packages"][name] = {"ok": False, "refused": why}
         (out / "check.json").write_text(json.dumps(answer, indent=1) + "\n")
@@ -1197,9 +1501,22 @@ def mods(root: Path, out: Path, packages: list[Path], profile: str, abi: str, ch
         digest = sha256(library)
         records.append({"file": library.name, "sha256": digest, "kind": "mod", "mod": mod_id, "identity": identity})
         print(f"mods: {library.name}: {digest} {library.stat().st_size} bytes ({identity})", flush=True)
+    if mixin:
+        set_id = mixin["set_id"]
+        built = find_built(root, abi, profile, [f"lib{set_id}_library.so"])
+        library = out / f"lib{set_id}.so"
+        run([strip, "--strip-unneeded", "-o", library, built])
+        digest = sha256(library)
+        record = {"file": library.name, "sha256": digest, "kind": "mod", "mod": set_id,
+                  "identity": mixin["identity"]}
+        if len(mixin["mods"]) > 1:
+            record["mods"] = sorted(mixin["mods"])
+        records.append(record)
+        print(f"mods: {library.name}: {digest} {library.stat().st_size} bytes ({mixin['identity']})", flush=True)
     (out / "native-mods.json").write_text(json.dumps({"libraries": records}, indent=2) + "\n")
     shutil.rmtree(out / "pkg", ignore_errors=True)
-    print(f"mods: {', '.join(m for m, *_ in staged)} for {build[:10]} in {out}", flush=True)
+    labels = [m for m, *_ in staged] + ([mixin["set_id"]] if mixin else [])
+    print(f"mods: {', '.join(labels)} for {build[:10]} in {out}", flush=True)
 
 
 def main() -> None:
