@@ -111,10 +111,9 @@ home fallback patch is needed.
    platform-IME name entry, Back confirm. TouchControls gains editor/
    editor_notices/settings_path; update() routes fingers to the editor first
    and poll_state is neutral; draw() draws editor chrome instead of controls.
-   Entry points: pause menu "Touch layout" row (id 31, Android, hidden while
-   the overlay is active), and the C3 hub editor flag consumed in zeryth_drain
-   (was a placeholder) replacing "zeryth jni hub editor requested" with the
-   real open; zeryth_overlay_refresh closes+discards an open editor when the
+   Entry point: the C3 hub editor flag consumed in zeryth_drain (was a
+   placeholder) replacing "zeryth jni hub editor requested" with the real
+   open; zeryth_overlay_refresh closes+discards an open editor when the
    overlay becomes active; keyboard (Back/capture/text) and IME hooks.
 14. H9 (dead touches / tap semantics / crosshair / customize):
    panel hosting parity with Starling kept (parameters identical; Kotlin adds
@@ -126,10 +125,9 @@ home fallback patch is needed.
    across polls (the touch engine keeps it for held actions and visuals) and
    rides the pad trigger merge (LeftTrigger key.use / RightTrigger key.attack); HUD
    crosshair hidden in the tap schemes while MCPE owns play (Starling
-   touch_hides_crosshair, forced shown under the overlay); hub Customize and
-   pause Touch layout refresh the marker stat now and open the editor when
-   MCPE owns touch (refusal bootlog otherwise); pause row always visible on
-   Android (Starling accessible entry); Page::Touch shows a ZL2-overlay banner
+   touch_hides_crosshair, forced shown under the overlay); hub Customize
+   refreshes the marker stat now and opens the editor when MCPE owns touch
+   (refusal bootlog otherwise); Page::Touch shows a ZL2-overlay banner
    and no rows while the overlay is active (Starling hub disables engine
    controls there); bootlogs: mcpe_active/overlay/mode transitions, tap aim
    set (first 5), tap hold start/end (first 5). The pad pipeline's
@@ -5323,119 +5321,6 @@ replace_once(
     "self.touch_controls.cancel_editor_discard();",
 )
 
-# 14g. screens.rs: the pause menu's "Touch layout" row (id 31, Android only,
-# hidden while the launcher's overlay is active) and its action.
-screens_rs = CLIENT / "src" / "game" / "interface" / "screens.rs"
-replace_once(
-    screens_rs,
-    "    let row3 = links || additions;\n"
-    "    let extra = u8::from(row3) + rows.len() as u8;\n"
-    "    let (x0, y0) = pause_grid(w, h, extra);\n",
-    "    let row3 = links || additions;\n"
-    "    // Zeryth C5: Android adds the in-engine MCPE touch layout editor's row\n"
-    "    // (id 31); it is drawn/hit-tested only while the launcher overlay is not\n"
-    "    // active (touch_editor_visible).\n"
-    "    let editor = u8::from(cfg!(target_os = \"android\"));\n"
-    "    let extra = u8::from(row3) + rows.len() as u8 + editor;\n"
-    "    let (x0, y0) = pause_grid(w, h, extra);\n",
-    "let editor = u8::from(cfg!(target_os = \"android\"));",
-)
-replace_once(
-    screens_rs,
-    "    for (k, &(key, id)) in rows.iter().enumerate() {\n"
-    "        let y = y0 + 122.0 + 24.0 * (f32::from(u8::from(row3)) + k as f32);\n"
-    "        v.push((x0 + 4.0, y, 204.0, key, id, true));\n"
-    "    }\n"
-    "    v.extend([\n",
-    "    for (k, &(key, id)) in rows.iter().enumerate() {\n"
-    "        let y = y0 + 122.0 + 24.0 * (f32::from(u8::from(row3)) + k as f32);\n"
-    "        v.push((x0 + 4.0, y, 204.0, key, id, true));\n"
-    "    }\n"
-    "    if cfg!(target_os = \"android\") {\n"
-    "        // Zeryth C5: the MCPE touch layout editor entry (label drawn as a\n"
-    "        // literal \"Touch layout\" for id 31).\n"
-    "        let y = y0 + 122.0 + 24.0 * (f32::from(u8::from(row3)) + rows.len() as f32);\n"
-    "        v.push((x0 + 4.0, y, 204.0, \"\", 31, true));\n"
-    "    }\n"
-    "    v.extend([\n",
-    "v.push((x0 + 4.0, y, 204.0, \"\", 31, true));",
-)
-replace_once(
-    screens_rs,
-    "            let key = self.pause_button_key(key);\n"
-    "            if self.pause_button_removed(key, id) {\n"
-    "                continue;\n"
-    "            }\n",
-    "            let key = self.pause_button_key(key);\n"
-    "            if self.pause_button_removed(key, id) {\n"
-    "                continue;\n"
-    "            }\n"
-    "            // Zeryth C5: the Touch layout row is hidden while the launcher's\n"
-    "            // ZL2/ZL1 overlay owns controls.\n"
-    "            if id == 31 && !self.touch_editor_visible() {\n"
-    "                continue;\n"
-    "            }\n",
-    "if id == 31 && !self.touch_editor_visible() {",
-)
-replace_once(
-    screens_rs,
-    "            let label = match (id, &additions) {\n"
-    "                (14, Some((label, _))) => label.clone(),\n"
-    "                _ => Text::translate(key, &[]),\n"
-    "            };\n",
-    "            let label = match (id, &additions) {\n"
-    "                (14, Some((label, _))) => label.clone(),\n"
-    "                // Zeryth C5: the MCPE touch layout editor's pause-menu row.\n"
-    "                (31, _) => Text::literal(\"Touch layout\"),\n"
-    "                _ => Text::translate(key, &[]),\n"
-    "            };\n",
-    "(31, _) => Text::literal(\"Touch layout\"),",
-)
-replace_once(
-    screens_rs,
-    "            .find(|b| {\n"
-    "                b.5 && !self.pause_button_removed(b.3, b.4)\n"
-    "                    && ui::hovered(cursor, b.0, b.1, b.2, 20.0)\n"
-    "            })\n",
-    "            .find(|b| {\n"
-    "                b.5 && !self.pause_button_removed(b.3, b.4)\n"
-    "                    && !(b.4 == 31 && !self.touch_editor_visible())\n"
-    "                    && ui::hovered(cursor, b.0, b.1, b.2, 20.0)\n"
-    "            })\n",
-    "&& !(b.4 == 31 && !self.touch_editor_visible())",
-)
-replace_once(
-    screens_rs,
-    "        // The widget tuples are `Copy`: one small copy per press keeps the\n"
-    "        // build readable while the focus moves.\n"
-    "        let buttons = layout.buttons.to_vec();\n",
-    "        // The widget tuples are `Copy`: one small copy per press keeps the\n"
-    "        // build readable while the focus moves. Zeryth C5: the Touch layout\n"
-    "        // row takes no keyboard focus while the overlay owns controls.\n"
-    "        let buttons: Vec<_> = layout\n"
-    "            .buttons\n"
-    "            .iter()\n"
-    "            .copied()\n"
-    "            .filter(|b| !(b.4 == 31 && !self.touch_editor_visible()))\n"
-    "            .collect();\n",
-    ".filter(|b| !(b.4 == 31 && !self.touch_editor_visible()))",
-)
-replace_once(
-    screens_rs,
-    "            30 => self.open_split_settings(),\n"
-    "            id @ ADDED_PAGES.. => {\n",
-    "            // Zeryth C5: pause menu -> in-engine MCPE touch layout editor.\n"
-    "            31 => {\n"
-    "                if self.touch_editor_visible() && self.touch_controls.open_editor() {\n"
-    "                    self.capture(false);\n"
-    "                    crate::android_main::bootlog(\"mcpe editor opened (via pause)\");\n"
-    "                }\n"
-    "            }\n"
-    "            30 => self.open_split_settings(),\n"
-    "            id @ ADDED_PAGES.. => {\n",
-    "mcpe editor opened (via pause)",
-)
-
 # 14h. ime.rs: the editor's name field / key capture requests the platform IME,
 # and committed text reaches the editor.
 ime_rs = CLIENT / "src" / "game" / "interface" / "ime.rs"
@@ -5958,71 +5843,6 @@ replace_once(
     "&& !self.touch_hides_crosshair()",
 )
 
-# 15h. screens.rs: the Touch layout row is always shown on Android (Starling's
-# entry is not hidden by the overlay); it refreshes the marker stat and logs a
-# refusal when the overlay is active.
-screens_rs = CLIENT / "src" / "game" / "interface" / "screens.rs"
-replace_once(
-    screens_rs,
-    "            // Zeryth C5: the Touch layout row is hidden while the launcher's\n"
-    "            // ZL2/ZL1 overlay owns controls.\n"
-    "            if id == 31 && !self.touch_editor_visible() {\n"
-    "                continue;\n"
-    "            }\n",
-    "            // Zeryth H9: the Touch layout row is always shown on Android\n"
-    "            // (Starling's editor entry is not hidden by the overlay; C5\n"
-    "            // briefly gated it with if id == 31 && !self.touch_editor_visible() { continue; }).\n",
-    "Zeryth H9: the Touch layout row is always shown on Android",
-)
-replace_once(
-    screens_rs,
-    "                    && !(b.4 == 31 && !self.touch_editor_visible())\n",
-    "                    // Zeryth H9: the Touch layout row is always clickable on Android.\n"
-    "                    // (C5 gated it with && !(b.4 == 31 && !self.touch_editor_visible())).\n",
-    "Zeryth H9: the Touch layout row is always clickable on Android.",
-)
-replace_once(
-    screens_rs,
-    "        // The widget tuples are `Copy`: one small copy per press keeps the\n"
-    "        // build readable while the focus moves. Zeryth C5: the Touch layout\n"
-    "        // row takes no keyboard focus while the overlay owns controls.\n"
-    "        let buttons: Vec<_> = layout\n"
-    "            .buttons\n"
-    "            .iter()\n"
-    "            .copied()\n"
-    "            .filter(|b| !(b.4 == 31 && !self.touch_editor_visible()))\n"
-    "            .collect();\n",
-    "        // The widget tuples are `Copy`: one small copy per press keeps the\n"
-    "        // build readable while the focus moves (C5 filtered with\n"
-    "        // .filter(|b| !(b.4 == 31 && !self.touch_editor_visible()))).\n"
-    "        let buttons = layout.buttons.to_vec();\n",
-    "        let buttons = layout.buttons.to_vec();\n        let icons = layout.icons;\n",
-)
-replace_once(
-    screens_rs,
-    "            31 => {\n"
-    "                if self.touch_editor_visible() && self.touch_controls.open_editor() {\n"
-    "                    self.capture(false);\n"
-    "                    crate::android_main::bootlog(\"mcpe editor opened (via pause)\");\n"
-    "                }\n"
-    "            }\n",
-    "            31 => {\n"
-    "                // Zeryth H9: refresh the marker stat now (a hub scheme\n"
-    "                // switch a moment ago is seen), then open the editor only\n"
-    "                // while the ZL2/ZL1 overlay is not active (it would conflict;\n"
-    "                // Starling's own editor entry is never hidden because its\n"
-    "                // editor edits the ZL2 layout).\n"
-    "                self.zeryth_overlay_refresh_now();\n"
-    "                if self.touch_editor_visible() && self.touch_controls.open_editor() {\n"
-    "                    self.capture(false);\n"
-    "                    crate::android_main::bootlog(\"mcpe editor opened (via pause)\");\n"
-    "                } else {\n"
-    "                    crate::android_main::bootlog(\"mcpe editor refused (overlay active)\");\n"
-    "                }\n"
-    "            }\n",
-    "crate::android_main::bootlog(\"mcpe editor refused (overlay active)\");",
-)
-
 # 15i. options_ui.rs: the Touch Controls page shows a ZL2-overlay banner and no
 # rows while the overlay is active (Starling's hub disables engine controls
 # there; the engine's own page has no such gate in Starling, so this notes the
@@ -6047,61 +5867,7 @@ replace_once(
     "ZL2 overlay active - switch control style in Zeryth Hub",
 )
 
-# --- 16. H10a: Hub entry point (pause row, JNI openHub) + MCPE "..." drawer ---
-# 16a. screens.rs: the pause menu's "Zeryth Hub" row (id 32, Android only) and
-# its action (sets the hub request flag consumed by poll_pads' JNI drain).
-replace_once(
-    screens_rs,
-    "    let editor = u8::from(cfg!(target_os = \"android\"));\n"
-    "    let extra = u8::from(row3) + rows.len() as u8 + editor;\n",
-    "    let editor = u8::from(cfg!(target_os = \"android\"));\n"
-    "    // Zeryth H10a: Android adds a second row, the Zeryth Hub entry (id 32).\n"
-    "    let extra = u8::from(row3) + rows.len() as u8 + editor * 2;\n",
-    "Zeryth H10a: Android adds a second row",
-)
-replace_once(
-    screens_rs,
-    "    if cfg!(target_os = \"android\") {\n"
-    "        // Zeryth C5: the MCPE touch layout editor entry (label drawn as a\n"
-    "        // literal \"Touch layout\" for id 31).\n"
-    "        let y = y0 + 122.0 + 24.0 * (f32::from(u8::from(row3)) + rows.len() as f32);\n"
-    "        v.push((x0 + 4.0, y, 204.0, \"\", 31, true));\n"
-    "    }\n",
-    "    if cfg!(target_os = \"android\") {\n"
-    "        // Zeryth C5: the MCPE touch layout editor entry (label drawn as a\n"
-    "        // literal \"Touch layout\" for id 31).\n"
-    "        let y = y0 + 122.0 + 24.0 * (f32::from(u8::from(row3)) + rows.len() as f32);\n"
-    "        v.push((x0 + 4.0, y, 204.0, \"\", 31, true));\n"
-    "        // Zeryth H10a: the Zeryth Hub row (id 32). Starling has no pause\n"
-    "        // hub row (its hub entry is the floating hub button, which ZL2's\n"
-    "        // ball replaces), so Horizon's row is always shown on Android.\n"
-    "        v.push((x0 + 4.0, y + 24.0, 204.0, \"\", 32, true));\n"
-    "    }\n",
-    "Zeryth H10a: the Zeryth Hub row (id 32)",
-)
-replace_once(
-    screens_rs,
-    "                // Zeryth C5: the MCPE touch layout editor's pause-menu row.\n"
-    "                (31, _) => Text::literal(\"Touch layout\"),\n",
-    "                // Zeryth C5: the MCPE touch layout editor's pause-menu row.\n"
-    "                (31, _) => Text::literal(\"Touch layout\"),\n"
-    "                // Zeryth H10a: the Zeryth Hub overlay entry.\n"
-    "                (32, _) => Text::literal(\"Zeryth Hub\"),\n",
-    "(32, _) => Text::literal(\"Zeryth Hub\"),",
-)
-replace_once(
-    screens_rs,
-    "            30 => self.open_split_settings(),\n",
-    "            // Zeryth H10a: pause menu -> Zeryth Hub overlay. The flag is\n"
-    "            // consumed in poll_pads' JNI drain, which logs\n"
-    "            // \"hub open requested via pause\" and asks HorizonActivity to\n"
-    "            // start HorizonHubOverlayActivity in this process.\n"
-    "            32 => {\n"
-    "                crate::android_main::zeryth_request_hub(1);\n"
-    "            }\n"
-    "            30 => self.open_split_settings(),\n",
-    "crate::android_main::zeryth_request_hub(1);",
-)
+# --- 16. H10a: Hub entry point (JNI openHub) + MCPE "..." drawer ---
 
 # 16b. touch/layout.rs: the More control at the end of Control (default
 # placement top-left, Starling's "..." spot), Settings::more_button (Starling's
