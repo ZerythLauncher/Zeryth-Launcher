@@ -555,6 +555,37 @@ pub fn zeryth_take_touch_events() -> Vec<(i32, i32, f32, f32)> {
         .unwrap_or_default()
 }
 
+/// Zeryth H18: fingers whose DOWN the menu touch synthesis (H7) turned
+/// into a mouse-left press. Menus act on the press (vanilla buttons click
+/// on mouseClicked), so the finger's UP can arrive after the screen went
+/// back to Playing; its synthetic release is then sent from the gameplay
+/// branch, and a cancelled menu touch still releases the button. A press
+/// left in the physical button set makes every later Source::Pad attack
+/// release look "held elsewhere" and wedges a touch hold's mining on.
+pub static ZERYTH_SYNTH_FINGERS: std::sync::Mutex<Vec<u64>> =
+    std::sync::Mutex::new(Vec::new());
+
+pub fn zeryth_synth_press(id: u64) {
+    if let Ok(mut fingers) = ZERYTH_SYNTH_FINGERS.lock() {
+        if !fingers.contains(&id) && fingers.len() < 32 {
+            fingers.push(id);
+        }
+    }
+}
+
+pub fn zeryth_synth_take(id: u64) -> bool {
+    ZERYTH_SYNTH_FINGERS
+        .lock()
+        .map(|mut fingers| match fingers.iter().position(|finger| *finger == id) {
+            Some(index) => {
+                fingers.remove(index);
+                true
+            }
+            None => false,
+        })
+        .unwrap_or(false)
+}
+
 /// Look drags from the overlay (surface fractions, as TouchControls::update
 /// returns them).
 pub fn zeryth_push_touch_look(dx: f32, dy: f32) {
@@ -8628,6 +8659,114 @@ replace_once(
     "        self.drain_editor_notices();\n"
     "    }\n",
     "Zeryth H17: the launcher's hidden IME editor forwards typed text",
+)
+
+# --- 24. Zeryth H18: menu-synthesized mouse presses never leak into play -----
+# H7's menu touch synthesis turns a touch DOWN into a MouseInput Left press
+# (menus act on Pressed, like vanilla AbstractButton.mouseClicked) and its UP
+# into a Left release. When a menu button closes the screen on that press, the
+# finger's UP arrives after the screen is Playing again: it takes the gameplay
+# branch, the synthetic release was never sent, and `physical_buttons` keeps
+# Left for the rest of the session. A touch hold's attack is a pad action
+# (RightTrigger -> key.attack, Source::Pad), and apply_mouse_mapping ignores a
+# release that is "held elsewhere" by a physical button: `self.left` stays
+# true and the game keeps mining after the finger lifts. Track the fingers the
+# synthesis pressed and send the matching release wherever their UP lands.
+replace_once(
+    pad_rs,
+    "            let touch = winit::event::WindowEvent::Touch(winit::event::Touch {\n"
+    "                device_id: winit::event::DeviceId::dummy(),\n"
+    "                phase,\n"
+    "                location: position,\n"
+    "                force: None,\n"
+    "                id: pointer.max(0) as u64,\n"
+    "            });\n"
+    "            let gameplay = self.screen == Screen::Playing\n",
+    "            let touch_id = pointer.max(0) as u64;\n"
+    "            let touch = winit::event::WindowEvent::Touch(winit::event::Touch {\n"
+    "                device_id: winit::event::DeviceId::dummy(),\n"
+    "                phase,\n"
+    "                location: position,\n"
+    "                force: None,\n"
+    "                id: touch_id,\n"
+    "            });\n"
+    "            // Zeryth H18: a finger the menu synthesis pressed (its DOWN took\n"
+    "            // the menu branch) finished in play: send its synthetic release\n"
+    "            // now, else the left button stays in the physical state and\n"
+    "            // every Source::Pad attack release is taken as held elsewhere.\n"
+    "            if matches!(\n"
+    "                phase,\n"
+    "                winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled\n"
+    "            ) && crate::android_main::zeryth_synth_take(touch_id)\n"
+    "            {\n"
+    "                let released = winit::event::WindowEvent::Touch(winit::event::Touch {\n"
+    "                    device_id: winit::event::DeviceId::dummy(),\n"
+    "                    phase: winit::event::TouchPhase::Ended,\n"
+    "                    location: position,\n"
+    "                    force: None,\n"
+    "                    id: touch_id,\n"
+    "                });\n"
+    "                for event in crate::android_main::touch_events(&released) {\n"
+    "                    self.handle_window_event(\n"
+    "                        event_loop,\n"
+    "                        window_id,\n"
+    "                        event,\n"
+    "                        super::input_trace::InputOrigin::User,\n"
+    "                    );\n"
+    "                }\n"
+    "                continue;\n"
+    "            }\n"
+    "            let gameplay = self.screen == Screen::Playing\n",
+    "let touch_id = pointer.max(0) as u64;",
+)
+replace_once(
+    pad_rs,
+    "                // Menus/title/pause: replay as the H7 cursor + left-click events.\n"
+    "                for event in crate::android_main::touch_events(&touch) {\n"
+    "                    self.handle_window_event(\n"
+    "                        event_loop,\n"
+    "                        window_id,\n"
+    "                        event,\n"
+    "                        super::input_trace::InputOrigin::User,\n"
+    "                    );\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "        let look = crate::android_main::zeryth_take_touch_look();\n",
+    "                // Zeryth H18: a finger pressed by the menu synthesis\n"
+    "                // finished here: its UP (Ended, or Cancelled, which the\n"
+    "                // synthesis otherwise drops) is the release.\n"
+    "                let synth = matches!(\n"
+    "                    phase,\n"
+    "                    winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled\n"
+    "                ) && crate::android_main::zeryth_synth_take(touch_id);\n"
+    "                let touch = if synth && phase == winit::event::TouchPhase::Cancelled {\n"
+    "                    winit::event::WindowEvent::Touch(winit::event::Touch {\n"
+    "                        device_id: winit::event::DeviceId::dummy(),\n"
+    "                        phase: winit::event::TouchPhase::Ended,\n"
+    "                        location: position,\n"
+    "                        force: None,\n"
+    "                        id: touch_id,\n"
+    "                    })\n"
+    "                } else {\n"
+    "                    touch\n"
+    "                };\n"
+    "                // Menus/title/pause: replay as the H7 cursor + left-click events.\n"
+    "                for event in crate::android_main::touch_events(&touch) {\n"
+    "                    self.handle_window_event(\n"
+    "                        event_loop,\n"
+    "                        window_id,\n"
+    "                        event,\n"
+    "                        super::input_trace::InputOrigin::User,\n"
+    "                    );\n"
+    "                }\n"
+    "                if phase == winit::event::TouchPhase::Started {\n"
+    "                    crate::android_main::zeryth_synth_press(touch_id);\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "        let look = crate::android_main::zeryth_take_touch_look();\n",
+    "crate::android_main::zeryth_synth_press(touch_id);",
 )
 
 print("patch: done")
