@@ -291,22 +291,23 @@ def api_closure(meta: dict, roots=API_ROOTS) -> set[str]:
     return closure
 
 
-def dylib_manifests(meta: dict, root: Path) -> list[Path]:
-    """The manifests of the crates that become Rust dylibs beside the entry library."""
+def dylib_manifests(meta: dict, root: Path) -> list[tuple[dict, Path, Path]]:
+    """(package, manifest, crate root) of the crates that become Rust dylibs beside the entry library."""
     closure = api_closure(meta)
-    found = []
+    found = {}
     for package in meta["packages"]:
         if package["id"] not in closure and package["name"] not in DYLIB_EXTRAS:
             continue
         if package["name"] == ENTRY:
             continue
-        if not any(target["kind"] == ["lib"] for target in package["targets"]):
+        lib = next((target for target in package["targets"] if target["kind"] == ["lib"]), None)
+        if lib is None:
             continue
         manifest = Path(package["manifest_path"]).resolve()
         if not manifest.is_relative_to(root):
             continue  # Registry dependencies are owned by Cargo, not rewritten.
-        found.append(manifest)
-    return sorted(set(found))
+        found[manifest] = (package, manifest, Path(lib["src_path"]).resolve())
+    return [found[manifest] for manifest in sorted(found)]
 
 
 CRATE_TYPE = re.compile(r"^(\s*)crate-type\s*=\s*\[[^\]]*\]\s*$", re.M)
@@ -332,6 +333,10 @@ def set_dylib_crate_type(manifest: Path, relative: Path) -> bool:
     return True
 
 
+ANCHOR = "horizon-dylib-anchor"
+ANCHOR_DIR = "_anchor"
+
+
 def placeholder(root: Path) -> None:
     """An empty package in the mods' folder: Cargo takes a members glob that matches nothing for a path."""
     folder = root / MODS_DIR / "_placeholder"
@@ -341,14 +346,52 @@ def placeholder(root: Path) -> None:
     (folder / "src" / "lib.rs").write_text("//! Keeps the workspace's native-mods-build/* glob matching a package.\n")
 
 
+def anchor(root: Path) -> Path:
+    """One small dylib every other dylib of the Android build links dynamically (used below): only ONE dylib
+    in a multi-dylib link may statically carry std (build-std builds std as an rlib), and every other dylib
+    that links it dynamically only names it as dynamic. Without one anchor, two leaf dylibs in one crate's
+    dependency list both statically carry std and rustc refuses with "cannot satisfy dependencies so `std`
+    only shows up twice"."""
+    folder = root / MODS_DIR / ANCHOR_DIR
+    (folder / "src").mkdir(parents=True, exist_ok=True)
+    (folder / "Cargo.toml").write_text(
+        '[package]\nname = "horizon-dylib-anchor"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n'
+        '[lib]\ncrate-type = ["rlib", "dylib"]\n')
+    (folder / "src" / "lib.rs").write_text(
+        "//! The one dylib every other Horizon dylib links dynamically, so only it statically carries std.\n"
+        "pub fn anchor() {}\n")
+    return folder
+
+
+def link_anchor(root: Path, manifest: Path, source: Path) -> bool:
+    """`manifest` depends on the anchor dylib and `source` uses it, so the crate is never a second leaf dylib."""
+    text = manifest.read_text(encoding="utf-8")
+    if f"{ANCHOR} =" not in text:
+        relative = os.path.relpath(root / MODS_DIR / ANCHOR_DIR, manifest.parent).replace("\\", "/")
+        line = f'{ANCHOR} = {{ path = "{relative}" }}\n'
+        if "\n[dependencies]\n" in text:
+            text = text.replace("\n[dependencies]\n", "\n[dependencies]\n" + line, 1)
+        else:
+            text = text.rstrip("\n") + "\n\n[dependencies]\n" + line
+        manifest.write_text(text, encoding="utf-8")
+    marker = "extern crate horizon_dylib_anchor as _;"
+    root_text = source.read_text(encoding="utf-8")
+    if marker not in root_text:
+        source.write_text(root_text.rstrip("\n") + f"\n\n// Zeryth Android: links the one anchor dylib.\n{marker}\n",
+                          encoding="utf-8")
+    return True
+
+
 def prepare(root: Path) -> None:
     root = root.resolve()
     meta = metadata(root)
+    anchor(root)
     changed = 0
-    for manifest in dylib_manifests(meta, root):
+    for package, manifest, source in dylib_manifests(meta, root):
         if set_dylib_crate_type(manifest, manifest.relative_to(root)):
             changed += 1
-    print(f"prepare: {changed} manifest(s) changed", flush=True)
+        link_anchor(root, manifest, source)
+    print(f"prepare: {changed} manifest(s) changed, {ANCHOR} linked by every dylib", flush=True)
     workspace = root / "Cargo.toml"
     text = workspace.read_text(encoding="utf-8")
     if f'"{MODS_DIR}/*"' not in text:
@@ -767,7 +810,7 @@ def mods(root: Path, out: Path, packages: list[Path], profile: str, abi: str, ch
     template = (root / "crates" / "horizon-client" / "src" / "native_mod_entry.rs.template").read_text(encoding="utf-8")
     package_root = root / MODS_DIR
     for old in package_root.iterdir():
-        if old.name != "_placeholder":
+        if old.name not in ("_placeholder", ANCHOR_DIR):
             shutil.rmtree(old, ignore_errors=True)
     placeholder(root)
     if out.exists():

@@ -108,11 +108,18 @@ fun RustModStoreContent(
      * mods or native Mod Lab: those sections are hidden with a note, while
      * resource packs and shaders install into the shared game dir as usual.
      */
-    engineKind: String = "starling"
+    engineKind: String = "starling",
+    /**
+     * Zeryth H10b: the Horizon engine's `--game-dir`, where every Horizon
+     * install (native mods, content mods, packs, shaders) goes. Ignored for
+     * Starling (which always uses [gameHome]).
+     */
+    engineHome: File = gameHome
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isHorizon = engineKind == "horizon"
+    val installHome = if (isHorizon) engineHome else gameHome
     var reloadCounter by remember { mutableIntStateOf(0) }
     var registryReload by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
@@ -121,7 +128,7 @@ fun RustModStoreContent(
     var registryError by remember { mutableStateOf<String?>(null) }
     var installingId by remember { mutableStateOf<String?>(null) }
     var detailProject by remember { mutableStateOf<RustContentStore.RegistryProject?>(null) }
-    var kindFilter by remember { mutableStateOf(if (isHorizon) "packs" else "mods") }
+    var kindFilter by remember { mutableStateOf("mods") }
     var kindMenuExpanded by remember { mutableStateOf(false) }
     var debouncedQuery by remember { mutableStateOf("") }
     var modrinthProjects by remember { mutableStateOf<List<RustContentStore.ModrinthProject>>(emptyList()) }
@@ -132,11 +139,21 @@ fun RustModStoreContent(
     var modrinthDetailLoading by remember { mutableStateOf(false) }
 
     // Live Mod Lab state (native registry mods). Backend follows the Engine
-    // Settings "Mod compiler" choice (`mod_build_server`); build id is the
-    // pinned engine commit; storage indexes/libraries are keyed by ABI.
-    val labBackend = remember(registryReload) { RustContentStore.modLabBackend(gameHome) }
-    val labBuild = RustContentStore.ENGINE_BUILD_ID
-    val labAbi = remember { RustContentStore.modLabAbi() }
+    // Settings "Mod compiler" choice (`mod_build_server`) for Starling; Horizon
+    // has its own Zeryth build service and engine build. Build id is the pinned
+    // engine commit; storage indexes/libraries are keyed by ABI.
+    val labBackend = remember(registryReload, isHorizon) {
+        if (isHorizon) RustContentStore.horizonModLabBackend()
+        else RustContentStore.modLabBackend(gameHome)
+    }
+    val labBuild = if (isHorizon) {
+        RustContentStore.HORIZON_ENGINE_BUILD_ID
+    } else {
+        RustContentStore.ENGINE_BUILD_ID
+    }
+    val labAbi = remember(isHorizon) {
+        if (isHorizon) RustContentStore.horizonModLabAbi() else RustContentStore.modLabAbi()
+    }
     var labIndex by remember { mutableStateOf<RustContentStore.ModLabIndex?>(null) }
     var labJobIds by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var labJobs by remember {
@@ -145,6 +162,16 @@ fun RustModStoreContent(
     var labRequesting by remember { mutableStateOf<Set<String>>(emptySet()) }
     var labBrokenDetail by remember {
         mutableStateOf<RustContentStore.ModLabStatus.Broken?>(null)
+    }
+    // One-time trust confirmation before the first Horizon native-mod compile
+    // or install (native mods are Rust code running with the game's access).
+    var trustAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun withHorizonTrust(action: () -> Unit) {
+        if (!isHorizon || RustContentStore.horizonNativeTrusted(context)) {
+            action()
+        } else {
+            trustAction = action
+        }
     }
 
     fun submitFailure(e: Throwable) {
@@ -157,7 +184,40 @@ fun RustModStoreContent(
         )
     }
 
-    LaunchedEffect(registryReload) {
+    LaunchedEffect(registryReload, isHorizon) {
+        if (isHorizon) {
+            // Horizon catalog (horizon-rust.github.io/horizon-mods): same
+            // cache-first pattern as the Starling registry below.
+            val cache = RustContentStore.horizonCatalogCacheFile(context.filesDir).apply {
+                parentFile?.mkdirs()
+            }
+            if (registry == null && cache.isFile) {
+                withContext(Dispatchers.IO) {
+                    runCatching { RustContentStore.parseHorizonCatalog(cache.readBytes()) }
+                }.onSuccess {
+                    registry = it
+                    registryError = null
+                }
+            }
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = RustContentStore.fetchBytes(
+                        RustContentStore.HORIZON_CATALOG_URL,
+                        32L * 1024 * 1024
+                    ).also { cache.writeBytes(it) }
+                    RustContentStore.parseHorizonCatalog(bytes)
+                }
+            }
+            loaded.onSuccess {
+                registry = it
+                registryError = null
+            }.onFailure {
+                // Keep a cached list usable offline; only report when nothing
+                // could be shown.
+                if (registry == null) registryError = it.message
+            }
+            return@LaunchedEffect
+        }
         val cacheDir = File(context.filesDir, "mod-browser").apply { mkdirs() }
         val cache = File(cacheDir, "sunrise-index.json")
         // Cache-first: show the last index immediately instead of holding the
@@ -221,7 +281,7 @@ fun RustModStoreContent(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val dest = RustContentStore.destForKind(gameHome, modrinthKind, file.fileName)
+                    val dest = RustContentStore.destForKind(installHome, modrinthKind, file.fileName)
                     RustContentStore.downloadVerified512(file.url, file.size, file.sha512, dest)
                     dest
                 }
@@ -239,7 +299,7 @@ fun RustModStoreContent(
                 runCatching {
                     val versions = RustContentStore.fetchModrinthVersions(project.slug)
                     val file = versions.firstOrNull() ?: error("No files for this project")
-                    val dest = RustContentStore.destForKind(gameHome, modrinthKind, file.fileName)
+                    val dest = RustContentStore.destForKind(installHome, modrinthKind, file.fileName)
                     RustContentStore.downloadVerified512(file.url, file.size, file.sha512, dest)
                     dest
                 }
@@ -270,7 +330,14 @@ fun RustModStoreContent(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val dest = RustContentStore.destForName(gameHome, name)
+                    val dest = if (isHorizon && name.lowercase().endsWith(".hmod")) {
+                        File(
+                            File(installHome, RustContentStore.HORIZON_MODS_DIR).apply { mkdirs() },
+                            name
+                        )
+                    } else {
+                        RustContentStore.destForName(installHome, name)
+                    }
                     RustContentStore.downloadVerified(url, 0L, "", dest)
                     dest
                 }
@@ -280,10 +347,174 @@ fun RustModStoreContent(
         }
     }
 
+    // Mod Lab: store index + persisted job ids for the selected backend/build/ABI.
+    LaunchedEffect(registryReload, labBackend.id, isHorizon) {
+        val backend = labBackend
+        val filesDir = context.filesDir
+        labIndex = withContext(Dispatchers.IO) {
+            runCatching {
+                RustContentStore.readCachedModLabIndex(filesDir, backend, labBuild, labAbi)
+            }.getOrNull()
+        }
+        labJobIds = withContext(Dispatchers.IO) {
+            runCatching {
+                RustContentStore.modLabJobs(context, backend.id, labBuild, labAbi)
+            }.getOrDefault(emptyMap())
+        }
+        val fetched = withContext(Dispatchers.IO) {
+            runCatching {
+                RustContentStore.fetchModLabIndex(
+                    filesDir,
+                    backend,
+                    labBuild,
+                    labAbi,
+                    indexUrl = if (isHorizon) {
+                        RustContentStore.horizonModLabIndexUrl(labBuild)
+                    } else {
+                        RustContentStore.modLabIndexUrl(backend, labBuild)
+                    }
+                )
+            }
+        }
+        fetched.onSuccess { labIndex = it }
+        // On failure keep the cached/last index (statuses stay as they were;
+        // only with no index at all does the UI resolve Unknown).
+    }
+
+    fun labJobIdFor(file: RustContentStore.RegistryFile): String? =
+        labJobIds[file.sha256.lowercase()]
+
+    fun labStatusFor(
+        project: RustContentStore.RegistryProject,
+        file: RustContentStore.RegistryFile?
+    ): RustContentStore.ModLabStatus {
+        if (file == null) return RustContentStore.ModLabStatus.Unknown()
+        val jobId = labJobIdFor(file)
+        return RustContentStore.resolveModLabStatus(
+            index = labIndex,
+            projectId = project.id,
+            file = file,
+            abi = labAbi,
+            jobId = jobId,
+            jobState = jobId?.let { labJobs[it] }
+        )
+    }
+
+    fun requestLabBuild(file: RustContentStore.RegistryFile?) {
+        val target = file ?: return
+        val key = target.sha256.lowercase()
+        val start: () -> Unit = {
+            if (key !in labRequesting && installingId == null) {
+                labRequesting = labRequesting + key
+                val backend = labBackend
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (isHorizon) {
+                                RustContentStore.requestHorizonModLabBuild(
+                                    context = context,
+                                    build = labBuild,
+                                    abi = labAbi,
+                                    file = target
+                                )
+                            } else {
+                                RustContentStore.requestModLabBuild(
+                                    context = context,
+                                    backend = backend,
+                                    build = labBuild,
+                                    abi = labAbi,
+                                    file = target
+                                )
+                            }
+                        }
+                    }
+                    labRequesting = labRequesting - key
+                    result.onSuccess { jobId ->
+                        labJobIds = labJobIds + (key to jobId)
+                        labJobs = labJobs - jobId
+                    }.onFailure { submitFailure(it) }
+                }
+            }
+        }
+        if (isHorizon) withHorizonTrust(start) else start()
+    }
+
     fun installProject(
         project: RustContentStore.RegistryProject,
         fileOverride: RustContentStore.RegistryFile? = null
     ) {
+        if (isHorizon) {
+            val file = fileOverride ?: project.latest ?: return
+            if (project.kind == "native-mod") {
+                // Native mods: once the Mod Lab has compiled one (Ready), verify
+                // its trust gate and install the library + unpacked package;
+                // otherwise start the build instead of copying the .hmod.
+                val status = labStatusFor(project, file)
+                if (status is RustContentStore.ModLabStatus.Ready) {
+                    val library = status.library
+                    withHorizonTrust {
+                        if (installingId != null) return@withHorizonTrust
+                        installingId = project.id + "@" + file.version
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val idx = registry ?: error("Registry not loaded")
+                                    if (RustContentStore.isRevoked(idx, file) ||
+                                        RustContentStore.isRevoked(idx, project)
+                                    ) {
+                                        error("This version was taken down by the registry")
+                                    }
+                                    RustContentStore.installHorizonNativeMod(
+                                        context = context,
+                                        gameHome = engineHome,
+                                        build = labBuild,
+                                        library = library,
+                                        hmodUrl = file.url,
+                                        hmodSize = file.size,
+                                        hmodSha256 = file.sha256
+                                    )
+                                }
+                            }
+                            installingId = null
+                            result.onSuccess { reloadCounter++ }.onFailure { submitFailure(it) }
+                        }
+                    }
+                } else {
+                    requestLabBuild(file)
+                }
+                return
+            }
+            if (installingId != null) return
+            installingId = project.id + "@" + file.version
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val idx = registry ?: error("Registry not loaded")
+                        if (RustContentStore.isRevoked(idx, file) ||
+                            RustContentStore.isRevoked(idx, project)
+                        ) {
+                            error("This version was taken down by the registry")
+                        }
+                        val fileName = file.url.substringAfterLast('/')
+                        val dest = if (project.kind == "mod") {
+                            // Content/wasm mod: `<engineHome>/horizon-mods/<file>`.
+                            File(
+                                File(engineHome, RustContentStore.HORIZON_MODS_DIR)
+                                    .apply { mkdirs() },
+                                fileName
+                            )
+                        } else {
+                            RustContentStore.destForKind(engineHome, project.kind, fileName)
+                        }
+                        RustContentStore.downloadVerified(file.url, file.size, file.sha256, dest)
+                        dest
+                    }
+                }
+                installingId = null
+                result.onSuccess { reloadCounter++ }.onFailure { submitFailure(it) }
+            }
+            return
+        }
         val file = fileOverride ?: project.latest ?: return
         if (installingId != null) return
         installingId = project.id + "@" + file.version
@@ -305,95 +536,17 @@ fun RustModStoreContent(
         }
     }
 
-    // Mod Lab: store index + persisted job ids for the selected backend/build/ABI.
-    LaunchedEffect(registryReload, labBackend.id, isHorizon) {
-        // Zeryth H10b: the Mod Lab compiles Starling-ABI native mods; not Horizon's.
-        if (isHorizon) return@LaunchedEffect
-        val backend = labBackend
-        val filesDir = context.filesDir
-        labIndex = withContext(Dispatchers.IO) {
-            runCatching {
-                RustContentStore.readCachedModLabIndex(filesDir, backend, labBuild, labAbi)
-            }.getOrNull()
-        }
-        labJobIds = withContext(Dispatchers.IO) {
-            runCatching {
-                RustContentStore.modLabJobs(context, backend.id, labBuild, labAbi)
-            }.getOrDefault(emptyMap())
-        }
-        val fetched = withContext(Dispatchers.IO) {
-            runCatching {
-                RustContentStore.fetchModLabIndex(filesDir, backend, labBuild, labAbi)
-            }
-        }
-        fetched.onSuccess { labIndex = it }
-        // On failure keep the cached/last index (statuses stay as they were;
-        // only with no index at all does the UI resolve Unknown).
-    }
-
-    fun labJobIdFor(file: RustContentStore.RegistryFile): String? =
-        labJobIds[file.sha256.lowercase()]
-
-    fun labStatusFor(
-        project: RustContentStore.RegistryProject,
-        file: RustContentStore.RegistryFile?
-    ): RustContentStore.ModLabStatus {
-        if (isHorizon) return RustContentStore.ModLabStatus.Unknown()
-        if (file == null) return RustContentStore.ModLabStatus.Unknown()
-        val jobId = labJobIdFor(file)
-        return RustContentStore.resolveModLabStatus(
-            index = labIndex,
-            projectId = project.id,
-            file = file,
-            abi = labAbi,
-            jobId = jobId,
-            jobState = jobId?.let { labJobs[it] }
-        )
-    }
-
-    fun requestLabBuild(file: RustContentStore.RegistryFile?) {
-        val target = file ?: return
-        val key = target.sha256.lowercase()
-        if (key in labRequesting || installingId != null) return
-        labRequesting = labRequesting + key
-        val backend = labBackend
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    RustContentStore.requestModLabBuild(
-                        context = context,
-                        backend = backend,
-                        build = labBuild,
-                        abi = labAbi,
-                        file = target
-                    )
-                }
-            }
-            labRequesting = labRequesting - key
-            result.onSuccess { jobId ->
-                labJobIds = labJobIds + (key to jobId)
-                labJobs = labJobs - jobId
-            }.onFailure { submitFailure(it) }
-        }
-    }
-
     val isVisible = true
-        val installed = remember(reloadCounter) {
-            RustContentStore.listInstalledMods(gameHome)
+        val installed = remember(reloadCounter, isHorizon) {
+            if (isHorizon) RustContentStore.listInstalledHorizonMods(engineHome)
+            else RustContentStore.listInstalledMods(gameHome)
         }
         val filteredProjects = remember(registry, searchQuery, kindFilter, embedded, isHorizon) {
             val all = registry?.projects ?: emptyList()
             val q = searchQuery.trim().lowercase()
             // Version-manager tab is store-only (mods). The in-game overlay
             // is multi-kind: mods, resource packs, shader packs.
-            // Zeryth H10b: Horizon shows only resource packs and shaders (no
-            // Starling mods / native Mod Lab) and notes why at the top.
-            val byKind = if (isHorizon) all.filter { p ->
-                when (kindFilter) {
-                    "shaders" -> p.kind == "shader" || p.kind == "shaderpack"
-                    else -> p.kind == "resourcepack"
-                }
-            } else all.filter { p ->
+            val byKind = all.filter { p ->
                 if (!embedded) {
                     p.kind == "mod" || p.kind == "native-mod"
                 } else when (kindFilter) {
@@ -454,7 +607,12 @@ fun RustModStoreContent(
                 var anyActive = false
                 for (jobId in labActiveJobIds) {
                     val polled = withContext(Dispatchers.IO) {
-                        runCatching { RustContentStore.pollModLabJob(backend, labBuild, jobId) }
+                        runCatching {
+                            RustContentStore.pollModLabJob(
+                                backend, labBuild, jobId,
+                                route = if (isHorizon) "h2" else "v2"
+                            )
+                        }
                     }
                     val state = polled.getOrNull()
                     if (state != null) {
@@ -467,7 +625,12 @@ fun RustModStoreContent(
                                 val refreshed = withContext(Dispatchers.IO) {
                                     runCatching {
                                         RustContentStore.fetchModLabIndex(
-                                            filesDir, backend, labBuild, labAbi
+                                            filesDir, backend, labBuild, labAbi,
+                                            indexUrl = if (isHorizon) {
+                                                RustContentStore.horizonModLabIndexUrl(labBuild)
+                                            } else {
+                                                RustContentStore.modLabIndexUrl(backend, labBuild)
+                                            }
                                         )
                                     }
                                 }
@@ -546,17 +709,21 @@ fun RustModStoreContent(
                             )
                         }
                         val importDir = File(
-                            gameHome,
+                            installHome,
                             when (kindFilter) {
                                 "packs" -> "resourcepacks"
                                 "shaders" -> "shaderpacks"
-                                else -> RustContentStore.MODS_DIR
+                                else -> if (isHorizon) {
+                                    RustContentStore.HORIZON_MODS_DIR
+                                } else {
+                                    RustContentStore.MODS_DIR
+                                }
                             }
                         )
                         val importExtensions = when (kindFilter) {
                             "packs" -> listOf("zip")
                             "shaders" -> listOf("zip", "sshader")
-                            else -> listOf("smod", "hmod", "jar")
+                            else -> listOf(if (isHorizon) "hmod" else "smod", "hmod", "jar")
                         }
                         val taskBuilder = rememberMultipleUriImportTaskBuilder(
                             id = "RustMods.Import.$kindFilter",
@@ -582,14 +749,11 @@ fun RustModStoreContent(
                                     expanded = kindMenuExpanded,
                                     onDismissRequest = { kindMenuExpanded = false }
                                 ) {
-                                    (if (isHorizon) listOf(
-                                        "packs" to R.string.rust_store_filter_packs,
-                                        "shaders" to R.string.rust_store_filter_shaders
-                                    ) else listOf(
+                                    listOf(
                                         "mods" to R.string.rust_store_filter_mods,
                                         "packs" to R.string.rust_store_filter_packs,
                                         "shaders" to R.string.rust_store_filter_shaders
-                                    )).forEach { (value, labelRes) ->
+                                    ).forEach { (value, labelRes) ->
                                         DropdownMenuItem(
                                             text = { Text(text = stringResource(labelRes)) },
                                             onClick = {
@@ -603,7 +767,11 @@ fun RustModStoreContent(
                             }
                         } else {
                         ImportMultipleFileButton(
-                            extension = if (kindFilter == "mods") "smod" else "zip",
+                            extension = when {
+                                kindFilter != "mods" -> "zip"
+                                isHorizon -> "hmod"
+                                else -> "smod"
+                            },
                             progressUris = { uris ->
                                 TaskSystem.submitTask(taskBuilder(uris))
                             }
@@ -613,7 +781,7 @@ fun RustModStoreContent(
                                 if (eventViewModel != null) {
                                     eventViewModel.sendEvent(
                                         EventViewModel.Event.OpenFileManager(
-                                            rootPath = gameHome.absolutePath,
+                                            rootPath = installHome.absolutePath,
                                             currentPath = importDir.absolutePath
                                         )
                                     )
@@ -622,7 +790,7 @@ fun RustModStoreContent(
                                     // launch the file manager directly.
                                     android.zeryth.launcher.filemanager.FileManagerLauncher.launch(
                                         context = context,
-                                        rootPath = gameHome.absolutePath,
+                                        rootPath = installHome.absolutePath,
                                         currentPath = importDir.absolutePath
                                     )
                                 }
@@ -729,8 +897,14 @@ fun RustModStoreContent(
                         if (!isModrinthMode) {
                         items(items = pageProjects, key = { "project_" + it.id }) { project ->
                             val fileName = project.latest?.url?.substringAfterLast('/') ?: ""
-                            val dest = RustContentStore.destForKind(gameHome, project.kind, fileName)
-                            val isInstalled = dest.isFile
+                            // Horizon native mods install as dirs and content mods as
+                            // .hmod files under engineHome; use the installed scan there.
+                            val isInstalled = if (isHorizon) {
+                                installed.any { it.id == project.id }
+                            } else {
+                                RustContentStore.destForKind(gameHome, project.kind, fileName)
+                                    .isFile
+                            }
                             val installedVersion = installed.firstOrNull { it.id == project.id }?.version
                             val updateAvailable = isInstalled && !installedVersion.isNullOrBlank() &&
                                 project.latest != null && installedVersion != project.latest.version
@@ -999,10 +1173,13 @@ fun RustModStoreContent(
                         )
                         project.versions.forEach { file ->
                             val revoked = registry?.let { RustContentStore.isRevoked(it, file) } ?: false
-                            val dest = RustContentStore.destForKind(
-                                gameHome, project.kind, file.url.substringAfterLast('/')
-                            )
-                            val versionInstalled = dest.isFile
+                            val versionInstalled = if (isHorizon) {
+                                installed.any { it.id == project.id }
+                            } else {
+                                RustContentStore.destForKind(
+                                    gameHome, project.kind, file.url.substringAfterLast('/')
+                                ).isFile
+                            }
                             FlowRow(
                                 modifier = Modifier.padding(vertical = 4.dp)
                             ) {
@@ -1123,6 +1300,34 @@ fun RustModStoreContent(
             )
         }
 
+        val pendingTrust = trustAction
+        if (pendingTrust != null) {
+            AlertDialog(
+                onDismissRequest = { trustAction = null },
+                title = {
+                    Text(text = stringResource(R.string.rust_mod_lab_horizon_trust_title))
+                },
+                text = {
+                    Text(text = stringResource(R.string.rust_mod_lab_horizon_trust_message))
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        RustContentStore.setHorizonNativeTrusted(context, true)
+                        val action = trustAction
+                        trustAction = null
+                        action?.invoke()
+                    }) {
+                        Text(text = stringResource(R.string.rust_mod_lab_horizon_trust_accept))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { trustAction = null }) {
+                        Text(text = stringResource(R.string.rust_mod_lab_horizon_trust_cancel))
+                    }
+                }
+            )
+        }
+
         modrinthDetail?.let { project ->
             AlertDialog(
                 onDismissRequest = { modrinthDetail = null },
@@ -1171,7 +1376,7 @@ fun RustModStoreContent(
                         } else {
                             modrinthVersions.forEach { file ->
                                 val dest = RustContentStore.destForKind(
-                                    gameHome, modrinthKind, file.fileName
+                                    installHome, modrinthKind, file.fileName
                                 )
                                 val versionInstalled = dest.isFile
                                 FlowRow(

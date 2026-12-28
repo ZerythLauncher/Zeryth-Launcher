@@ -36,6 +36,7 @@ import android.zeryth.launcher.game.recorder.RustRecorderHost
 import android.zeryth.launcher.game.engine.HorizonBridge
 import android.zeryth.launcher.game.engine.StarlingBridge
 import android.zeryth.launcher.game.rustengine.HorizonEngineLauncher
+import android.zeryth.launcher.game.rustengine.RustEngineLauncher
 import android.zeryth.launcher.ui.activities.RustCatalogOverlayActivity
 import android.zeryth.launcher.ui.activities.startEditorActivity
 import io.github.juanluci.starling.ZerythControlsOverlay
@@ -524,6 +525,9 @@ class HorizonActivity : NativeActivity() {
                     RustCatalogOverlayActivity.EXTRA_ENGINE_KIND,
                     RustCatalogOverlayActivity.ENGINE_KIND_HORIZON
                 )
+                intent?.getStringExtra(RustEngineLauncher.EXTRA_VERSION_DIR)
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { overlay.putExtra(RustEngineLauncher.EXTRA_VERSION_DIR, it) }
                 EngineBridgeHost.active.setZerythHubOpen(true)
                 startActivity(overlay)
                 Log.i("ZerythControls", "openCatalogFromBridge: started RustCatalogOverlayActivity (horizon)")
