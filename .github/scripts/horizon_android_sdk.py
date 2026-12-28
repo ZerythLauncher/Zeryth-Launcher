@@ -387,6 +387,7 @@ def cargo_ndk_build(root: Path, env: dict, abi: str, profile: str, packages: lis
         "check" if check else "build", BUILD_STD, "--profile", profile,
         "--no-default-features", "--features", "horizon-game/system-allocator",
         *(flag for package in packages for flag in ("-p", package)),
+        *(["--verbose"] if os.environ.get("HORIZON_SDK_VERBOSE") else []),
     ]
     done = run_stream(command, cwd=root, env=env)
     if done.returncode != 0:
@@ -818,15 +819,19 @@ def main() -> None:
     one.add_argument("commit")
     one = sub.add_parser("prepare")
     one.add_argument("root", type=Path)
-    for name in ("build", "mods"):
-        one = sub.add_parser(name)
-        one.add_argument("root", type=Path)
-        one.add_argument("out", type=Path)
-        if name == "mods":
-            one.add_argument("packages", type=Path, nargs="+")
-            one.add_argument("--check", action="store_true")
-        one.add_argument("--profile", default="fast")
-        one.add_argument("--abi", default=ABI)
+    one = sub.add_parser("build")
+    one.add_argument("root", type=Path)
+    one.add_argument("out", type=Path)
+    one.add_argument("--profile", default="fast")
+    one.add_argument("--abi", default=ABI)
+    # `mods OUT MOD.hmod...` runs from the checkout itself (mod-builds' base: cwd = the source root).
+    one = sub.add_parser("mods")
+    one.add_argument("out", type=Path)
+    one.add_argument("packages", type=Path, nargs="+")
+    one.add_argument("--root", type=Path, default=Path.cwd())
+    one.add_argument("--profile", default="fast")
+    one.add_argument("--abi", default=ABI)
+    one.add_argument("--check", action="store_true")
     args = parser.parse_args()
     if args.command == "stage":
         stage(args.root, args.commit)

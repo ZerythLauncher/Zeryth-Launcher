@@ -137,12 +137,31 @@ jobs:
       - name: Build libhorizon.so and its libraries for arm64-v8a (fast)
         env:
           HORIZON_GAME_BUILD_ID: f9633b47a8d4066fca9b6a19e5ae49fc0c54a391
+          HORIZON_SDK_VERBOSE: "1"
         run: |
           set -euo pipefail
           python3 -m py_compile .github/scripts/horizon_android_sdk.py
           rm -rf .github/scripts/__pycache__
           python3 .github/scripts/horizon_android_sdk.py build horizon-src horizon-build/arm64-v8a --profile fast --abi arm64-v8a
           sccache --show-stats || true
+
+      - name: Horizon build diagnostics (on failure)
+        if: failure()
+        run: |
+          set -uo pipefail
+          D="horizon-src/target/aarch64-linux-android/fast"
+          echo "=== profile root libs ==="
+          ls -la "$D"/*.so 2>/dev/null || true
+          echo "=== deps libstd ==="
+          ls -la "$D"/deps/libstd* "$D"/deps/libcore* 2>/dev/null || true
+          echo "=== deps libs (so) ==="
+          ls "$D"/deps/*.so 2>/dev/null | sort || true
+          echo "=== dylib dependency formats? ==="
+          for f in "$D"/deps/libhorizon_core-*.so "$D"/deps/libhorizon_mod_package-*.so "$D"/deps/libhorizon_guest_stack-*.so; do
+            [ -f "$f" ] || continue
+            echo "-- $f"
+            "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -d "$f" | grep -E "NEEDED|SONAME" || true
+          done
 
       # Unstripped libhorizon.so (same build as the shipped one) for offline
       # symbolication of native crash PCs with addr2line/llvm-symbolizer.
