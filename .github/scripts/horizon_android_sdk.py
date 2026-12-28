@@ -9,15 +9,17 @@
 `stage` runs Horizon's own staging pass (crates/horizon-stage: `#[point]` replacement slots on the game's
 functions, internals public, build data points.json/internals.json/loops.json/functions.json with the commit
 in their header) over a disposable checkout already carrying the Zeryth Android patch, keeping the
-unstaged copy in `<root>/.unstaged` (what a mixin build copies game functions out of).
+unstaged copy in `<root>/.unstaged` (what a mixin build copies game functions out of). It also keeps the host
+tools a mixin build needs in `<root>/target/horizon-tools/` (horizon-stage, horizon-android-patch,
+horizon-mixins).
 
 `prepare` rewrites the staged workspace for the multi-library build the way tools/prebuilt_game.py rewrites
-its staged copy for the desktop SDK: the mod API closure (horizon-mod-api, horizon-mod-points and their
-normal dependencies) becomes `rlib` and `dylib` so the game and every mod link the same API libraries
-dynamically; every one of them also links one small anchor dylib (`native-mods-build/_anchor`), so only that
-one dylib statically carries std (build-std builds std as an rlib) and no two dylibs of a link share a
-statically included crate. `native-mods-build/*` joins the workspace members and an empty placeholder keeps
-the glob matching a package.
+its staged copy for the desktop SDK: the mod API closure, a few engine crates (DYLIB_EXTRAS) and one small
+anchor dylib (`native-mods-build/_anchor`) become `rlib` and `dylib`, and `dylib_order` chains them so each
+dylib links every earlier one: only the anchor statically carries std (build-std builds std as an rlib) and no
+two dylibs of a link share a statically included crate. The entry cdylib (horizon-game) links every dylib of
+the chain. `native-mods-build/*` joins the workspace members and an empty placeholder keeps the glob matching
+a package.
 
 `build` compiles the Android engine for one ABI (cargo ndk, `-Zbuild-std=std,panic_unwind`,
 `-C prefer-dynamic`, `-Z has-thread-local=yes`, the shared `libhz_emutls.so`) and collects the entry library
@@ -39,7 +41,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tomllib
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -57,15 +61,18 @@ MODS_DIR = "native-mods-build"
 
 # The mod API closure's roots (`tools/prebuilt_game.py` API_ROOTS).
 API_ROOTS = ("horizon-mod-api", "horizon-mod-points")
-# Only the API closure becomes dylibs on Android: the entry library (horizon-game, a cdylib) and the whole
-# game stay one library (the engine's crates are statically inside it, so one copy of every static runs,
-# including the Android statics of horizon-client); the API closure's crates are linked dynamically from it
-# and by every mod. Making the game's own crates dylibs as well (as the desktop SDK does for its fixed
-# executable) runs into rustc's dylib dependency-format rule: a dylib root may not link two dylibs that
-# statically include the same crate ("cannot satisfy dependencies so `X` only shows up once").
-DYLIB_EXTRAS = frozenset()
+# The game's own crates that also become dylibs beside the API closure (mixin mods and their patch crates
+# link the game crates dynamically). With the API closure roots and the anchor they form the dylib set that
+# `prepare` chains in `dylib_order`: each dylib links every earlier one as a dependency, so a dylib root
+# never links two dylibs that statically include the same crate ("cannot satisfy dependencies so `X` only
+# shows up once").
+DYLIB_EXTRAS = frozenset(("horizon-client", "horizon-mod-package", "horizon-guest-stack", "horizon-theme",
+                          "horizon-mod-wasm", "horizon-mod-host"))
 # The entry library (the NativeActivity cdylib): never a dylib.
 ENTRY = "horizon-game"
+# The one small dylib every other dylib of the Android build links dynamically (always first in the chain).
+ANCHOR = "horizon-dylib-anchor"
+ANCHOR_DIR = "_anchor"
 
 # The NDK / entry flags, as Starling's packaging/android/build_apk.py:
 #   * every LOAD segment aligned for 16 KB pages (Android 15 devices),
@@ -81,8 +88,9 @@ BUILD_STD = "-Zbuild-std=std,panic_unwind"
 EMUTLS_SONAME = "libhz_emutls.so"
 # The dylibs of the engine (the API closure and the anchor): their SONAME is libhz_<crate>.so (and the
 # collector ships them under that name), so they never replace Starling's libmod_api.so & co in jniLibs.
-API_DYLIB_CRATES = ("mod_api", "mod_vocab", "horizon_mod_runtime", "horizon_core", "horizon_simd",
-                    "mod_points", "horizon_dylib_anchor")
+API_DYLIB_CRATES = ("mod_api", "mod_vocab", "mod_points", "horizon_core", "horizon_simd",
+                    "horizon_mod_runtime", "horizon_guest_stack", "horizon_mod_package", "horizon_client",
+                    "horizon_mod_wasm", "horizon_mod_host", "horizon_theme", "horizon_dylib_anchor")
 PREFER_DYNAMIC = "-C prefer-dynamic"
 
 # The mod's own crate name as a Rust library name (the API route's `crate_name`).
@@ -266,17 +274,109 @@ def cargo_env(root: Path, ndk: Path, abi: str, commit: str, extra=None) -> dict:
 
 # --- stage -----------------------------------------------------------------
 
+# The mixins tool pin (mixins_tool::REV): where horizon-mixins (the mod compiler's mixin patcher) comes from.
+MIXINS_REV = "4b21053b491513f3991272cca1898e39889de06c"
+MIXINS_URL = f"https://codeload.github.com/horizon-rust/horizon-mixins/tar.gz/{MIXINS_REV}"
+
+
+def host_cargo_env(target_dir: Path, bootstrap: bool = True) -> dict:
+    """Host (non-Android) cargo env: no Android RUSTFLAGS, sccache's RUSTC_WRAPPER kept when inherited."""
+    env = {**os.environ, "CARGO_TARGET_DIR": str(target_dir)}
+    if bootstrap:
+        env["RUSTC_BOOTSTRAP"] = "1"
+    env.pop("RUSTFLAGS", None)
+    env.pop("CARGO_ENCODED_RUSTFLAGS", None)
+    return env
+
+
+def download(url: str, into: Path) -> None:
+    """Fetch `url` into `into`, retrying 3 times with a 120 s timeout."""
+    last = None
+    for attempt in range(1, 4):
+        try:
+            print(f"stage: downloading {url} (attempt {attempt}/3)", flush=True)
+            with urllib.request.urlopen(url, timeout=120) as response, into.open("wb") as file:
+                shutil.copyfileobj(response, file)
+            return
+        except OSError as error:
+            last = error
+            print(f"stage: download failed: {error}", flush=True)
+    sys.exit(f"stage: could not download {url}: {last}")
+
+
+def safe_extract(archive: tarfile.TarFile, into: Path) -> None:
+    """Extract `archive` under `into`, refusing members whose name is absolute or climbs out."""
+    base = into.resolve()
+    into.mkdir(parents=True, exist_ok=True)
+    for member in archive.getmembers():
+        name = member.name
+        target = (into / name).resolve()
+        if name.startswith(("/", "\\")) or ".." in Path(name).parts or not target.is_relative_to(base):
+            sys.exit(f"stage: refusing unsafe tar member {name!r}")
+    try:
+        archive.extractall(into, filter="data")
+    except TypeError:  # Python < 3.12 has no extraction filters.
+        archive.extractall(into)
+
+
+def mixins_tool(root: Path, tools: Path, kept: Path) -> Path:
+    """`<root>/target/horizon-tools/horizon-mixins`: the pinned mixins tool (or HORIZON_MIXINS_TOOL)."""
+    dest = kept / "horizon-mixins"
+    if dest.is_file():
+        print(f"stage: {dest} already exists, skipping the mixins tool build", flush=True)
+        return dest
+    given = os.environ.get("HORIZON_MIXINS_TOOL")
+    if given and Path(given).is_file():
+        shutil.copy2(given, dest)
+        print(f"stage: copied horizon-mixins from {given}", flush=True)
+        return dest
+    archive = tools / "mixins-src.tar.gz"
+    extracted = tools / "mixins-src"
+    mixins_root = tools / "mixins-root"
+    mixins_build = tools / "mixins-build"
+    for leftover in (archive, extracted, mixins_root, mixins_build):
+        if leftover.is_dir():
+            shutil.rmtree(leftover)
+        elif leftover.exists():
+            leftover.unlink()
+    download(MIXINS_URL, archive)
+    with tarfile.open(archive, "r:gz") as tar:
+        safe_extract(tar, extracted)
+    tops = [entry for entry in extracted.iterdir() if entry.is_dir()]
+    if len(tops) != 1:
+        sys.exit(f"stage: expected one folder in the mixins archive, found {[t.name for t in tops]}")
+    top = tops[0]
+    cli = top / "crates" / "horizon-mixins-cli"
+    if not (cli / "Cargo.toml").is_file():
+        sys.exit("stage: the mixins source has no crates/horizon-mixins-cli")
+    print(f"stage: building horizon-mixins {MIXINS_REV[:10]} (host)", flush=True)
+    env = {**os.environ, "CARGO_TARGET_DIR": str(mixins_build)}
+    env.pop("RUSTFLAGS", None)
+    env.pop("CARGO_ENCODED_RUSTFLAGS", None)
+    run(["cargo", "install", "--locked", "--path", str(cli), "--root", str(mixins_root)], cwd=top, env=env)
+    built = mixins_root / "bin" / "horizon-mixins"
+    if not built.is_file():
+        sys.exit(f"stage: no horizon-mixins at {built}")
+    shutil.copy2(built, dest)
+    for leftover in (archive, extracted, mixins_root, mixins_build):
+        if leftover.is_dir():
+            shutil.rmtree(leftover, ignore_errors=True)
+        elif leftover.exists():
+            leftover.unlink()
+    print(f"stage: horizon-mixins built from {MIXINS_REV[:10]} in {dest}", flush=True)
+    return dest
+
+
 def stage(root: Path, commit: str) -> None:
     """Horizon's staging pass over the patched checkout, keeping the unstaged copy in `.unstaged`."""
     root = root.resolve()
     if (root / "functions.json").is_file():
         sys.exit(f"stage: {root} is already staged")
     tools = root / "target" / "host-tools"
-    host_env = {**os.environ, "RUSTC_BOOTSTRAP": "1"}
-    host_env.pop("RUSTFLAGS", None)
+    kept = root / "target" / "horizon-tools"
     print("stage: building horizon-stage (host)", flush=True)
     run(["cargo", "build", "--release", "-q", "-p", "horizon-stage", "--bin", "horizon-stage"],
-        cwd=root, env={**host_env, "CARGO_TARGET_DIR": str(tools)})
+        cwd=root, env=host_cargo_env(tools))
     tool = tools / "release" / "horizon-stage"
     if not tool.is_file():
         sys.exit(f"stage: no horizon-stage at {tool}")
@@ -295,12 +395,20 @@ def stage(root: Path, commit: str) -> None:
     for name in ("points.json", "internals.json", "loops.json", "functions.json"):
         if not (root / name).is_file():
             sys.exit(f"stage: horizon-stage wrote no {name}")
-    # The tool binary stays (a mixin build may run it again); its build folder goes.
-    kept = root / "target" / "horizon-stage"
-    shutil.copy2(tool, kept)
+    print("stage: building horizon-android-patch (host)", flush=True)
+    run(["cargo", "build", "--release", "-q", "-p", "horizon-android-patch", "--bin", "horizon-android-patch"],
+        cwd=root, env=host_cargo_env(tools))
+    patch_tool = tools / "release" / "horizon-android-patch"
+    if not patch_tool.is_file():
+        sys.exit(f"stage: no horizon-android-patch at {patch_tool}")
+    kept.mkdir(parents=True, exist_ok=True)
+    for name, built in (("horizon-stage", tool), ("horizon-android-patch", patch_tool)):
+        shutil.copy2(built, kept / name)
+        print(f"stage: kept {name} in {kept}", flush=True)
+    mixins_tool(root, tools, kept)
+    # The kept tool binaries stay (a mixin build may run them again); their build folder goes.
     shutil.rmtree(tools)
-    tools.mkdir(parents=True)
-    shutil.move(str(kept), str(tools / "horizon-stage"))
+    print(f"stage: tools in {kept}: " + ", ".join(sorted(p.name for p in kept.iterdir() if p.is_file())), flush=True)
     print(f"stage: staged source in {root} (.unstaged beside it)", flush=True)
 
 
@@ -330,16 +438,29 @@ def api_closure(meta: dict, roots=API_ROOTS) -> set[str]:
     return closure
 
 
+LIB_KINDS = frozenset(("lib", "rlib", "dylib", "cdylib", "staticlib"))
+
+
+def lib_target_or_none(package: dict) -> dict | None:
+    """The package's [lib] target (`kind` ["lib"], ["cdylib"], ["rlib", "dylib"], ...), if it has one."""
+    for target in package["targets"]:
+        kinds = target["kind"]
+        if kinds and all(kind in LIB_KINDS for kind in kinds):
+            return target
+    return None
+
+
 def dylib_manifests(meta: dict, root: Path) -> list[tuple[dict, Path, Path]]:
     """(package, manifest, crate root) of the crates that become Rust dylibs beside the entry library."""
     closure = api_closure(meta)
     found = {}
     for package in meta["packages"]:
-        if package["id"] not in closure and package["name"] not in DYLIB_EXTRAS:
+        if (package["id"] not in closure and package["name"] not in DYLIB_EXTRAS
+                and package["name"] != ANCHOR):
             continue
         if package["name"] == ENTRY:
             continue
-        lib = next((target for target in package["targets"] if target["kind"] == ["lib"]), None)
+        lib = lib_target_or_none(package)
         if lib is None:
             continue
         manifest = Path(package["manifest_path"]).resolve()
@@ -349,10 +470,21 @@ def dylib_manifests(meta: dict, root: Path) -> list[tuple[dict, Path, Path]]:
     return [found[manifest] for manifest in sorted(found)]
 
 
+def validate_toml(text: str, manifest: Path, root: Path) -> None:
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        try:
+            name = manifest.relative_to(root)
+        except ValueError:
+            name = manifest
+        sys.exit(f"prepare: edited {name} is not valid TOML: {error}")
+
+
 CRATE_TYPE = re.compile(r"^(\s*)crate-type\s*=\s*\[[^\]]*\]\s*$", re.M)
 
 
-def set_dylib_crate_type(manifest: Path, relative: Path) -> bool:
+def set_dylib_crate_type(manifest: Path, relative: Path, root: Path | None = None) -> bool:
     """`[lib] crate-type = ["rlib", "dylib"]` in `manifest`: whether it changed."""
     text = manifest.read_text(encoding="utf-8")
     data = tomllib.loads(text)
@@ -367,13 +499,54 @@ def set_dylib_crate_type(manifest: Path, relative: Path) -> bool:
         text = re.sub(r"(?m)^\[lib\]\s*$", '[lib]\ncrate-type = ["rlib", "dylib"]', text, count=1)
     else:
         text = text.rstrip("\n") + '\n\n[lib]\ncrate-type = ["rlib", "dylib"]\n'
+    validate_toml(text, manifest, root or manifest.parent)
     manifest.write_text(text, encoding="utf-8")
     print(f"prepare: {relative}: crate-type = [\"rlib\", \"dylib\"]", flush=True)
     return True
 
 
-ANCHOR = "horizon-dylib-anchor"
-ANCHOR_DIR = "_anchor"
+def lib_target(package: dict) -> dict:
+    target = lib_target_or_none(package)
+    if target is None:
+        sys.exit(f"prepare: package {package['name']} has no lib target")
+    return target
+
+
+def dylib_order(meta: dict, packages) -> list[str]:
+    """The dylib packages in a deterministic topological order (dependencies first), the anchor first.
+
+    Edges are the crates' normal dependencies inside the dylib set (Kahn's algorithm, ties by package name),
+    so every dylib can link every earlier one and no crate is statically carried by two dylibs of a link."""
+    ids = {package["name"]: package["id"] for package in meta["packages"]}
+    package_names = {package["id"]: package["name"] for package in meta["packages"]}
+    nodes = {node["id"]: node for node in meta["resolve"]["nodes"]}
+    names = sorted({package["name"] if isinstance(package, dict) else package for package in packages})
+    names = [name for name in names if name != ANCHOR]
+    remaining = {name: set() for name in names}
+    for name in names:
+        node = nodes.get(ids.get(name))
+        if node is None:
+            continue
+        for dependency in node["deps"]:
+            if not any(kind["kind"] is None for kind in dependency["dep_kinds"]):
+                continue
+            target = package_names.get(dependency["pkg"])
+            if target in remaining and target != name:
+                remaining[name].add(target)
+    order = []
+    while remaining:
+        ready = sorted(name for name, deps in remaining.items() if not deps)
+        if not ready:
+            raise ValueError(f"dylib dependency cycle among: {', '.join(sorted(remaining))}")
+        name = ready[0]
+        order.append(name)
+        del remaining[name]
+        for deps in remaining.values():
+            deps.discard(name)
+    return [ANCHOR, *order]
+
+
+ANCHOR_LIB = "horizon_dylib_anchor"
 
 
 def placeholder(root: Path) -> None:
@@ -402,35 +575,152 @@ def anchor(root: Path) -> Path:
     return folder
 
 
-def link_anchor(root: Path, manifest: Path, source: Path) -> bool:
-    """`manifest` depends on the anchor dylib and `source` uses it, so the crate is never a second leaf dylib."""
+def top_level_dependency_key(text: str, name: str) -> str | None:
+    """The `[dependencies]` key the manifest uses for package `name`, if any."""
+    data = tomllib.loads(text)
+    deps = data.get("dependencies") or {}
+    if not isinstance(deps, dict):
+        return None
+    for key, spec in deps.items():
+        package = spec.get("package", key) if isinstance(spec, dict) else key
+        if package == name:
+            return key
+    return None
+
+
+def dependency_extern(text: str, name: str, libname: str) -> str | None:
+    """Extern crate name a top-level dependency on package `name` gives (its key when renamed), if declared."""
+    data = tomllib.loads(text)
+    deps = data.get("dependencies") or {}
+    if not isinstance(deps, dict):
+        return None
+    for key, spec in deps.items():
+        if isinstance(spec, dict):
+            if spec.get("package", key) != name:
+                continue
+            return key.replace("-", "_") if "package" in spec else libname
+        if key == name:
+            return libname
+    return None
+
+
+def dependency_alias(data, name: str) -> str | None:
+    """Another dependency table's key for package `name` (Cargo refuses the same package under two names)."""
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if key in ("dependencies", "dev-dependencies", "build-dependencies") and isinstance(value, dict):
+                for dep_key, spec in value.items():
+                    if isinstance(spec, dict) and spec.get("package") == name and dep_key != name:
+                        return dep_key
+            found = dependency_alias(value, name)
+            if found is not None:
+                return found
+    return None
+
+
+def add_dependency(text: str, name: str, relative: str, alias: str | None = None) -> tuple[str, bool]:
+    """Add a dependency on package `name` to `[dependencies]` (under `alias` when Cargo needs it): (text, changed)."""
+    if top_level_dependency_key(text, name) is not None:
+        return text, False
+    if alias is None:
+        line = f'{name} = {{ path = "{relative}", default-features = false }}\n'
+    else:
+        line = f'{alias} = {{ package = "{name}", path = "{relative}", default-features = false }}\n'
+    header = re.search(r"(?m)^\[dependencies\][ \t]*$", text)
+    if header is None:
+        return text.rstrip("\n") + "\n\n[dependencies]\n" + line, True
+    end = header.end()
+    if end < len(text) and text[end] == "\n":
+        end += 1
+    else:
+        line = "\n" + line
+    return text[:end] + line + text[end:], True
+
+
+def add_extern_crate(text: str, libname: str) -> tuple[str, bool]:
+    """Append `extern crate <libname> as _;` with an idempotent marker: (text, changed)."""
+    line = f"extern crate {libname} as _;"
+    if line in text:
+        return text, False
+    addition = f"// Zeryth Android: links {libname}.\n{line}\n"
+    prefix = text.rstrip("\n")
+    return (prefix + "\n\n" + addition) if prefix else addition, True
+
+
+def link_package(root: Path, manifest: Path, source: Path, name: str, directory: Path, libname: str) -> bool:
+    """`manifest` depends on package `name` (dylib at `directory`) and `source` links it: whether either changed."""
     text = manifest.read_text(encoding="utf-8")
-    if f"{ANCHOR} =" not in text:
-        relative = os.path.relpath(root / MODS_DIR / ANCHOR_DIR, manifest.parent).replace("\\", "/")
-        line = f'{ANCHOR} = {{ path = "{relative}" }}\n'
-        if "\n[dependencies]\n" in text:
-            text = text.replace("\n[dependencies]\n", "\n[dependencies]\n" + line, 1)
-        else:
-            text = text.rstrip("\n") + "\n\n[dependencies]\n" + line
-        manifest.write_text(text, encoding="utf-8")
-    marker = "extern crate horizon_dylib_anchor as _;"
-    root_text = source.read_text(encoding="utf-8")
-    if marker not in root_text:
-        source.write_text(root_text.rstrip("\n") + f"\n\n// Zeryth Android: links the one anchor dylib.\n{marker}\n",
-                          encoding="utf-8")
-    return True
+    extern_name = dependency_extern(text, name, libname)
+    changed_manifest = False
+    if extern_name is None:
+        alias = dependency_alias(tomllib.loads(text), name)
+        relative = os.path.relpath(directory, manifest.parent).replace("\\", "/")
+        new_text, changed_manifest = add_dependency(text, name, relative, alias)
+        if changed_manifest:
+            validate_toml(new_text, manifest, root)
+            manifest.write_text(new_text, encoding="utf-8")
+            print(f"prepare: {manifest.relative_to(root)}: depends on {name}", flush=True)
+            extern_name = dependency_extern(new_text, name, libname)
+    if extern_name is None:
+        sys.exit(f"prepare: {manifest.relative_to(root)} declares no dependency on {name}")
+    source_text = source.read_text(encoding="utf-8")
+    new_source, changed_source = add_extern_crate(source_text, extern_name)
+    if changed_source:
+        source.write_text(new_source, encoding="utf-8")
+        print(f"prepare: {source.relative_to(root)}: links {extern_name}", flush=True)
+    return changed_manifest or changed_source
 
 
 def prepare(root: Path) -> None:
     root = root.resolve()
     meta = metadata(root)
     anchor(root)
-    changed = 0
-    for package, manifest, source in dylib_manifests(meta, root):
-        if set_dylib_crate_type(manifest, manifest.relative_to(root)):
-            changed += 1
-        link_anchor(root, manifest, source)
-    print(f"prepare: {changed} manifest(s) changed, {ANCHOR} linked by every dylib", flush=True)
+    manifests = dylib_manifests(meta, root)
+    packages = [package for package, _, _ in manifests]
+    by_name = {}
+    for package, manifest, source in manifests:
+        by_name[package["name"]] = (manifest, source, lib_target(package)["name"])
+    try:
+        order = dylib_order(meta, packages)
+    except ValueError as error:
+        sys.exit(f"prepare: {error}")
+    print("prepare: dylib order: " + " -> ".join(order), flush=True)
+    changed = set()
+    for package, manifest, source in manifests:
+        if set_dylib_crate_type(manifest, manifest.relative_to(root), root):
+            changed.add(manifest)
+    # Chain: every dylib depends on and links each earlier dylib of the order (the anchor is always first).
+    for index, name in enumerate(order):
+        if name == ANCHOR:
+            continue
+        if name not in by_name:
+            sys.exit(f"prepare: dylib package {name} has no lib manifest")
+        manifest, source, _libname = by_name[name]
+        for prev in order[:index]:
+            if prev == ANCHOR:
+                prev_dir, prev_lib = root / MODS_DIR / ANCHOR_DIR, ANCHOR_LIB
+            else:
+                if prev not in by_name:
+                    sys.exit(f"prepare: dylib package {prev} has no lib manifest")
+                prev_dir, prev_lib = by_name[prev][0].parent, by_name[prev][2]
+            if link_package(root, manifest, source, prev, prev_dir, prev_lib):
+                changed.add(manifest)
+    # The entry cdylib links every dylib of the order too (horizon-game is not one of them).
+    entry = next((package for package in meta["packages"] if package["name"] == ENTRY), None)
+    if entry is None:
+        sys.exit(f"prepare: the workspace has no {ENTRY} package")
+    entry_manifest = Path(entry["manifest_path"]).resolve()
+    entry_source = Path(lib_target(entry)["src_path"]).resolve()
+    for name in order:
+        if name == ANCHOR:
+            directory, libname = root / MODS_DIR / ANCHOR_DIR, ANCHOR_LIB
+        else:
+            if name not in by_name:
+                sys.exit(f"prepare: dylib package {name} has no lib manifest")
+            directory, libname = by_name[name][0].parent, by_name[name][2]
+        if link_package(root, entry_manifest, entry_source, name, directory, libname):
+            changed.add(entry_manifest)
+    print(f"prepare: {len(changed)} manifest(s) rewritten, {len(order)} dylib(s) chained from {ANCHOR}", flush=True)
     workspace = root / "Cargo.toml"
     text = workspace.read_text(encoding="utf-8")
     if f'"{MODS_DIR}/*"' not in text:

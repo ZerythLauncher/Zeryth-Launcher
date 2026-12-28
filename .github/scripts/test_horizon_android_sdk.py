@@ -236,6 +236,122 @@ class PrepareManifest(unittest.TestCase):
             self.assertNotIn("cdylib", own.read_text())
 
 
+def fake_meta(edges):
+    """Minimal cargo metadata: edges name -> [dependency name or (name, dep_kind)]."""
+    names = set(edges)
+    for deps in edges.values():
+        for dep in deps:
+            names.add(dep[0] if isinstance(dep, tuple) else dep)
+    packages = [{"id": f"path+file:///w/{name}", "name": name,
+                 "manifest_path": f"/w/{name}/Cargo.toml",
+                 "targets": [{"kind": ["lib"], "name": name.replace("-", "_"),
+                              "src_path": f"/w/{name}/src/lib.rs"}]}
+                for name in sorted(names)]
+    ids = {package["name"]: package["id"] for package in packages}
+    nodes = []
+    for name in sorted(names):
+        deps = edges.get(name, [])
+        nodes.append({"id": ids[name], "deps": [
+            {"pkg": ids[dep[0] if isinstance(dep, tuple) else dep],
+             "dep_kinds": [{"kind": dep[1] if isinstance(dep, tuple) else None}]}
+            for dep in deps]})
+    return {"packages": packages, "resolve": {"nodes": nodes}}
+
+
+class DylibOrder(unittest.TestCase):
+    def test_diamond_with_anchor_first(self):
+        meta = fake_meta({
+            "horizon-client": ["horizon-mod-host", "horizon-mod-package"],
+            "horizon-mod-host": ["horizon-mod-api"],
+            "horizon-mod-package": ["horizon-mod-api"],
+            "horizon-mod-api": [],
+        })
+        order = sdk.dylib_order(meta, meta["packages"])
+        self.assertEqual(order, [sdk.ANCHOR, "horizon-mod-api", "horizon-mod-host",
+                                 "horizon-mod-package", "horizon-client"])
+        # The anchor stays first even when it is one of the packages.
+        with_anchor = [*meta["packages"], {"name": sdk.ANCHOR, "id": "anchor-id"}]
+        self.assertEqual(sdk.dylib_order(meta, with_anchor), order)
+
+    def test_non_normal_dependencies_are_ignored(self):
+        meta = fake_meta({
+            "a": [("b", "dev"), ("c", "build")],
+            "b": [],
+            "c": [],
+        })
+        order = sdk.dylib_order(meta, meta["packages"])
+        self.assertEqual(order, [sdk.ANCHOR, "a", "b", "c"])
+
+    def test_cycle_raises(self):
+        meta = fake_meta({"a": ["b"], "b": ["c"], "c": ["a"]})
+        with self.assertRaises(ValueError) as caught:
+            sdk.dylib_order(meta, meta["packages"])
+        self.assertIn("cycle", str(caught.exception))
+        for name in ("a", "b", "c"):
+            self.assertIn(name, str(caught.exception))
+
+
+class DylibChain(unittest.TestCase):
+    def test_add_dependency_is_idempotent(self):
+        text = '[package]\nname = "a"\n\n[dependencies]\nserde = "1"\n'
+        new, changed = sdk.add_dependency(text, "horizon-mod-api", "../../horizon-mod-api")
+        self.assertTrue(changed)
+        self.assertIn('horizon-mod-api = { path = "../../horizon-mod-api", default-features = false }\nserde = "1"',
+                      new)
+        again, changed = sdk.add_dependency(new, "horizon-mod-api", "../../horizon-mod-api")
+        self.assertFalse(changed)
+        self.assertEqual(again, new)
+        renamed = text + 'api = { package = "horizon-mod-api", path = "x" }\n'
+        self.assertFalse(sdk.add_dependency(renamed, "horizon-mod-api", "y")[1])
+        dotted = text + "horizon-mod-api.workspace = true\n"
+        self.assertFalse(sdk.add_dependency(dotted, "horizon-mod-api", "y")[1])
+        bare, changed = sdk.add_dependency('[package]\nname = "b"\n', "horizon-dylib-anchor", "x")
+        self.assertTrue(changed)
+        self.assertTrue(bare.endswith('[dependencies]\nhorizon-dylib-anchor = { path = "x", default-features = false }\n'))
+
+    def test_add_extern_crate_is_idempotent(self):
+        new, changed = sdk.add_extern_crate("pub fn x() {}\n", "horizon_mod_api")
+        self.assertTrue(changed)
+        self.assertTrue(new.endswith("// Zeryth Android: links horizon_mod_api.\n"
+                                     "extern crate horizon_mod_api as _;\n"))
+        again, changed = sdk.add_extern_crate(new, "horizon_mod_api")
+        self.assertFalse(changed)
+        self.assertEqual(again, new)
+        empty, changed = sdk.add_extern_crate("", "a")
+        self.assertTrue(changed)
+        self.assertEqual(empty, "// Zeryth Android: links a.\nextern crate a as _;\n")
+
+    def test_link_package_edits_and_keeps_toml_valid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            manifest = root / "crates/a/Cargo.toml"
+            source = root / "crates/a/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            manifest.write_text('[package]\nname = "a"\n\n[dependencies]\n')
+            source.write_text("pub fn a() {}\n")
+            prev = root / "crates/b"
+            self.assertTrue(sdk.link_package(root, manifest, source, "b", prev, "b_lib"))
+            self.assertIn('b = { path = "../b", default-features = false }', manifest.read_text())
+            self.assertIn("extern crate b_lib as _;", source.read_text())
+            self.assertFalse(sdk.link_package(root, manifest, source, "b", prev, "b_lib"))
+
+    def test_aliased_package_reuses_the_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            manifest = root / "crates/client/Cargo.toml"
+            source = root / "crates/client/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            manifest.write_text('[package]\nname = "client"\n\n[dependencies]\n\n[dev-dependencies]\n'
+                                'mod_platform = { package = "horizon-mod-api", path = "../horizon-mod-api" }\n')
+            source.write_text("pub fn x() {}\n")
+            directory = root / "crates/horizon-mod-api"
+            self.assertTrue(sdk.link_package(root, manifest, source, "horizon-mod-api", directory, "mod_api"))
+            self.assertIn('mod_platform = { package = "horizon-mod-api", path = "../horizon-mod-api", '
+                          'default-features = false }', manifest.read_text())
+            self.assertIn("extern crate mod_platform as _;", source.read_text())
+            self.assertFalse(sdk.link_package(root, manifest, source, "horizon-mod-api", directory, "mod_api"))
+
+
 class EntrySource(unittest.TestCase):
     def test_template_markers(self):
         with tempfile.TemporaryDirectory() as tmp:
