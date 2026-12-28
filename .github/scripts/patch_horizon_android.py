@@ -9152,4 +9152,483 @@ replace_once(
     "da4a23ffdc2e9251e3c2f374ea9ed7b8029a4f6c",
 )
 
+# --- 27. Zeryth H22: host-side mixin patch generator ------------------------
+# The Android compiler cannot rebuild the game for a mod's `[[native.mixin]]` rows, so
+# `horizon-android-patch` (a workspace binary built by the mod-builds base and run by
+# horizon_android_sdk.py's `mods` command) copies each targeted function out of the pinned
+# source with horizon-mod-api-gen's patch generator and writes the patch crates under
+# `<out>/patch/<crate>` with the workspace crate dependencies the generated text names.
+# Only `[[native.mixin]]` and `[[native.module]]` rows are supported so far; the binary
+# refuses state, bridge, loop and internals rows by name.
+root_cargo = ROOT / "Cargo.toml"
+replace_once(
+    root_cargo,
+    "members = [\n",
+    "members = [\n"
+    '    "crates/horizon-android-patch",\n',
+    '"crates/horizon-android-patch"',
+)
+
+HORIZON_ANDROID_PATCH_CARGO = r'''[package]
+name = "horizon-android-patch"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+horizon-mod-api-gen = { path = "../horizon-mod-api-gen" }
+horizon-mod-package = { path = "../horizon-mod-package" }
+proc-macro2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.1"
+'''
+
+HORIZON_ANDROID_PATCH_MAIN = r'''//! Host-side patch crate generator for Android Horizon mixin mods.
+//!
+//! Reads the unpacked mod packages (`--mod`), the game build's function index (`--game`) and the
+//! matching unstaged game source (`--source`), asks `horizon_mod_api_gen::patch::generate` for the
+//! patch crates of every `[[native.mixin]]` target and writes them under `<out>/patch`.
+
+use horizon_mod_api_gen as api_gen;
+use horizon_mod_package::manifest::{Manifest, Rules, mixin::Kind};
+use serde_json::json;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// The patch crates' name (a lower game crate's is `<name>_<crate>`), as `patch.rs` uses it.
+const CRATE: &str = "horizon_patched";
+
+struct Args {
+    game: PathBuf,
+    source: PathBuf,
+    commit: String,
+    out: PathBuf,
+    mods: Vec<PathBuf>,
+}
+
+struct Mod {
+    dir: PathBuf,
+    manifest: Manifest,
+}
+
+enum Failure {
+    /// I/O or environment failure: exit 1.
+    Io(String),
+    /// A named refusal of the mods or the game build: exit 2.
+    Refused(String),
+}
+
+fn next_value(it: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
+    it.next()
+        .ok_or_else(|| format!("{flag} requires a value"))
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut game = None;
+    let mut source = None;
+    let mut commit = None;
+    let mut out = None;
+    let mut mods = Vec::new();
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--game" => game = Some(PathBuf::from(next_value(&mut it, "--game")?)),
+            "--source" => source = Some(PathBuf::from(next_value(&mut it, "--source")?)),
+            "--commit" => commit = Some(next_value(&mut it, "--commit")?),
+            "--out" => out = Some(PathBuf::from(next_value(&mut it, "--out")?)),
+            "--mod" => mods.push(PathBuf::from(next_value(&mut it, "--mod")?)),
+            other => return Err(format!("unknown argument `{other}`")),
+        }
+    }
+    Ok(Args {
+        game: game.ok_or("missing --game")?,
+        source: source.ok_or("missing --source")?,
+        commit: commit.ok_or("missing --commit")?,
+        out: out.ok_or("missing --out")?,
+        mods,
+    })
+}
+
+fn print_error(message: &str) {
+    println!("{}", json!({ "error": message }));
+}
+
+fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(args) => args,
+        Err(error) => {
+            print_error(&error);
+            return ExitCode::from(2);
+        }
+    };
+    match run(&args) {
+        Ok(result) => {
+            println!("{result}");
+            ExitCode::SUCCESS
+        }
+        Err(Failure::Refused(message)) => {
+            print_error(&message);
+            ExitCode::from(2)
+        }
+        Err(Failure::Io(message)) => {
+            print_error(&message);
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run(args: &Args) -> Result<serde_json::Value, Failure> {
+    let mut mods = Vec::new();
+    for dir in &args.mods {
+        let path = dir.join(horizon_mod_package::manifest::MANIFEST);
+        let text = fs::read_to_string(&path)
+            .map_err(|e| Failure::Io(format!("{}: {e}", path.display())))?;
+        let manifest = Manifest::parse_with(&text, Rules::Current)
+            .map_err(Failure::Refused)?;
+        check_supported(&manifest)?;
+        mods.push(Mod {
+            dir: dir.clone(),
+            manifest,
+        });
+    }
+    let index = function_index(&args.game, &args.commit)?;
+    check_overwrite_fingerprints(&mods, &index)?;
+    let mut extras = extras(&mods)?;
+
+    let mut requests: Vec<(String, String, String)> = Vec::new();
+    let mut targets: Vec<String> = Vec::new();
+    for m in &mods {
+        let Some(native) = &m.manifest.native else {
+            continue;
+        };
+        for row in &native.mixin {
+            requests.push((
+                m.manifest.id.clone(),
+                row.id.clone(),
+                row.target.clone(),
+            ));
+            targets.push(row.target.clone());
+        }
+    }
+    extras.loops = Vec::new();
+
+    let generated = api_gen::patch::generate(&args.source, CRATE, &targets, &extras, &index)
+        .map_err(|refused| {
+            Failure::Refused(
+                refused
+                    .iter()
+                    .map(|r| target_refusal(r, &requests))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        })?;
+
+    let patch_dir = args.out.join("patch");
+    clear_output_dir(&patch_dir)?;
+    fs::create_dir_all(&patch_dir)
+        .map_err(|e| Failure::Io(format!("{}: {e}", patch_dir.display())))?;
+    let workspace = workspace_libs(&args.source)?;
+    let mut crates = Vec::new();
+    for (name, lib) in &generated.libs {
+        let dir = patch_dir.join(name);
+        fs::create_dir_all(dir.join("src"))
+            .map_err(|e| Failure::Io(format!("{}: {e}", dir.display())))?;
+        let manifest = format!(
+            "[package]\nname = \"horizon-android-patch-{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[lib]\nname = \"{name}\"\npath = \"src/lib.rs\"\ncrate-type = [\"rlib\"]\n"
+        );
+        fs::write(dir.join("Cargo.toml"), manifest)
+            .map_err(|e| Failure::Io(format!("{}: {e}", dir.join("Cargo.toml").display())))?;
+        fs::write(dir.join("src").join("lib.rs"), lib)
+            .map_err(|e| Failure::Io(format!("{}: {e}", dir.join("src/lib.rs").display())))?;
+        let deps: Vec<serde_json::Value> = workspace
+            .iter()
+            .filter(|l| l.lib != *name && lib.contains(&format!("{}::", l.lib)))
+            .map(|l| {
+                json!({
+                    "lib": l.lib,
+                    "package": l.package,
+                    "path": l.path,
+                })
+            })
+            .collect();
+        crates.push(json!({
+            "name": name,
+            "package": format!("horizon-android-patch-{name}"),
+            "dir": dir.display().to_string(),
+            "deps": deps,
+        }));
+    }
+
+    let installs: Vec<String> = generated
+        .patched
+        .iter()
+        .filter_map(|p| {
+            let mut owners = requests
+                .iter()
+                .filter(|(_, _, target)| target == &p.target)
+                .map(|(id, _, _)| id.as_str())
+                .collect::<Vec<_>>();
+            owners.sort_unstable();
+            owners.dedup();
+            Some(install_expression(&p.target, &owners, p.install.as_ref()?))
+        })
+        .collect();
+    let mod_ids: Vec<&str> = mods.iter().map(|m| m.manifest.id.as_str()).collect();
+
+    Ok(json!({
+        "dir": patch_dir.display().to_string(),
+        "crates": crates,
+        "installs": installs,
+        "mods": mod_ids,
+    }))
+}
+
+fn check_supported(manifest: &Manifest) -> Result<(), Failure> {
+    let id = &manifest.id;
+    if !manifest.internals.is_empty() {
+        return Err(Failure::Refused(format!(
+            "E_MIXIN_UNSUPPORTED: {id}: internals rows are not supported by this compiler yet"
+        )));
+    }
+    let Some(native) = &manifest.native else {
+        return Ok(());
+    };
+    if !native.state.is_empty() {
+        return Err(Failure::Refused(format!(
+            "E_MIXIN_STATE_LAYOUT: {id}: state rows are not supported by this compiler yet"
+        )));
+    }
+    if !native.bridge.is_empty() {
+        return Err(Failure::Refused(format!(
+            "E_MIXIN_UNSUPPORTED: {id}: bridge rows are not supported by this compiler yet"
+        )));
+    }
+    if !native.r#loop.is_empty() {
+        return Err(Failure::Refused(format!(
+            "E_MIXIN_UNSUPPORTED: {id}: loop rows are not supported by this compiler yet"
+        )));
+    }
+    Ok(())
+}
+
+/// The game build's function index (`functions.json`), from its SDK at `game`: where each function
+/// a row may target is in the source, and whether it can be copied.
+fn function_index(game: &Path, commit: &str) -> Result<api_gen::functions::FunctionIndex, Failure> {
+    use api_gen::functions::{FILE, FunctionIndex};
+    let path = game.join(FILE);
+    let text = fs::read_to_string(&path).map_err(|e| {
+        Failure::Refused(format!(
+            "E_MIXIN_INDEX: {}: {e}: the game build's SDK has no function index, so no function can be copied; fetch the SDK again",
+            path.display()
+        ))
+    })?;
+    let (build, index): (_, FunctionIndex) =
+        horizon_mod_package::build_data::read(FILE, &text)
+            .map_err(|e| Failure::Refused(format!("E_MIXIN_INDEX: {e}")))?;
+    if build.commit != commit {
+        return Err(Failure::Refused(format!(
+            "E_MIXIN_INDEX: {FILE} describes game build {}, not {commit}; fetch the SDK again",
+            build.commit
+        )));
+    }
+    index
+        .checked()
+        .map_err(|e| Failure::Refused(format!("E_MIXIN_INDEX: {e}")))
+}
+
+/// Refuses any `OVERWRITE` mixin row whose target function fingerprint is missing or does not
+/// match the current function span's SHA-256 in `index`, printing the current fingerprint so the
+/// mod author can re-verify the overwritten body after a game update.
+fn check_overwrite_fingerprints(
+    mods: &[Mod],
+    index: &api_gen::functions::FunctionIndex,
+) -> Result<(), Failure> {
+    let mut refusals = Vec::new();
+    for m in mods {
+        let Some(native) = &m.manifest.native else {
+            continue;
+        };
+        for mixin in &native.mixin {
+            if mixin.kind != Kind::Overwrite {
+                continue;
+            }
+            let key = api_gen::functions::key(&mixin.target);
+            let Some(function) = index.functions.get(&key) else {
+                continue;
+            };
+            let owner = format!("{}:{}", m.manifest.id, mixin.id);
+            match mixin.fingerprint.as_deref() {
+                Some(pinned) if pinned == function.sha256 => {}
+                Some(pinned) => refusals.push(format!(
+                    "E_MIXIN_OVERWRITE_FINGERPRINT: {owner}: {}: pinned fingerprint `{pinned}` does not match current `{}`",
+                    mixin.target, function.sha256
+                )),
+                None => refusals.push(format!(
+                    "E_MIXIN_OVERWRITE_FINGERPRINT: {owner}: {}: OVERWRITE mixin must pin fingerprint = \"{}\"",
+                    mixin.target, function.sha256
+                )),
+            }
+        }
+    }
+    if refusals.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Refused(refusals.join("\n")))
+    }
+}
+
+/// The support modules and the identifiers the rows' helpers name, as `patch.rs`'s `extras` builds.
+fn extras(mods: &[Mod]) -> Result<api_gen::patch::Extras, Failure> {
+    let mut extras = api_gen::patch::Extras::default();
+    for m in mods {
+        let Some(native) = &m.manifest.native else {
+            continue;
+        };
+        for row in &native.mixin {
+            let mut texts =
+                vec![fs::read_to_string(m.dir.join(&row.helper)).unwrap_or_default()];
+            fn strings(value: &toml::Value, out: &mut Vec<String>) {
+                match value {
+                    toml::Value::String(text) => out.push(text.replace('$', " ")),
+                    toml::Value::Array(items) => items.iter().for_each(|v| strings(v, out)),
+                    toml::Value::Table(table) => table.values().for_each(|v| strings(v, out)),
+                    _ => {}
+                }
+            }
+            for value in row.options.values() {
+                strings(value, &mut texts);
+            }
+            for text in texts {
+                if let Ok(tokens) = text.parse::<proc_macro2::TokenStream>() {
+                    api_gen::patch::idents_in(&tokens, &mut extras.idents);
+                }
+            }
+        }
+    }
+    for m in mods {
+        let Some(native) = &m.manifest.native else {
+            continue;
+        };
+        let id = &m.manifest.id;
+        for module in &native.module {
+            let path = m.dir.join(&module.source);
+            let text = fs::read_to_string(&path)
+                .map_err(|e| Failure::Io(format!("{}: {e}", path.display())))?;
+            extras.modules.push(api_gen::patch::SupportModule {
+                id: format!("{id}:{}", module.id),
+                file: module.file.clone(),
+                name: module.name.clone(),
+                text,
+                public: module.visibility.as_deref() == Some("pub"),
+            });
+        }
+    }
+    Ok(extras)
+}
+
+/// Preserve every requester at the launcher boundary; the generator only knows targets.
+fn target_refusal(
+    refused: &api_gen::patch::Refusal,
+    requests: &[(String, String, String)],
+) -> String {
+    let owners = requests
+        .iter()
+        .filter(|(_, _, target)| target == &refused.target)
+        .map(|(id, row, _)| format!("{id}:{row}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if owners.is_empty() {
+        return refused.to_string();
+    }
+    format!(
+        "{}: {owners}: {}: {}",
+        refused.code, refused.target, refused.why
+    )
+}
+
+fn install_expression(target: &str, mods: &[&str], install: &str) -> String {
+    format!("({target:?}, &{mods:?}, {install})")
+}
+
+/// Removes what a previous run staged at `path`; a symlink is removed as the link itself.
+fn clear_output_dir(path: &Path) -> Result<(), Failure> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(Failure::Io(format!("{}: {e}", path.display()))),
+    };
+    let result = if meta.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
+    result.map_err(|e| Failure::Io(format!("{}: {e}", path.display())))
+}
+
+struct WorkspaceLib {
+    lib: String,
+    package: String,
+    path: String,
+}
+
+/// Every workspace crate under `<root>/crates/*/Cargo.toml`, with its package and library name.
+fn workspace_libs(root: &Path) -> Result<Vec<WorkspaceLib>, Failure> {
+    let crates_dir = root.join("crates");
+    let entries = fs::read_dir(&crates_dir)
+        .map_err(|e| Failure::Io(format!("{}: {e}", crates_dir.display())))?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| Failure::Io(format!("{}: {e}", crates_dir.display())))?;
+        if entry.path().join("Cargo.toml").is_file() {
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    names.sort();
+    let mut libs = Vec::new();
+    for name in names {
+        let manifest_path = crates_dir.join(&name).join("Cargo.toml");
+        let text = fs::read_to_string(&manifest_path)
+            .map_err(|e| Failure::Io(format!("{}: {e}", manifest_path.display())))?;
+        let table: toml::Table = toml::from_str(&text)
+            .map_err(|e| Failure::Io(format!("{}: {e}", manifest_path.display())))?;
+        let Some(package) = table
+            .get("package")
+            .and_then(|value| value.as_table())
+            .and_then(|table| table.get("name"))
+            .and_then(|value| value.as_str())
+        else {
+            continue;
+        };
+        let lib = table
+            .get("lib")
+            .and_then(|value| value.as_table())
+            .and_then(|table| table.get("name"))
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| package.replace('-', "_"));
+        libs.push(WorkspaceLib {
+            lib,
+            package: package.to_owned(),
+            path: format!("crates/{name}"),
+        });
+    }
+    Ok(libs)
+}
+'''
+
+horizon_android_patch_dir = CRATES / "horizon-android-patch"
+for rel, content in (
+    ("Cargo.toml", HORIZON_ANDROID_PATCH_CARGO),
+    ("src/main.rs", HORIZON_ANDROID_PATCH_MAIN),
+):
+    path = horizon_android_patch_dir / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file() and path.read_text(encoding="utf-8") == content:
+        print(f"patch: {path.relative_to(ROOT)}: already present")
+    else:
+        path.write_text(content, encoding="utf-8")
+        print(f"patch: {path.relative_to(ROOT)}: written")
+
 print("patch: done")
