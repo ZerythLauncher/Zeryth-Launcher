@@ -756,6 +756,52 @@ pub fn zeryth_open_hub(source: &str) {
     }
 }
 
+/// Zeryth H17: on-screen keyboard edits forwarded by the launcher's hidden
+/// editor on Android (winit's Android backend never emits WindowEvent::Ime).
+pub enum ZerythImeOp {
+    Text(String),
+    Backspace,
+    Enter,
+}
+
+static ZERYTH_IME_OPS: std::sync::Mutex<Vec<ZerythImeOp>> =
+    std::sync::Mutex::new(Vec::new());
+
+pub fn zeryth_push_ime_op(op: ZerythImeOp) {
+    if let Ok(mut queue) = ZERYTH_IME_OPS.lock() {
+        if queue.len() < 256 {
+            queue.push(op);
+        }
+    }
+}
+
+pub fn zeryth_take_ime_ops() -> Vec<ZerythImeOp> {
+    ZERYTH_IME_OPS
+        .lock()
+        .map(|mut queue| std::mem::take(&mut *queue))
+        .unwrap_or_default()
+}
+
+/// The JNI hand-off registered by horizon-game's android_main: calls
+/// HorizonActivity.setImeFieldOpen(bool) so the hidden editor focuses and
+/// the keyboard appears only while a text field has focus.
+static ZERYTH_IME_FIELD_OPENER: std::sync::Mutex<Option<fn(bool)>> =
+    std::sync::Mutex::new(None);
+
+pub fn zeryth_set_ime_field_opener(opener: fn(bool)) {
+    if let Ok(mut slot) = ZERYTH_IME_FIELD_OPENER.lock() {
+        *slot = Some(opener);
+    }
+}
+
+pub fn zeryth_request_ime_field(open: bool) {
+    let opener = ZERYTH_IME_FIELD_OPENER.lock().ok().and_then(|slot| *slot);
+    match opener {
+        Some(opener) => opener(open),
+        None => bootlog(&format!("ime field request open={open} err no opener")),
+    }
+}
+
 /// Tokens read from horizon-args.txt; entry::prepare feeds them to the
 /// patched LaunchArguments parser on Android.
 #[cfg(target_os = "android")]
@@ -1465,6 +1511,52 @@ fn open_hub_jni(source: &str) {
     }
 }
 
+/// Zeryth H17: tell HorizonActivity.setImeFieldOpen(bool) whether an engine
+/// text field has focus, so the launcher's hidden editor focuses and raises
+/// the on-screen keyboard only then. Mirrors open_hub_jni.
+#[allow(unsafe_code)]
+fn ime_field_jni(open: bool) {
+    use std::sync::atomic::Ordering;
+    let vm_ptr = ZERYTH_VM.load(Ordering::Acquire) as *mut jni::sys::JavaVM;
+    let activity_ptr = ZERYTH_ACTIVITY.load(Ordering::Acquire) as jni::sys::jobject;
+    let outcome: Result<(), String> = if vm_ptr.is_null() || activity_ptr.is_null() {
+        Err("null vm/activity".to_owned())
+    } else {
+        // SAFETY: vm_ptr and activity_ptr were taken from the live AndroidApp
+        // in android_main(app) below (its JavaVM and the NativeActivity);
+        // the activity stays alive while the game runs. The JavaVM wrapper
+        // borrows the VM for this call only, the thread guard detaches on
+        // drop, and setImeFieldOpen posts to the UI thread.
+        unsafe {
+            match jni::JavaVM::from_raw(vm_ptr) {
+                Ok(vm) => match vm.attach_current_thread() {
+                    Ok(mut env) => {
+                        let activity = jni::objects::JObject::from_raw(activity_ptr);
+                        match env.call_method(
+                            &activity,
+                            "setImeFieldOpen",
+                            "(Z)V",
+                            &[jni::objects::JValue::Bool(u8::from(open))],
+                        ) {
+                            Ok(_) => Ok(()),
+                            Err(error) => {
+                                let _ = env.exception_clear();
+                                Err(error.to_string())
+                            }
+                        }
+                    }
+                    Err(error) => Err(error.to_string()),
+                },
+                Err(error) => Err(error.to_string()),
+            }
+        }
+    };
+    match outcome {
+        Ok(()) => bootlog(&format!("ime field jni open={open} ok")),
+        Err(error) => bootlog(&format!("ime field jni open={open} err {error}")),
+    }
+}
+
 /// Zeryth H12: bind HorizonActivity's JNI natives explicitly. NativeActivity's
 /// glue dlopens libhorizon.so itself (JNI_OnLoad never runs there and the
 /// handle is not registered on the app classloader), so ART's name-based
@@ -1493,7 +1585,7 @@ fn register_natives_jni() {
                     let activity = jni::objects::JObject::from_raw(activity_ptr);
                     match env.get_object_class(&activity) {
                         Ok(class) => {
-                            let table: [(&str, &str, *const ()); 10] = [
+                            let table: [(&str, &str, *const ()); 13] = [
                                 (
                                     "nativeSendTouchEvent",
                                     "(IIFF)V",
@@ -1552,6 +1644,24 @@ fn register_natives_jni() {
                                     "nativeRequestTouchSettings",
                                     "()V",
                                     Java_android_zeryth_launcher_engine_HorizonActivity_nativeRequestTouchSettings
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeImeText",
+                                    "(Ljava/lang/String;)V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeText
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeImeBackspace",
+                                    "()V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeBackspace
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeImeEnter",
+                                    "()V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeEnter
                                         as *const (),
                                 ),
                             ];
@@ -1616,6 +1726,7 @@ pub fn android_main(app: AndroidApp) {
         std::sync::atomic::Ordering::Release,
     );
     horizon_client::android_main::zeryth_set_hub_opener(open_hub_jni);
+    horizon_client::android_main::zeryth_set_ime_field_opener(ime_field_jni);
     // Panic hook FIRST: the Android spike has no visible stderr, so every
     // panic is appended to the same horizon-boot.log files as the milestones.
     std::panic::set_hook(Box::new(|info| {
@@ -1764,6 +1875,48 @@ pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativ
     _this: jni::objects::JObject,
 ) {
     horizon_client::android_main::zeryth_request_touch_settings();
+}
+
+/// Zeryth H17: the hidden IME editor forwards typed text (code points).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeText(
+    mut env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+    text: jni::objects::JString,
+) {
+    if text.is_null() {
+        return;
+    }
+    if let Ok(text) = env.get_string(&text) {
+        horizon_client::android_main::zeryth_push_ime_op(
+            horizon_client::android_main::ZerythImeOp::Text(String::from(text)),
+        );
+    }
+}
+
+/// Zeryth H17: the hidden IME editor forwards backspace (empty-mirror case).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeBackspace(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+) {
+    horizon_client::android_main::zeryth_push_ime_op(
+        horizon_client::android_main::ZerythImeOp::Backspace,
+    );
+}
+
+/// Zeryth H17: the hidden IME editor forwards Enter / its action key.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeEnter(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+) {
+    horizon_client::android_main::zeryth_push_ime_op(
+        horizon_client::android_main::ZerythImeOp::Enter,
+    );
 }
 """
 game_am_path = GAME / "src" / "android_main.rs"
@@ -8412,6 +8565,69 @@ replace_once(
     "                // Menus/title/pause: replay as the H7 cursor + left-click events.\n"
     "                for event in crate::android_main::touch_events(&touch) {\n",
     "Zeryth H16: the launcher overlay panel takes every Android",
+)
+
+# --- 23. Zeryth H17: Android on-screen keyboard text bridge ------------------
+# winit 0.30.13's Android backend never emits WindowEvent::Ime and
+# Window::set_ime_allowed only pokes the decor view, so ime.rs's commit path
+# is unreachable on Android. The launcher's hidden EditText (HorizonImeAnchor)
+# gets the IME edits; sync_ime tells it when an engine text field has focus
+# (JNI setImeFieldOpen), and zeryth_drain replays its edits into the engine's
+# text-entry path.
+
+# 23a. ime.rs: when a text field gains/loses focus, tell the launcher's hidden
+# editor to take focus and raise the keyboard.
+replace_once(
+    ime_rs,
+    "        if want != self.ime_allowed\n"
+    "            && let Some(window) = &self.window\n"
+    "        {\n"
+    "            window.set_ime_allowed(want);\n"
+    "            self.ime_allowed = want;\n",
+    "        if want != self.ime_allowed\n"
+    "            && let Some(window) = &self.window\n"
+    "        {\n"
+    "            window.set_ime_allowed(want);\n"
+    "            // Zeryth H17: winit's Android backend never emits IME edits and\n"
+    "            // set_ime_allowed only pokes the decor view; tell the launcher's\n"
+    "            // hidden editor to take focus and raise the keyboard.\n"
+    "            #[cfg(target_os = \"android\")]\n"
+    "            crate::android_main::zeryth_request_ime_field(want);\n"
+    "            self.ime_allowed = want;\n",
+    "crate::android_main::zeryth_request_ime_field(want);",
+)
+
+# 23b. pad/mod.rs: zeryth_drain replays the launcher's hidden-editor edits
+# into the engine's text entry path.
+replace_once(
+    pad_rs,
+    "        // Zeryth C5: flush the layout editor's milestone notices.\n"
+    "        self.drain_editor_notices();\n"
+    "    }\n",
+    "        // Zeryth H17: the launcher's hidden IME editor forwards typed text and\n"
+    "        // editing keys (Android winit never emits WindowEvent::Ime).\n"
+    "        for op in crate::android_main::zeryth_take_ime_ops() {\n"
+    "            match op {\n"
+    "                crate::android_main::ZerythImeOp::Text(text) => self.ime_commit(&text),\n"
+    "                crate::android_main::ZerythImeOp::Backspace => {\n"
+    "                    if self.touch_controls.editor_wants_keyboard() {\n"
+    "                        self.touch_controls.editor_backspace();\n"
+    "                        self.drain_editor_notices();\n"
+    "                    } else if self.text_field_focused() {\n"
+    "                        let _ = self.text_entry(super::text_entry::TextEntry::Backspace);\n"
+    "                    }\n"
+    "                }\n"
+    "                crate::android_main::ZerythImeOp::Enter => {\n"
+    "                    if self.text_field_focused() {\n"
+    "                        let _ = self.text_entry(super::text_entry::TextEntry::Enter);\n"
+    "                    }\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "        // Zeryth C5: flush the layout editor's milestone notices.\n"
+    "        self.drain_editor_notices();\n"
+    "    }\n",
+    "Zeryth H17: the launcher's hidden IME editor forwards typed text",
 )
 
 print("patch: done")
