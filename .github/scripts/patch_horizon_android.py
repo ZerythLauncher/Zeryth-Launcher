@@ -9129,4 +9129,27 @@ replace_once(
     "fn zeryth_set_native_root(",
 )
 
+# --- 26. Zeryth H21: accept Mojang's re-published 26.4.1 version JSON ----------
+# Mojang re-published the 26.4.1 version JSON on 2026-12-28 (metadata time only: the client and
+# server jars, and the game's contents, did not change; the asset index's checksum did). The
+# launcher's horizon-prepare accepts a re-published version JSON and asset index listed in
+# research-lock.json; add this re-publication's checksums. The jar pins stay as they were.
+research_lock = ROOT / "research-lock.json"
+replace_once(
+    research_lock,
+    '    "manifest_sha1": "2e78ccd27d8b41f8450ba452a9d47689ee544578",\n',
+    '    "manifest_sha1": "2e78ccd27d8b41f8450ba452a9d47689ee544578",\n'
+    '    "accepted_manifest_sha1": [\n'
+    '      "9e644161ef390571bf01f72f722d6a428aedbbfd"\n'
+    '    ],\n',
+    "9e644161ef390571bf01f72f722d6a428aedbbfd",
+)
+replace_once(
+    research_lock,
+    '      "0ce67b61b37acccf33b9851b92095c2b8343f9a9"\n',
+    '      "0ce67b61b37acccf33b9851b92095c2b8343f9a9",\n'
+    '      "da4a23ffdc2e9251e3c2f374ea9ed7b8029a4f6c"\n',
+    "da4a23ffdc2e9251e3c2f374ea9ed7b8029a4f6c",
+)
+
 print("patch: done")
