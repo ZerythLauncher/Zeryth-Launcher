@@ -1257,11 +1257,16 @@ def patched_manifest(set_id: str, name: str, packages: list[dict], deps: list[di
     return "\n".join(lines) + "\n"
 
 
+def library_package(set_id: str) -> str:
+    """The Cargo package name of the mixin set's entry library dylib."""
+    return f"smod-{set_id}-library"
+
+
 def library_manifest(set_id: str, packages: list[dict], patches: list[str]) -> str:
     """`Cargo.toml` of the mixin set's entry library dylib `smod-<set_id>-library`."""
     lines = [
         "[package]",
-        f'name = "smod-{set_id}-library"',
+        f'name = "{library_package(set_id)}"',
         'version = "0.0.0"',
         'edition = "2024"',
         "publish = false",
@@ -1413,7 +1418,7 @@ def stage_mixin_set(packages: list[dict], root: Path, out: Path, build: str, rel
     print(f"mods: staged mixin set {set_id} {version} ({len(packages)} mod(s), "
           f"{len(patches)} patch crate(s))", flush=True)
     return {"set_id": set_id, "version": version, "identity": identity,
-            "mods": [pkg["id"] for pkg in packages], "package": f"{set_id}-library"}
+            "mods": [pkg["id"] for pkg in packages], "package": library_package(set_id)}
 
 
 def mods(root: Path, out: Path, packages: list[Path], profile: str, abi: str, check=False) -> None:

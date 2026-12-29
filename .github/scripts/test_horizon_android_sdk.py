@@ -472,6 +472,31 @@ class MixinHelpers(unittest.TestCase):
         for name in ("serde", "serde_json", "bytemuck", "glam", "alpha_mod", "beta_mod"):
             self.assertIn(name, data["dependencies"])
 
+    def test_library_package_is_the_cargo_package_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            mod = {"id": "alpha", "version": "1.2.3", "crate": "alpha", "side": "Both",
+                   "hooks": "alpha::hooks",
+                   "mixins": [{"id": "r", "kind": "HEAD", "helper": "h.rs", "target": "t"}],
+                   "modules": []}
+            calls = {}
+
+            def fake_patch(root, out, build, packages):
+                calls["packages"] = [p["id"] for p in packages]
+                return {"crates": [], "installs": []}
+
+            original = sdk.run_patch
+            sdk.run_patch = fake_patch
+            try:
+                staged = sdk.stage_mixin_set([mod], fx.root, fx.out, "f" * 40, "1.99.1", fx.template)
+            finally:
+                sdk.run_patch = original
+            manifest = (fx.pkg_root / "alpha-library" / "Cargo.toml").read_text()
+            package = manifest.splitlines()[1].split('"')[1]
+            self.assertEqual(package, "smod-alpha-library")
+            self.assertEqual(staged["package"], package)
+            self.assertEqual(calls["packages"], ["alpha"])
+
     def test_library_manifest(self):
         packages = [{"id": "alpha", "crate": "alpha_mod"}]
         text = sdk.library_manifest("alpha", packages, ["horizon_patched"])
