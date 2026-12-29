@@ -1085,7 +1085,9 @@ object RustContentStore {
         val size: Long,
         val release: String,
         /** "&lt;build&gt; &lt;id&gt; &lt;version&gt; &lt;rustc release&gt;", as the engine's loader reads it. */
-        val identity: String = ""
+        val identity: String = "",
+        /** Member mod ids for a mixin set (`mixins`) or a library that links native dependencies. */
+        val mods: List<String> = emptyList()
     )
 
     data class ModLabFailure(
@@ -1105,9 +1107,15 @@ object RustContentStore {
         fun readyFor(source: String, abi: String): ModLabLibrary? =
             mods.firstOrNull { it.source == source && it.abi == abi }
 
+        fun readyForJob(job: String, abi: String): ModLabLibrary? =
+            mods.firstOrNull { it.job == job && it.abi == abi }
+
         fun failureFor(projectId: String, source: String, abi: String): ModLabFailure? =
             failed.firstOrNull { it.source == source && it.abi == abi }
                 ?: failed.firstOrNull { it.source.isBlank() && it.id == projectId }
+
+        fun failureForJob(job: String): ModLabFailure? =
+            failed.firstOrNull { it.job == job }
     }
 
     data class ModLabJobState(
@@ -1117,6 +1125,14 @@ object RustContentStore {
         val settled: Boolean = false,
         val ahead: Int? = null,
         val seconds: Long? = null
+    )
+
+    data class HorizonPackage(
+        val id: String,
+        val version: String,
+        val url: String,
+        val size: Long,
+        val sha256: String
     )
 
     sealed class ModLabStatus {
@@ -1183,6 +1199,13 @@ object RustContentStore {
                 if (file != "$job.so") continue
                 if (!library.startsWith("lib") || !library.endsWith(".so")) continue
                 if (identity.substringBefore(' ') != build) continue
+                val members = mutableListOf<String>()
+                r.optJSONArray("mods")?.let { arr ->
+                    for (k in 0 until arr.length()) {
+                        val member = arr.optString(k)
+                        if (member.isNotBlank()) members += member
+                    }
+                }
                 mods += ModLabLibrary(
                     id = r.optString("id"),
                     version = r.optString("version"),
@@ -1194,7 +1217,8 @@ object RustContentStore {
                     sha256 = sha,
                     size = size,
                     release = r.optString("release"),
-                    identity = identity
+                    identity = identity,
+                    mods = members
                 )
             }
         }
@@ -1323,6 +1347,54 @@ object RustContentStore {
             .commit()
     }
 
+    private fun horizonSetKey(build: String, abi: String, job: String): String =
+        "setjob|$build|$abi|$job"
+
+    private fun saveHorizonSetRequest(
+        context: Context,
+        build: String,
+        abi: String,
+        job: String,
+        members: List<HorizonPackage>
+    ) {
+        val arr = JSONArray()
+        for (member in members) {
+            arr.put(
+                JSONObject()
+                    .put("id", member.id)
+                    .put("version", member.version)
+                    .put("url", member.url)
+                    .put("size", member.size)
+                    .put("sha256", member.sha256.lowercase())
+            )
+        }
+        context.getSharedPreferences(MOD_LAB_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(horizonSetKey(build, abi, job), arr.toString())
+            .commit()
+    }
+
+    fun horizonSetRequestForJob(
+        context: Context,
+        build: String,
+        abi: String,
+        job: String
+    ): List<HorizonPackage>? {
+        val text = context.getSharedPreferences(MOD_LAB_PREFS, Context.MODE_PRIVATE)
+            .getString(horizonSetKey(build, abi, job), null) ?: return null
+        val arr = runCatching { JSONArray(text) }.getOrNull() ?: return null
+        val out = mutableListOf<HorizonPackage>()
+        for (i in 0 until arr.length()) {
+            val row = arr.optJSONObject(i) ?: continue
+            val id = row.optString("id")
+            val url = row.optString("url")
+            val sha = row.optString("sha256").lowercase()
+            val size = row.optLong("size", 0L)
+            if (id.isBlank() || !url.startsWith("https://") || !isLowerHex(sha, 64) || size <= 0L) continue
+            out += HorizonPackage(id, row.optString("version"), url, size, sha)
+        }
+        return out.takeIf { it.isNotEmpty() }
+    }
+
     /**
      * Requests a build of [file]'s package through [backend]'s Compile v2 worker:
      * downloads the package through [downloadVerified] (the install path's own
@@ -1337,9 +1409,119 @@ object RustContentStore {
         file: RegistryFile
     ): String = requestLabBuild(context, backend, build, abi, file, "v2")
 
-    /** Requests a build of [file]'s package for the Horizon engine (`/h2/mod` route). */
-    fun requestHorizonModLabBuild(context: Context, build: String, abi: String, file: RegistryFile): String =
-        requestLabBuild(context, horizonModLabBackend(), build, abi, file, "h2")
+    /**
+     * Requests a build of [file]'s package for the Horizon engine. API-only mods use
+     * `/h2/mod`; when the package has mixin/module/bridge rows and other enabled mixin
+     * mods are installed, all of them are submitted together to `/h2/mods` so their
+     * patched game-function copies merge into one library.
+     */
+    fun requestHorizonModLabBuild(
+        context: Context,
+        build: String,
+        abi: String,
+        file: RegistryFile,
+        projectId: String = "",
+        registry: RegistryIndex? = null,
+        gameHome: File? = null
+    ): String {
+        val backend = horizonModLabBackend()
+        val dir = File(context.cacheDir, "mod-lab").apply { mkdirs() }
+        val pkg = File(dir, "${file.sha256.lowercase()}.pkg")
+        downloadVerified(file.url, file.size, file.sha256, pkg)
+        val bytes = pkg.readBytes()
+        val manifest = readZipEntry(pkg, "horizon-mod.toml") ?: ""
+        pkg.delete()
+        val members = mutableListOf<HorizonPackage>()
+        if (projectId.isNotBlank() && registry != null && gameHome != null &&
+            horizonManifestHasMixins(manifest)
+        ) {
+            members += HorizonPackage(projectId, file.version, file.url, file.size, file.sha256.lowercase())
+            val installedNow = listInstalledHorizonMods(gameHome)
+            for (mod in installedNow) {
+                if (!mod.nativeSource || !mod.enabled || mod.id == projectId) continue
+                val manifestFile = File(mod.file, "horizon-mod.toml")
+                val text = runCatching { manifestFile.readText() }.getOrNull() ?: continue
+                if (!horizonManifestHasMixins(text)) continue
+                val depProject = registry.projects.firstOrNull { it.id == mod.id } ?: continue
+                val depFile = depProject.versions.firstOrNull { it.version == mod.version } ?: continue
+                members += HorizonPackage(
+                    mod.id,
+                    depFile.version,
+                    depFile.url,
+                    depFile.size,
+                    depFile.sha256.lowercase()
+                )
+            }
+        }
+        if (members.size >= 2) {
+            val sorted = members.sortedBy { it.sha256 }
+            val out = java.io.ByteArrayOutputStream()
+            for (member in sorted) {
+                val body = if (member.sha256 == file.sha256.lowercase()) bytes else {
+                    val depPkg = File(dir, "${member.sha256}.pkg")
+                    try {
+                        downloadVerified(member.url, member.size, member.sha256, depPkg)
+                        depPkg.readBytes()
+                    } finally {
+                        runCatching { depPkg.delete() }
+                    }
+                }
+                out.write(
+                    byteArrayOf(
+                        (body.size ushr 24).toByte(),
+                        ((body.size ushr 16) and 0xff).toByte(),
+                        ((body.size ushr 8) and 0xff).toByte(),
+                        (body.size and 0xff).toByte()
+                    )
+                )
+                out.write(body)
+            }
+            val jobId = postHorizonModSetBuild(backend, build, abi, out.toByteArray())
+            for (member in members) {
+                saveModLabJob(context, backend.id, build, abi, member.sha256, jobId)
+            }
+            saveHorizonSetRequest(context, build, abi, jobId, members)
+            return jobId
+        }
+        val jobId = postModLabBuild(backend, build, abi, bytes, "h2")
+        saveModLabJob(context, backend.id, build, abi, file.sha256, jobId)
+        return jobId
+    }
+
+    private fun postHorizonModSetBuild(
+        backend: ModLabBackend,
+        build: String,
+        abi: String,
+        packageBytes: ByteArray
+    ): String {
+        val buildParam = java.net.URLEncoder.encode(build, "UTF-8")
+        val abiParam = java.net.URLEncoder.encode(abi, "UTF-8")
+        val conn = (URL("${backend.workerBaseUrl}/h2/mods?build=$buildParam&abi=$abiParam")
+            .openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 20_000
+            readTimeout = 120_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "ZerythLauncher")
+            setRequestProperty("Content-Type", "application/octet-stream")
+            setFixedLengthStreamingMode(packageBytes.size)
+        }
+        conn.outputStream.use { it.write(packageBytes) }
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.use { it.readBytes() }
+            ?.decodeToString()
+            ?: ""
+        conn.disconnect()
+        val json = runCatching { JSONObject(text) }.getOrNull()
+        if (code !in 200..299) {
+            val message = json?.optString("error")?.takeIf { it.isNotBlank() }
+            error(message ?: "HTTP $code from build server")
+        }
+        return json?.optString("job")?.takeIf { it.isNotBlank() }
+            ?: error("Build server returned no job id")
+    }
 
     private fun requestLabBuild(
         context: Context,
@@ -1436,6 +1618,9 @@ object RustContentStore {
         val source = file.sha256.lowercase()
         if (index != null) {
             index.readyFor(source, abi)?.let { return ModLabStatus.Ready(it) }
+            if (jobId != null) {
+                index.readyForJob(jobId, abi)?.let { return ModLabStatus.Ready(it) }
+            }
             index.failureFor(projectId, source, abi)?.let {
                 // Only a settled failure is final. A non-settled row is a
                 // transient/lost job the user can still retry or that may
@@ -1446,6 +1631,16 @@ object RustContentStore {
                         state = "failed",
                         error = it.error.takeIf { e -> e.isNotBlank() },
                         settled = true
+                    )
+                }
+            }
+            if (jobId != null) {
+                index.failureForJob(jobId)?.let {
+                    return ModLabStatus.Broken(
+                        jobId = it.job,
+                        state = "failed",
+                        error = it.error.takeIf { e -> e.isNotBlank() },
+                        settled = it.settled
                     )
                 }
             }
@@ -1591,13 +1786,9 @@ object RustContentStore {
             !name.contains(":")
 
     /**
-     * Installs a compiled Horizon native [library] for [build]:
-     * 1. downloads `lib<id>.so` from the `horizon-mods-<build>` release (verified);
-     * 2. downloads and verifies the `.hmod` source package;
-     * 3. writes the library into [gameHome] and unpacks the package into
-     *    `horizon-native-mods/<id>/`;
-     * 4. records the library in `native-mods.json` and enables the mod in
-     *    `horizon-mods.txt`.
+     * Installs a compiled Horizon native [library] for [build]: one library dylib,
+     * its `.hmod` source package (or every member package of a set / dependency
+     * library), the `native-mods.json` row and enabled entries in `horizon-mods.txt`.
      */
     fun installHorizonNativeMod(
         context: Context,
@@ -1608,16 +1799,39 @@ object RustContentStore {
         hmodSize: Long,
         hmodSha256: String
     ) {
+        installHorizonNativeModBundle(
+            context, gameHome, build, library,
+            listOf(HorizonPackage(library.id, library.version, hmodUrl, hmodSize, hmodSha256))
+        )
+    }
+
+    fun installHorizonNativeModBundle(
+        context: Context,
+        gameHome: File,
+        build: String,
+        library: ModLabLibrary,
+        packages: List<HorizonPackage>
+    ) {
         if (!isSafeRelativePath(library.id)) throw IllegalArgumentException("Unsafe mod id")
         if (!isSafeRelativePath(library.library)) throw IllegalArgumentException("Unsafe library name")
+        if (packages.isEmpty()) throw IllegalArgumentException("No mod packages to install")
+        val memberIds = packages.map { it.id }
+        if (memberIds.distinct().size != memberIds.size) throw IllegalArgumentException("Duplicate mod package")
+        for (pkgInfo in packages) {
+            if (!isSafeRelativePath(pkgInfo.id)) throw IllegalArgumentException("Unsafe mod id")
+        }
         val dir = File(context.cacheDir, "mod-lab").apply { mkdirs() }
         val libTmp = File(dir, "${library.sha256.lowercase()}.so")
         val libUrl = "https://github.com/$ZERYTH_STORE_REPO/releases/download/horizon-mods-$build/${library.file}"
         downloadVerified(libUrl, library.size, library.sha256, libTmp)
-        val pkgName = hmodSha256.lowercase().ifBlank { "package" }
-        val pkg = File(dir, "$pkgName.hmod")
-        downloadVerified(hmodUrl, hmodSize, hmodSha256, pkg)
+        val pkgFiles = mutableListOf<Pair<HorizonPackage, File>>()
         try {
+            for (pkgInfo in packages) {
+                val pkgName = pkgInfo.sha256.lowercase().ifBlank { pkgInfo.id }
+                val depPkg = File(dir, "$pkgName.hmod")
+                downloadVerified(pkgInfo.url, pkgInfo.size, pkgInfo.sha256, depPkg)
+                pkgFiles += pkgInfo to depPkg
+            }
             gameHome.mkdirs()
             val libDest = File(gameHome, library.library)
             val libPart = File(gameHome, library.library + ".tmp")
@@ -1626,35 +1840,18 @@ object RustContentStore {
                 libPart.copyTo(libDest, overwrite = true)
                 libPart.delete()
             }
-            val targetRoot = File(File(gameHome, HORIZON_NATIVE_MODS_DIR), library.id)
-            if (targetRoot.exists()) targetRoot.deleteRecursively()
-            targetRoot.mkdirs()
-            try {
-                ZipFile(pkg).use { zip ->
-                    val entries = zip.entries()
-                    while (entries.hasMoreElements()) {
-                        val entry = entries.nextElement()
-                        if (entry.isDirectory) continue
-                        val name = entry.name
-                        if (!isSafeRelativePath(name)) {
-                            throw IllegalArgumentException("Unsafe path in mod package: $name")
-                        }
-                        val out = File(targetRoot, name)
-                        val rootPath = targetRoot.canonicalPath + File.separator
-                        if (!out.canonicalPath.startsWith(rootPath)) {
-                            throw IllegalArgumentException("Unsafe path in mod package: $name")
-                        }
-                        out.parentFile?.mkdirs()
-                        zip.getInputStream(entry).use { input ->
-                            out.outputStream().use { output -> input.copyTo(output) }
-                        }
-                    }
+            for ((pkgInfo, pkgFile) in pkgFiles) {
+                val targetRoot = File(File(gameHome, HORIZON_NATIVE_MODS_DIR), pkgInfo.id)
+                if (targetRoot.exists()) targetRoot.deleteRecursively()
+                targetRoot.mkdirs()
+                try {
+                    unpackHorizonZip(pkgFile, targetRoot)
+                } catch (e: Exception) {
+                    runCatching { targetRoot.deleteRecursively() }
+                    throw e
                 }
-            } catch (e: Exception) {
-                runCatching { targetRoot.deleteRecursively() }
-                throw e
             }
-            // native-mods.json: replace this mod's row (no duplicates).
+            // native-mods.json: replace this library and any old member libraries (no duplicates).
             val recordFile = File(gameHome, HORIZON_NATIVE_RECORD)
             val root = if (recordFile.isFile) {
                 runCatching { JSONObject(recordFile.readText()) }.getOrNull() ?: JSONObject()
@@ -1666,21 +1863,32 @@ object RustContentStore {
             val libraries = JSONArray()
             for (i in 0 until old.length()) {
                 val row = old.optJSONObject(i) ?: continue
-                if (row.optString("mod") == library.id) {
+                val rowMod = row.optString("mod")
+                val rowMods = mutableListOf<String>()
+                row.optJSONArray("mods")?.let { arr ->
+                    for (k in 0 until arr.length()) rowMods += arr.optString(k)
+                }
+                val drop = rowMod == library.id || rowMod in memberIds ||
+                    rowMods.any { it in memberIds } || memberIds.any { it == rowMod }
+                if (drop) {
                     val oldFile = row.optString("file")
                     if (oldFile.isNotBlank() && oldFile != library.library) droppedFiles += oldFile
                 } else {
                     libraries.put(row)
                 }
             }
-            libraries.put(
-                JSONObject()
-                    .put("file", library.library)
-                    .put("sha256", library.sha256)
-                    .put("kind", "mod")
-                    .put("mod", library.id)
-                    .put("identity", library.identity)
-            )
+            val newRow = JSONObject()
+                .put("file", library.library)
+                .put("sha256", library.sha256)
+                .put("kind", "mod")
+                .put("mod", library.id)
+                .put("identity", library.identity)
+            if (packages.size > 1) {
+                val modsArr = JSONArray()
+                for (id in memberIds.sorted()) modsArr.put(id)
+                newRow.put("mods", modsArr)
+            }
+            libraries.put(newRow)
             root.put("libraries", libraries)
             val recordPart = File(gameHome, "$HORIZON_NATIVE_RECORD.tmp")
             recordPart.writeText(root.toString(2))
@@ -1692,34 +1900,121 @@ object RustContentStore {
                 if (!isSafeRelativePath(oldFile)) continue
                 runCatching { File(gameHome, oldFile).takeIf { it.isFile }?.delete() }
             }
-            // horizon-mods.txt: exactly one `mod.<id>:true`, replacing false.
+            // horizon-mods.txt: enable every installed mod id, replacing false.
             val listFile = File(gameHome, HORIZON_MOD_LIST_FILE)
-            val lines = if (listFile.isFile) {
+            val original = if (listFile.isFile) {
                 runCatching { listFile.readLines() }.getOrDefault(emptyList())
             } else {
                 emptyList()
             }
-            val out = mutableListOf<String>()
-            var inserted = false
-            val trueLine = "mod.${library.id}:true"
-            val falseLine = "mod.${library.id}:false"
-            for (line in lines) {
+            val enabled = memberIds.toSet()
+            val handled = enabled.flatMap { listOf("mod.$it:true", "mod.$it:false") }.toSet()
+            val resultLines = mutableListOf<String>()
+            val seenEnabled = mutableSetOf<String>()
+            for (line in original) {
                 val trimmed = line.trim()
-                if (trimmed == trueLine || trimmed == falseLine) {
-                    if (!inserted) {
-                        out += trueLine
-                        inserted = true
-                    }
+                if (trimmed in handled) {
+                    val id = trimmed.removePrefix("mod.").substringBefore(':')
+                    if (seenEnabled.add(id)) resultLines += "mod.$id:true"
                 } else {
-                    out += line
+                    resultLines += line
                 }
             }
-            if (!inserted) out += trueLine
-            listFile.writeText(out.joinToString("\n") + "\n")
+            for (id in memberIds) {
+                if (seenEnabled.add(id)) resultLines += "mod.$id:true"
+            }
+            listFile.writeText(resultLines.joinToString("\n") + "\n")
         } finally {
             runCatching { libTmp.delete() }
-            runCatching { pkg.delete() }
+            for ((_, file) in pkgFiles) runCatching { file.delete() }
         }
+    }
+
+    private fun unpackHorizonZip(pkg: File, targetRoot: File) {
+        val rootPath = targetRoot.canonicalPath + File.separator
+        ZipFile(pkg).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory) continue
+                val name = entry.name
+                if (!isSafeRelativePath(name)) {
+                    throw IllegalArgumentException("Unsafe path in mod package: $name")
+                }
+                val out = File(targetRoot, name)
+                if (!out.canonicalPath.startsWith(rootPath)) {
+                    throw IllegalArgumentException("Unsafe path in mod package: $name")
+                }
+                out.parentFile?.mkdirs()
+                zip.getInputStream(entry).use { input ->
+                    out.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        }
+    }
+
+    private fun readZipEntry(file: File, name: String): String? = runCatching {
+        ZipFile(file).use { zip ->
+            val entry = zip.getEntry(name)
+            if (entry == null) null else zip.getInputStream(entry).readBytes().decodeToString()
+        }
+    }.getOrNull()
+
+    fun horizonManifestHasMixins(manifestText: String): Boolean =
+        Regex("""(?m)^\s*\[\[native\.(?:mixin|module|bridge)\]\]""").containsMatchIn(manifestText)
+
+    /**
+     * Source packages needed alongside [library]: the members stored for a mixin set, or
+     * the requested package plus the native-mod dependencies its library's `mods` row
+     * lists. Dependencies pick the catalog package matching a built store row when one is
+     * known, else the catalog's latest version.
+     */
+    fun horizonNativeInstallPackages(
+        context: Context,
+        build: String,
+        abi: String,
+        library: ModLabLibrary,
+        registry: RegistryIndex,
+        projectId: String,
+        file: RegistryFile,
+        index: ModLabIndex? = null
+    ): List<HorizonPackage> {
+        if (library.id == "mixins") {
+            return horizonSetRequestForJob(context, build, abi, library.job)
+                ?: error("This set build has no local package record; compile it again")
+        }
+        val target = HorizonPackage(
+            projectId,
+            file.version,
+            file.url,
+            file.size,
+            file.sha256.lowercase()
+        )
+        val memberIds = library.mods.distinct()
+        if (memberIds.size <= 1) return listOf(target)
+        val out = mutableListOf(target)
+        val seen = mutableSetOf(projectId)
+        for (depId in memberIds) {
+            if (!seen.add(depId)) continue
+            val depProject = registry.projects.firstOrNull { it.id == depId }
+                ?: error("Dependency $depId is not in the Horizon catalog")
+            val builtSources = index?.mods
+                ?.filter { it.id == depId }
+                ?.map { it.source }
+                ?.toSet()
+                .orEmpty()
+            val depFile = depProject.versions.firstOrNull {
+                it.sha256.lowercase() in builtSources
+            } ?: depProject.latest ?: error("Dependency $depId has no downloadable file")
+            out += HorizonPackage(
+                depId,
+                depFile.version,
+                depFile.url,
+                depFile.size,
+                depFile.sha256.lowercase()
+            )
+        }
+        return out
     }
 
     private fun horizonModListStates(gameHome: File): Map<String, Boolean> {

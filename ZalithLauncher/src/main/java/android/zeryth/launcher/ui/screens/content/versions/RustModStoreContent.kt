@@ -426,7 +426,10 @@ fun RustModStoreContent(
         )
     }
 
-    fun requestLabBuild(file: RustContentStore.RegistryFile?) {
+    fun requestLabBuild(
+        project: RustContentStore.RegistryProject,
+        file: RustContentStore.RegistryFile?
+    ) {
         val target = file ?: return
         val key = target.sha256.lowercase()
         val start: () -> Unit = {
@@ -441,7 +444,10 @@ fun RustModStoreContent(
                                     context = context,
                                     build = labBuild,
                                     abi = labAbi,
-                                    file = target
+                                    file = target,
+                                    projectId = project.id,
+                                    registry = registry,
+                                    gameHome = engineHome
                                 )
                             } else {
                                 RustContentStore.requestModLabBuild(
@@ -456,7 +462,16 @@ fun RustModStoreContent(
                     }
                     labRequesting = labRequesting - key
                     result.onSuccess { jobId ->
-                        labJobIds = labJobIds + (key to jobId)
+                        if (isHorizon) {
+                            val jobs = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    RustContentStore.modLabJobs(context, backend.id, labBuild, labAbi)
+                                }.getOrDefault(emptyMap())
+                            }
+                            labJobIds = jobs
+                        } else {
+                            labJobIds = labJobIds + (key to jobId)
+                        }
                         labJobs = labJobs - jobId
                         labFailedSince = labFailedSince - jobId
                         labJobClock = labJobClock - jobId
@@ -493,14 +508,22 @@ fun RustModStoreContent(
                                     ) {
                                         error("This version was taken down by the registry")
                                     }
-                                    RustContentStore.installHorizonNativeMod(
+                                    val packages = RustContentStore.horizonNativeInstallPackages(
+                                        context = context,
+                                        build = labBuild,
+                                        abi = labAbi,
+                                        library = library,
+                                        registry = idx,
+                                        projectId = project.id,
+                                        file = file,
+                                        index = labIndex
+                                    )
+                                    RustContentStore.installHorizonNativeModBundle(
                                         context = context,
                                         gameHome = engineHome,
                                         build = labBuild,
                                         library = library,
-                                        hmodUrl = file.url,
-                                        hmodSize = file.size,
-                                        hmodSha256 = file.sha256
+                                        packages = packages
                                     )
                                 }
                             }
@@ -509,7 +532,7 @@ fun RustModStoreContent(
                         }
                     }
                 } else {
-                    requestLabBuild(file)
+                    requestLabBuild(project, file)
                 }
                 return
             }
@@ -1082,7 +1105,7 @@ fun RustModStoreContent(
                                                 }
                                                 is RustContentStore.ModLabStatus.NotBuilt -> {
                                                     IconTextButton(
-                                                        onClick = { requestLabBuild(project.latest) },
+                                                        onClick = { requestLabBuild(project, project.latest) },
                                                         painter = painterResource(R.drawable.ic_build_filled),
                                                         text = stringResource(R.string.rust_mod_lab_request_build),
                                                         enabled = labLatestSha != null &&
@@ -1337,7 +1360,7 @@ fun RustModStoreContent(
                                             OutlinedButton(
                                                 enabled = !revoked && fileSha !in labRequesting &&
                                                     installingId == null,
-                                                onClick = { requestLabBuild(file) }
+                                                onClick = { requestLabBuild(project, file) }
                                             ) {
                                                 Text(
                                                     text = stringResource(
