@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -77,11 +78,30 @@ import android.zeryth.launcher.viewmodel.EventViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 
 private const val TAG = "SunriseModsManager"
+
+/**
+ * How long a non-settled `failed` poll is treated as a transient in-progress state before it is
+ * surfaced as Broken. The build worker reports a freshly uploaded request as `failed, settled=false`
+ * while GitHub's download URL is still propagating (and a lost job the same way); a short window
+ * avoids flashing Broken seconds into a healthy build while still letting a truly stuck job be
+ * retried after the worker itself has given up.
+ */
+private const val LAB_TRANSIENT_FAILURE_GRACE_MS = 60_000L
+
+/** Registry icons currently loading: a small bound avoids burst-throttling the catalog host. */
+private val registryIconSemaphore = Semaphore(4)
+
+/** Icon bytes kept in memory (bounded) for the process so scrolling/back never flashes the placeholder. */
+private val registryIconMemory = object : android.util.LruCache<String, ByteArray>(12 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: ByteArray): Int = value.size
+}
 
 /**
  * Sunrise/Starling launcher "Mods" store page on the exact Java-manager
@@ -159,6 +179,12 @@ fun RustModStoreContent(
     var labJobs by remember {
         mutableStateOf<Map<String, RustContentStore.ModLabJobState>>(emptyMap())
     }
+    // Local timing for the catalog's build progress line: when each job was first seen (or
+    // requested), the worker's last reported build seconds anchored to the local clock, and when
+    // a non-settled failure first appeared. The progress line ticks its own timer from these.
+    var labJobSeen by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var labJobClock by remember { mutableStateOf<Map<String, Pair<Long, Long>>>(emptyMap()) }
+    var labFailedSince by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var labRequesting by remember { mutableStateOf<Set<String>>(emptySet()) }
     var labBrokenDetail by remember {
         mutableStateOf<RustContentStore.ModLabStatus.Broken?>(null)
@@ -432,6 +458,9 @@ fun RustModStoreContent(
                     result.onSuccess { jobId ->
                         labJobIds = labJobIds + (key to jobId)
                         labJobs = labJobs - jobId
+                        labFailedSince = labFailedSince - jobId
+                        labJobClock = labJobClock - jobId
+                        labJobSeen = labJobSeen + (jobId to System.currentTimeMillis())
                     }.onFailure { submitFailure(it) }
                 }
             }
@@ -568,35 +597,79 @@ fun RustModStoreContent(
         val pageProjects = filteredProjects.drop(page * pageSize).take(pageSize)
         val queryIsLink = searchQuery.trim().startsWith("https://")
 
-        // Mod Lab polling: one coroutine (single-flight per job) keyed by the
-        // active job ids on screen (native-mod latest files on the page and
-        // versions in the open detail), every ~5 s. Stops when none remain.
-        val labActiveJobIds: Set<String> = remember(
-            pageProjects, detailProject, labJobIds, labIndex, labJobs, labAbi
-        ) {
-            val files = mutableListOf<RustContentStore.RegistryFile>()
-            pageProjects.forEach { p ->
-                if (p.kind == "native-mod") p.latest?.let { files += it }
-            }
-            detailProject?.let { d ->
-                if (d.kind == "native-mod") files += d.versions
-            }
-            val ids = mutableSetOf<String>()
-            for (file in files) {
-                val sha = file.sha256.lowercase()
-                val jobId = labJobIds[sha] ?: continue
-                val idx = labIndex
-                if (idx != null) {
-                    if (idx.readyFor(sha, labAbi) != null) continue
-                    if (idx.failed.any { it.job == jobId }) continue
+        // Catalog packages by SHA-256: lets the progress line and polling follow
+        // every build the user requested, even when its row is not on the
+        // visible page (search changed, another page, or after reopening).
+        val labFilesBySha: Map<String, Pair<RustContentStore.RegistryProject, RustContentStore.RegistryFile>> =
+            remember(registry) {
+                val map = HashMap<String, Pair<RustContentStore.RegistryProject, RustContentStore.RegistryFile>>()
+                registry?.projects?.forEach { p ->
+                    if (p.kind == "native-mod") {
+                        p.versions.forEach { f -> map[f.sha256.lowercase()] = p to f }
+                    }
                 }
-                when (labJobs[jobId]?.state) {
-                    "failed" -> Unit
-                    "done" -> if (idx == null || idx.mods.none { it.job == jobId }) ids += jobId
-                    else -> ids += jobId
+                map
+            }
+
+        // Mod Lab polling: one coroutine (single-flight per job) keyed by the
+        // user's active job ids, every ~5 s. Stops when none remain. A
+        // non-settled `failed` is not terminal (the worker returns it while a
+        // fresh request's download URL is still propagating); it keeps polling.
+        val labActiveJobIds: Set<String> = remember(
+            labJobIds, labJobs, labIndex, labFilesBySha, labAbi
+        ) {
+            val ids = mutableSetOf<String>()
+            for ((sha, jobId) in labJobIds) {
+                val entry = labFilesBySha[sha]
+                val status = if (entry != null) {
+                    RustContentStore.resolveModLabStatus(
+                        index = labIndex,
+                        projectId = entry.first.id,
+                        file = entry.second,
+                        abi = labAbi,
+                        jobId = jobId,
+                        jobState = labJobs[jobId]
+                    )
+                } else {
+                    fallbackLabStatus(labIndex, sha, labAbi, jobId, labJobs[jobId])
+                }
+                when (status) {
+                    is RustContentStore.ModLabStatus.Building,
+                    is RustContentStore.ModLabStatus.Unknown -> ids += jobId
+                    else -> Unit
                 }
             }
             ids
+        }
+
+        // Compact progress viewer for the user's ongoing builds (replaces the
+        // old explanatory subtext at the top of the Horizon catalog).
+        val labProgressJobs: List<LabProgressJob> = remember(
+            labJobIds, labJobs, labIndex, labFilesBySha, labAbi, labJobSeen
+        ) {
+            val out = mutableListOf<LabProgressJob>()
+            for ((sha, jobId) in labJobIds) {
+                val entry = labFilesBySha[sha]
+                val status = if (entry != null) {
+                    RustContentStore.resolveModLabStatus(
+                        index = labIndex,
+                        projectId = entry.first.id,
+                        file = entry.second,
+                        abi = labAbi,
+                        jobId = jobId,
+                        jobState = labJobs[jobId]
+                    )
+                } else {
+                    fallbackLabStatus(labIndex, sha, labAbi, jobId, labJobs[jobId])
+                }
+                val building = when (status) {
+                    is RustContentStore.ModLabStatus.Building -> status
+                    else -> continue
+                }
+                val name = entry?.first?.name?.takeIf { it.isNotBlank() } ?: sha.take(8)
+                out += LabProgressJob(jobId = jobId, name = name, status = building)
+            }
+            out.sortedBy { labJobSeen[it.jobId] ?: Long.MAX_VALUE }
         }
 
         LaunchedEffect(labBackend.id, labBuild, labAbi, labActiveJobIds) {
@@ -616,10 +689,35 @@ fun RustModStoreContent(
                     }
                     val state = polled.getOrNull()
                     if (state != null) {
+                        val now = System.currentTimeMillis()
                         labJobs = labJobs + (jobId to state)
+                        if (labJobSeen[jobId] == null) {
+                            labJobSeen = labJobSeen + (jobId to now)
+                        }
+                        state.seconds?.let { seconds ->
+                            labJobClock = labJobClock + (jobId to (seconds to now))
+                        }
                         when (state.state) {
-                            "failed" -> Unit
+                            "failed" -> {
+                                if (state.settled) {
+                                    labFailedSince = labFailedSince - jobId
+                                } else {
+                                    val since = labFailedSince[jobId]
+                                    if (since == null) {
+                                        labFailedSince = labFailedSince + (jobId to now)
+                                        anyActive = true
+                                    } else if (now - since < LAB_TRANSIENT_FAILURE_GRACE_MS) {
+                                        anyActive = true
+                                    } else {
+                                        // Stuck transient failure: mark settled so
+                                        // the row becomes Broken with a retry path.
+                                        labJobs = labJobs + (jobId to state.copy(settled = true))
+                                        labFailedSince = labFailedSince - jobId
+                                    }
+                                }
+                            }
                             "done" -> {
+                                labFailedSince = labFailedSince - jobId
                                 // Done on the worker: re-fetch the store index;
                                 // Ready comes from the index row, not the poll.
                                 val refreshed = withContext(Dispatchers.IO) {
@@ -639,12 +737,18 @@ fun RustModStoreContent(
                                     ?.mods?.any { it.job == jobId } == true
                                 if (!ready) anyActive = true
                             }
-                            else -> anyActive = true
+                            else -> {
+                                labFailedSince = labFailedSince - jobId
+                                anyActive = true
+                            }
                         }
                     } else {
                         // Network failure: keep the last known badge and retry
                         // while the screen stays open.
-                        if (labJobs[jobId]?.state != "failed") anyActive = true
+                        val failedSettled = labJobs[jobId]?.let {
+                            it.state == "failed" && it.settled
+                        } == true
+                        if (!failedSettled) anyActive = true
                     }
                 }
                 if (!anyActive) break
@@ -839,14 +943,15 @@ fun RustModStoreContent(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         state = scrollState
                     ) {
-                        if (isHorizon) {
-                            item(key = "horizon_mods_note") {
-                                Text(
+                        if (isHorizon && labProgressJobs.isNotEmpty()) {
+                            item(key = "horizon_mod_lab_progress") {
+                                ModLabProgressLine(
+                                    jobs = labProgressJobs,
+                                    seenAt = labJobSeen,
+                                    clock = labJobClock,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 6.dp),
-                                    text = stringResource(R.string.rust_store_horizon_mods_note),
-                                    style = MaterialTheme.typography.labelMedium
+                                        .padding(vertical = 6.dp)
                                 )
                             }
                         }
@@ -1477,13 +1582,146 @@ private fun labBuildingLabel(status: RustContentStore.ModLabStatus.Building): St
         else -> stringResource(R.string.rust_mod_lab_building)
     }
 
+/** One in-progress Mod Lab build shown in the catalog's compact progress line. */
+private data class LabProgressJob(
+    val jobId: String,
+    val name: String,
+    val status: RustContentStore.ModLabStatus.Building
+)
+
+/**
+ * Fallback status when the catalog project for a persisted job is not loaded: the store index and
+ * the worker poll state still decide Ready/Broken/in-progress without a RegistryFile.
+ */
+private fun fallbackLabStatus(
+    index: RustContentStore.ModLabIndex?,
+    sha: String,
+    abi: String,
+    jobId: String,
+    state: RustContentStore.ModLabJobState?
+): RustContentStore.ModLabStatus {
+    if (index != null) {
+        index.readyFor(sha, abi)?.let { return RustContentStore.ModLabStatus.Ready(it) }
+        index.failed.firstOrNull { it.job == jobId && it.settled }?.let {
+            return RustContentStore.ModLabStatus.Broken(
+                jobId = it.job,
+                state = "failed",
+                error = it.error.takeIf { e -> e.isNotBlank() },
+                settled = true
+            )
+        }
+        index.failed.firstOrNull { it.source == sha && it.abi == abi && it.settled }?.let {
+            return RustContentStore.ModLabStatus.Broken(
+                jobId = it.job,
+                state = "failed",
+                error = it.error.takeIf { e -> e.isNotBlank() },
+                settled = true
+            )
+        }
+    }
+    if (state == null) {
+        return if (index == null) {
+            RustContentStore.ModLabStatus.Unknown()
+        } else {
+            RustContentStore.ModLabStatus.Building(jobId, "queued")
+        }
+    }
+    return when (state.state) {
+        "failed" -> if (state.settled) {
+            RustContentStore.ModLabStatus.Broken(jobId, "failed", state.error, true)
+        } else {
+            RustContentStore.ModLabStatus.Building(jobId, "queued", state.ahead, state.seconds)
+        }
+        "done" -> RustContentStore.ModLabStatus.Building(jobId, "done", state.ahead, state.seconds)
+        "queued", "building" -> RustContentStore.ModLabStatus.Building(jobId, state.state, state.ahead, state.seconds)
+        else -> RustContentStore.ModLabStatus.Unknown(state.state.takeIf { it.isNotBlank() })
+    }
+}
+
+/** `mm:ss` / `h:mm:ss` elapsed-time label for a running build. */
+private fun formatLabElapsed(seconds: Long): String {
+    val total = seconds.coerceAtLeast(0L)
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) {
+        "%d:%02d:%02d".format(java.util.Locale.US, h, m, s)
+    } else {
+        "%d:%02d".format(java.util.Locale.US, m, s)
+    }
+}
+
+/**
+ * Compact one-line progress viewer for the user's ongoing builds: mod names, state, elapsed timer
+ * and queue position when queued. Kept to a single `labelMedium` line (the same vertical padding the
+ * old explanatory note used, but never taller than it) and horizontally scrollable when several
+ * builds run at once.
+ */
+@Composable
+private fun ModLabProgressLine(
+    jobs: List<LabProgressJob>,
+    seenAt: Map<String, Long>,
+    clock: Map<String, Pair<Long, Long>>,
+    modifier: Modifier = Modifier
+) {
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(jobs.isNotEmpty()) {
+        if (jobs.isEmpty()) return@LaunchedEffect
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+    if (jobs.isEmpty()) return
+    Row(
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = stringResource(R.string.rust_mod_lab_progress_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1
+        )
+        jobs.forEach { job ->
+            val stateLabel = when (job.status.state) {
+                "queued" -> stringResource(R.string.rust_mod_lab_queued)
+                "done" -> stringResource(R.string.rust_mod_lab_finishing)
+                else -> stringResource(R.string.rust_mod_lab_building)
+            }
+            val clockBase = clock[job.jobId]
+            val elapsed = if (clockBase != null) {
+                clockBase.first + ((nowMs - clockBase.second) / 1000L).coerceAtLeast(0L)
+            } else {
+                ((nowMs - (seenAt[job.jobId] ?: nowMs)) / 1000L).coerceAtLeast(0L)
+            }
+            val aheadText = job.status.ahead
+                ?.takeIf { job.status.state == "queued" && it > 0 }
+                ?.let { stringResource(R.string.rust_mod_lab_progress_ahead, it) }
+            val details = listOfNotNull(
+                stateLabel,
+                formatLabElapsed(elapsed),
+                aheadText
+            ).joinToString(" · ")
+            Text(
+                modifier = Modifier.padding(start = 10.dp),
+                text = "${job.name} · $details",
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
 /** Cached registry image bytes (`mod-browser/icons/`), best-effort. */
 @Composable
 private fun rememberRegistryBytes(url: String): ByteArray? {
     val context = LocalContext.current
-    var bytes by remember(url) { mutableStateOf<ByteArray?>(null) }
+    var bytes by remember(url) { mutableStateOf(registryIconMemory.get(url)) }
     LaunchedEffect(url) {
-        bytes = withContext(Dispatchers.IO) {
+        if (bytes != null) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            registryIconMemory.get(url)?.let { return@withContext it }
             val dir = File(context.filesDir, "mod-browser/icons").apply { mkdirs() }
             val key = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
                 .joinToString("") { "%02x".format(it) }
@@ -1498,31 +1736,51 @@ private fun rememberRegistryBytes(url: String): ByteArray? {
             // or poisoned cache entry used to hide the icon forever.
             val cached = if (cache.isFile) cache.readBytes() else null
             if (cached != null && decodes(cached)) {
-                cached
-            } else {
-                if (cached != null) cache.delete()
-                val fetched = runCatching {
-                    RustContentStore.fetchBytes(url, 4L * 1024 * 1024)
-                }.onFailure {
-                    android.util.Log.w("SunriseModsManager", "registry icon fetch failed: $url", it)
-                }.getOrNull()
-                if (fetched != null && decodes(fetched)) {
-                    // Atomic-ish replace: never leave a half-written cache.
-                    val part = File(dir, "$key.tmp")
-                    part.writeBytes(fetched)
-                    if (!part.renameTo(cache)) {
-                        part.copyTo(cache, overwrite = true)
-                        part.delete()
-                    }
-                    fetched
-                } else {
-                    if (fetched != null) {
-                        android.util.Log.w("SunriseModsManager", "registry icon is not an image: $url")
-                    }
-                    null
-                }
+                registryIconMemory.put(url, cached)
+                return@withContext cached
             }
+            if (cached != null) cache.delete()
+            // The catalog host can throttle a burst of icon requests or drop a
+            // single connection: retry transient failures and bound parallelism
+            // so real icons do not stay as the placeholder for good.
+            var fetched: ByteArray? = null
+            var lastError: Throwable? = null
+            for (attempt in 0 until 3) {
+                if (attempt > 0) delay(600L * attempt)
+                val result = runCatching {
+                    registryIconSemaphore.withPermit {
+                        RustContentStore.fetchBytes(url, 4L * 1024 * 1024)
+                    }
+                }
+                val data = result.getOrNull()
+                if (data == null) {
+                    lastError = result.exceptionOrNull()
+                    continue
+                }
+                if (!decodes(data)) {
+                    android.util.Log.w("SunriseModsManager", "registry icon is not an image: $url")
+                    break
+                }
+                fetched = data
+                break
+            }
+            val data = fetched ?: run {
+                lastError?.let {
+                    android.util.Log.w("SunriseModsManager", "registry icon fetch failed: $url", it)
+                }
+                return@withContext null
+            }
+            // Atomic-ish replace: never leave a half-written cache.
+            val part = File(dir, "$key.tmp")
+            part.writeBytes(data)
+            if (!part.renameTo(cache)) {
+                part.copyTo(cache, overwrite = true)
+                part.delete()
+            }
+            registryIconMemory.put(url, data)
+            data
         }
+        bytes = loaded
     }
     return bytes
 }
