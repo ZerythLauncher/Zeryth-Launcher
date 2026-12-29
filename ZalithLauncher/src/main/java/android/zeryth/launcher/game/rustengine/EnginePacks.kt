@@ -40,14 +40,14 @@ object EnginePacks {
     private val SHA256_RE = Regex("^[0-9a-f]{64}$")
     private val loadedLibraries = mutableSetOf<String>()
 
-    internal data class PackArtifact(
+    data class PackArtifact(
         val url: String,
         val size: Long,
         val sha256: String,
         val libraries: List<String>
     )
 
-    internal data class ResourceArtifact(
+    data class ResourceArtifact(
         val url: String,
         val size: Long,
         val sha256: String,
@@ -57,7 +57,7 @@ object EnginePacks {
         val assetIndexSha1: String
     )
 
-    internal data class EngineManifest(
+    data class EngineManifest(
         val build: String,
         val source: String,
         val license: String,
@@ -65,7 +65,7 @@ object EnginePacks {
         val resources: Map<String, ResourceArtifact>
     )
 
-    internal data class Manifest(
+    data class Manifest(
         val starling: EngineManifest?,
         val horizon: EngineManifest?
     ) {
