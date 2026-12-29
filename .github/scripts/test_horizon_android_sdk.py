@@ -178,6 +178,46 @@ class StageMod(unittest.TestCase):
             self.assertIn("path = ", helper)
             self.assertNotIn(".horizon/sdk", helper)
 
+    def test_nested_sibling_own_crates_resolve_inside_the_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            cargo = textwrap.dedent("""\
+                [package]
+                name = "owner"
+                version = "0.1.0"
+                edition = "2024"
+                [dependencies]
+                horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
+                config = { path = "src/config" }
+                """)
+            files = mod_files(
+                "owner", cargo, source="#[mod_api::horizon_mod]\nimpl mod_api::Hooks for X {}\n",
+                extra={
+                    "src/config/Cargo.toml": textwrap.dedent("""\
+                        [package]
+                        name = "owner_config"
+                        version = "0.1.0"
+                        edition = "2024"
+                        [dependencies]
+                        horizon-mod-api = { path = "../../../.horizon/sdk/api/crates/horizon-mod-api" }
+                        cloth = { path = "../cloth" }
+                        """),
+                    "src/config/src/lib.rs": "",
+                    "src/cloth/Cargo.toml": textwrap.dedent("""\
+                        [package]
+                        name = "owner_cloth"
+                        version = "0.1.0"
+                        edition = "2024"
+                        [dependencies]
+                        horizon-mod-api = { path = "../../../.horizon/sdk/api/crates/horizon-mod-api" }
+                        """),
+                    "src/cloth/src/lib.rs": "",
+                })
+            fx.stage(files)
+            cloth = (fx.pkg_root / "owner/src/cloth/Cargo.toml").read_text()
+            self.assertNotIn(".horizon/sdk", cloth)
+            self.assertIn("crates/horizon-mod-api", cloth)
+
     def test_refusals(self):
         with tempfile.TemporaryDirectory() as tmp:
             fx = Fixture(tmp)
@@ -249,14 +289,44 @@ class StageMod(unittest.TestCase):
                 source="#[mod_api::horizon_mod]\nimpl mod_api::Hooks for X {}\n",
                 native=native, extra={"src/helper.rs": "// helper\n"}))
             self.assertEqual((staged["id"], staged["crate"], staged["hooks"]),
-                             ("mix", "mod_mix", "mod_mix::hooks"))
+                             ("mix", "mod_mix", "mod_mix::__horizon_hooks"))
             manifest = (fx.pkg_root / "mix/Cargo.toml").read_text()
             self.assertIn('name = "smod-mix"', manifest)
             self.assertIn('crate-type = ["rlib"]', manifest)
             self.assertIn('horizon-mod-api = { path = "../../crates/horizon-mod-api", default-features = false }',
                           manifest)
             self.assertFalse((fx.pkg_root / "mix/src/__horizon_entry.rs").exists())
-            self.assertFalse((fx.pkg_root / "mix/src/lib.rs").read_text().count("__horizon_entry"))
+            root = (fx.pkg_root / "mix/src/lib.rs").read_text()
+            self.assertNotIn("__horizon_entry", root)
+            self.assertIn("pub fn __horizon_hooks() -> Box<dyn mod_api::Hooks> { crate::hooks() }", root)
+
+    def test_hooks_in_a_commented_attribute_are_not_mistaken_for_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            files = mod_files(
+                "comments", API_CARGO.format(id="comments"),
+                source="#[mod_api::horizon_mod]\nimpl mod_api::Hooks for Comments {}\n",
+                native="[[native.mixin]]\nid = 'x'\ntarget = 'game::f'\nkind = 'HEAD'\nhelper = 'h.rs'\n",
+                extra={"src/earlier.rs": "//! mentions #[mod_api::horizon_mod] in a comment\n"
+                                        "/* #[mod_api::horizon_mod] */\n"},
+            )
+            staged = fx.stage(files)
+            self.assertEqual(staged["hooks"], "mod_comments::__horizon_hooks")
+            self.assertIn("crate::hooks()", (fx.pkg_root / "comments/src/lib.rs").read_text())
+
+    def test_mixin_hooks_in_a_private_module_get_a_public_root_wrapper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            files = mod_files(
+                "private_hooks", API_CARGO.format(id="private_hooks"),
+                source="mod inner;\n",
+                native="[[native.module]]\nid = 'm'\nfile = 'crates/x/src/lib.rs'\nname = 'm'\nsource = 'src/m.rs'\n",
+                extra={"src/inner.rs": "#[mod_api::horizon_mod]\nimpl mod_api::Hooks for M {}\n"},
+            )
+            staged = fx.stage(files)
+            self.assertEqual(staged["hooks"], "mod_private_hooks::__horizon_hooks")
+            root = (fx.pkg_root / "private_hooks/src/lib.rs").read_text()
+            self.assertIn("pub fn __horizon_hooks() -> Box<dyn mod_api::Hooks> { crate::inner::hooks() }", root)
 
     def test_module_row_is_a_mixin_package(self):
         with tempfile.TemporaryDirectory() as tmp:

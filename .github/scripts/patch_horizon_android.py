@@ -9491,7 +9491,7 @@ fn run(args: &Args) -> Result<serde_json::Value, Failure> {
             .map_err(|e| Failure::Io(format!("{}: {e}", source_path.display())))?;
         let deps: Vec<serde_json::Value> = libs
             .iter()
-            .filter(|l| l.lib != *name && source.contains(&format!("{}::", l.lib)))
+            .filter(|l| l.lib != *name && names_crate(&source, &l.lib))
             .map(|l| {
                 json!({
                     "lib": l.lib,
@@ -9514,11 +9514,8 @@ fn run(args: &Args) -> Result<serde_json::Value, Failure> {
                     .get("package")
                     .and_then(toml::Value::as_str)
                     .map(|package| package.replace('-', "_"));
-                let named = source.contains(&format!("{ident}::"))
-                    || source.contains(&format!("use {ident}"))
-                    || package
-                        .as_ref()
-                        .is_some_and(|package| source.contains(&format!("{package}::")));
+                let named = names_crate(&source, &ident)
+                    || package.as_ref().is_some_and(|package| names_crate(&source, package));
                 if !named {
                     continue;
                 }
@@ -9835,51 +9832,118 @@ fn cfg_targets_android(key: &str) -> bool {
     key.contains("android")
         || key.contains("unix")
         || key.contains("not(target_os = \"macos\")")
+        || key.contains("not(target_arch = \"wasm32\")")
+        || key.contains("not(target_os = \"windows\")")
+        || key.contains("not(windows)")
 }
 
-/// Registry dependencies a source crate declares (ordinary and Android/unix target tables),
-/// excluding workspace path/git dependencies (those arrive as `deps` from `workspace_libs`).
+/// Whether `source` names the crate `lib` as a Rust path or import (not only via `lib::`).
+fn names_crate(source: &str, lib: &str) -> bool {
+    source.contains(&format!("{lib}::"))
+        || source.contains(&format!("use {lib} "))
+        || source.contains(&format!("use {lib};"))
+        || source.contains(&format!("use {lib}::"))
+        || source.contains(&format!("use ::{lib} "))
+        || source.contains(&format!("use ::{lib};"))
+        || source.contains(&format!("use ::{lib}::"))
+        || source.contains(&format!("extern crate {lib} "))
+        || source.contains(&format!("extern crate {lib};"))
+}
+
+fn add_registry_spec(specs: &mut Vec<(String, toml::Table)>, key: String, spec: toml::Table) {
+    if let Some((_, existing)) = specs.iter_mut().find(|(name, _)| *name == key) {
+        merge_dependency(existing, spec);
+    } else {
+        specs.push((key, spec));
+    }
+}
+
+/// Registry dependencies a source crate (and its workspace path dependencies) declare in
+/// ordinary and Android/unix target tables, with `workspace = true` entries resolved from
+/// the root manifest. Workspace path/git dependencies arrive as `deps` from `workspace_libs`.
 fn registry_dependency_specs(
     root: &Path,
     crate_path: &str,
 ) -> Result<Vec<(String, toml::Table)>, Failure> {
-    let manifest = root.join(crate_path).join("Cargo.toml");
-    let text = fs::read_to_string(&manifest)
-        .map_err(|e| Failure::Io(format!("{}: {e}", manifest.display())))?;
-    let table: toml::Table = toml::from_str(&text)
-        .map_err(|e| Failure::Io(format!("{}: {e}", manifest.display())))?;
+    let root_manifest = root.join("Cargo.toml");
+    let root_table: toml::Table = toml::from_str(
+        &fs::read_to_string(&root_manifest)
+            .map_err(|e| Failure::Io(format!("{}: {e}", root_manifest.display())))?,
+    )
+    .map_err(|e| Failure::Io(format!("{}: {e}", root_manifest.display())))?;
+    let workspace_deps = root_table
+        .get("workspace")
+        .and_then(toml::Value::as_table)
+        .and_then(|workspace| workspace.get("dependencies"))
+        .and_then(toml::Value::as_table)
+        .cloned()
+        .unwrap_or_default();
+    let root_canonical = root
+        .canonicalize()
+        .map_err(|e| Failure::Io(format!("{}: {e}", root.display())))?;
     let mut specs: Vec<(String, toml::Table)> = Vec::new();
-    let add_table = |dependencies: &toml::Table, specs: &mut Vec<(String, toml::Table)>| {
-        for (key, value) in dependencies {
-            let Some(spec) = dependency_table(value) else {
-                continue;
-            };
-            if spec.contains_key("path")
-                || spec.contains_key("git")
-                || spec.contains_key("workspace")
-            {
-                continue;
-            }
-            if let Some((_, existing)) = specs.iter_mut().find(|(name, _)| name == key) {
-                merge_dependency(existing, spec);
-            } else {
-                specs.push((key.clone(), spec));
+    let mut visited = std::collections::BTreeSet::new();
+    let mut pending = vec![crate_path.to_owned()];
+    while let Some(relative) = pending.pop() {
+        let dir = root.join(&relative);
+        let canonical = dir
+            .canonicalize()
+            .map_err(|e| Failure::Io(format!("{}: {e}", dir.display())))?;
+        if !visited.insert(canonical) {
+            continue;
+        }
+        let manifest = dir.join("Cargo.toml");
+        let table: toml::Table = toml::from_str(
+            &fs::read_to_string(&manifest)
+                .map_err(|e| Failure::Io(format!("{}: {e}", manifest.display())))?,
+        )
+        .map_err(|e| Failure::Io(format!("{}: {e}", manifest.display())))?;
+        let mut tables: Vec<&toml::Table> = Vec::new();
+        if let Some(toml::Value::Table(dependencies)) = table.get("dependencies") {
+            tables.push(dependencies);
+        }
+        if let Some(toml::Value::Table(targets)) = table.get("target") {
+            for (target, value) in targets {
+                if !cfg_targets_android(target) {
+                    continue;
+                }
+                if let Some(toml::Value::Table(dependencies)) = value
+                    .as_table()
+                    .and_then(|table| table.get("dependencies"))
+                {
+                    tables.push(dependencies);
+                }
             }
         }
-    };
-    if let Some(toml::Value::Table(dependencies)) = table.get("dependencies") {
-        add_table(dependencies, &mut specs);
-    }
-    if let Some(toml::Value::Table(targets)) = table.get("target") {
-        for (target, value) in targets {
-            if !cfg_targets_android(target) {
-                continue;
-            }
-            if let Some(toml::Value::Table(dependencies)) = value
-                .as_table()
-                .and_then(|table| table.get("dependencies"))
-            {
-                add_table(dependencies, &mut specs);
+        for dependencies in tables {
+            for (key, value) in dependencies {
+                let Some(mut spec) = dependency_table(value) else {
+                    continue;
+                };
+                if spec.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+                    let Some(base) = workspace_deps.get(key).and_then(dependency_table) else {
+                        continue;
+                    };
+                    let mut merged = base;
+                    spec.remove("workspace");
+                    merge_dependency(&mut merged, spec);
+                    spec = merged;
+                }
+                if let Some(path) = spec.get("path").and_then(toml::Value::as_str) {
+                    let dep_dir = dir.join(path);
+                    if let Ok(dep_canonical) = dep_dir.canonicalize()
+                        && dep_canonical.starts_with(&root_canonical)
+                        && dep_canonical.join("Cargo.toml").is_file()
+                        && let Ok(rel) = dep_canonical.strip_prefix(&root_canonical)
+                    {
+                        pending.push(rel.to_string_lossy().replace('\\', "/"));
+                    }
+                    continue;
+                }
+                if spec.contains_key("git") || spec.contains_key("workspace") {
+                    continue;
+                }
+                add_registry_spec(&mut specs, key.clone(), spec);
             }
         }
     }

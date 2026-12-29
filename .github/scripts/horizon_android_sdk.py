@@ -907,6 +907,11 @@ def lib_path(manifest: dict) -> str:
     return path
 
 
+def code_without_comments(text: str) -> str:
+    """Rust source with comments blanked, for finding attributes and markers in code only."""
+    return re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+
+
 def hooks_module(work: Path, lib_root: Path) -> str:
     """Where `#[mod_api::horizon_mod]` puts `hooks()`: the module of the file that has the attribute."""
     src = work / "src"
@@ -915,7 +920,7 @@ def hooks_module(work: Path, lib_root: Path) -> str:
         files.insert(0, lib_root)
     for file in files:
         text = file.read_text(encoding="utf-8", errors="replace")
-        if not HOOKS.search(text):
+        if not HOOKS.search(code_without_comments(text)):
             continue
         if file.resolve() == lib_root.resolve():
             return "crate::hooks"
@@ -959,21 +964,23 @@ def sdk_dep(spec, name: str, package: str, root: Path, work: Path) -> str:
     return f'{name} = {{ {", ".join(fields)} }}'
 
 
-def own_crate(work: Path, name: str, spec: dict) -> Path:
+def own_crate(work: Path, name: str, spec: dict, package_root: Path | None = None) -> Path:
     path = (work / spec["path"]).resolve()
-    if not path.is_relative_to(work.resolve()) or not (path / "Cargo.toml").is_file():
+    root = (package_root or work).resolve()
+    if not path.is_relative_to(root) or not (path / "Cargo.toml").is_file():
         raise Refused(f"E_OWN_CRATE: dependency {name} holds no crate inside the package at {spec['path']}")
     return path
 
 
 def rewrite_own(work: Path, root: Path, cargo: dict) -> None:
     """The mod's own path crates: their SDK dependency becomes this workspace's crate path too."""
+    package_root = work.resolve()
     pending = [(work, name, spec) for name, spec in (cargo.get("dependencies") or {}).items()
                if isinstance(spec, dict) and "path" in spec and not is_sdk(name, spec)]
     seen = set()
     while pending:
         at, name, spec = pending.pop()
-        path = own_crate(at, name, spec)
+        path = own_crate(at, name, spec, package_root)
         if path in seen:
             continue
         seen.add(path)
@@ -1210,9 +1217,16 @@ def stage_mixin_mod(pkg: dict, package_root: Path, root: Path) -> dict:
     if not source.is_file():
         raise Refused(f"has no crate root {pkg['lib_path']}")
     hooks = hooks_module(work, source)
-    if pkg["api_alias"]:
-        hooks = HOOKS_TOKEN.sub(pkg["api_alias"], hooks)
-    return {**pkg, "work": work, "hooks": hooks_in_crate(hooks, pkg["crate"])}
+    api_alias = pkg["api_alias"]
+    if api_alias:
+        hooks = HOOKS_TOKEN.sub(api_alias, hooks)
+    # The entry library is a separate crate: a hooks function inside a private module is not
+    # reachable from it. A public wrapper at the mod crate's root can always reach it.
+    api = api_alias or "mod_api"
+    root_text = source.read_text(encoding="utf-8")
+    wrapper = (f"\n#[doc(hidden)]\npub fn __horizon_hooks() -> Box<dyn {api}::Hooks> {{ {hooks}() }}\n")
+    source.write_text(root_text + wrapper, encoding="utf-8")
+    return {**pkg, "work": work, "hooks": f"{pkg['crate']}::__horizon_hooks"}
 
 
 def mixin_identity(packages: list[dict], build: str, release: str) -> tuple[str, str, str]:
