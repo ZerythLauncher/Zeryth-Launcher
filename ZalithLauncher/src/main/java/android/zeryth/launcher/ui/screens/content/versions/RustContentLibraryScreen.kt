@@ -99,6 +99,12 @@ fun RustContentLibraryScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val gameHome = remember(version) { version.getGameDir() }
+    val versionDir = remember(version) { version.getVersionPath() }
+    val horizonHome = remember(version, gameHome, versionDir) {
+        RustContentStore.horizonEngineHomeFor(version)
+    }
+    val isHorizon = horizonHome != null
+    val libraryHome = horizonHome ?: gameHome
     var reloadCounter by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var sortBySize by remember { mutableStateOf(false) }
@@ -126,7 +132,7 @@ fun RustContentLibraryScreen(
                             val col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                             if (cursor.moveToFirst() && col >= 0) cursor.getString(col) else null
                         }?.let { File(it).name } ?: "imported.zip"
-                    val dest = RustContentStore.destForName(gameHome, name)
+                    val dest = RustContentStore.destForName(libraryHome, name)
                     dest.parentFile?.mkdirs()
                     val part = File(dest.parentFile, "$name.part")
                     context.contentResolver.openInputStream(uri)?.use { input ->
@@ -149,9 +155,14 @@ fun RustContentLibraryScreen(
         ),
         Triple(NormalNavKey.Versions.ContentLibrary, versionsScreenKey, false)
     ) { isVisible ->
-        val entries = remember(reloadCounter) {
+        val entries = remember(reloadCounter, libraryHome, isHorizon) {
+            val mods = if (isHorizon) {
+                RustContentStore.listInstalledHorizonMods(libraryHome)
+            } else {
+                RustContentStore.listInstalledMods(libraryHome)
+            }
             val list = mutableListOf<LibraryEntry>()
-            RustContentStore.listInstalledMods(gameHome).forEach { mod ->
+            mods.forEach { mod ->
                 list += LibraryEntry(mod.file, LibraryKind.MOD, mod.name, mod.id, mod.enabled, mod.iconBytes)
             }
             list
@@ -218,8 +229,8 @@ fun RustContentLibraryScreen(
                             onClick = {
                                 eventViewModel.sendEvent(
                                     EventViewModel.Event.OpenFileManager(
-                                        rootPath = gameHome.absolutePath,
-                                        currentPath = gameHome.absolutePath
+                                        rootPath = libraryHome.absolutePath,
+                                        currentPath = libraryHome.absolutePath
                                     )
                                 )
                             }
@@ -279,9 +290,15 @@ fun RustContentLibraryScreen(
                                                     scope.launch {
                                                         withContext(Dispatchers.IO) {
                                                             runCatching {
-                                                                RustContentStore.writeModEnabled(
-                                                                    gameHome, entry.modId, checked
-                                                                )
+                                                                if (isHorizon) {
+                                                                    RustContentStore.writeHorizonModEnabled(
+                                                                        libraryHome, entry.modId, checked
+                                                                    )
+                                                                } else {
+                                                                    RustContentStore.writeModEnabled(
+                                                                        libraryHome, entry.modId, checked
+                                                                    )
+                                                                }
                                                             }.onFailure { submitFailure(it) }
                                                         }
                                                         reloadCounter++
@@ -316,10 +333,17 @@ fun RustContentLibraryScreen(
                     TextButton(
                         onClick = {
                             pendingDelete = null
+                            val target = entry
+                            val modId = target.modId
                             scope.launch {
                                 withContext(Dispatchers.IO) {
-                                    runCatching { entry.file.delete() }
-                                        .onFailure { submitFailure(it) }
+                                    runCatching {
+                                        if (isHorizon && modId != null) {
+                                            RustContentStore.deleteHorizonMod(libraryHome, modId)
+                                        } else {
+                                            target.file.delete()
+                                        }
+                                    }.onFailure { submitFailure(it) }
                                 }
                                 reloadCounter++
                             }

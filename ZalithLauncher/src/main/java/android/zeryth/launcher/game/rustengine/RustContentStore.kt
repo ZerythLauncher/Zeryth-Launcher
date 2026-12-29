@@ -1737,9 +1737,35 @@ object RustContentStore {
         Regex("""(?m)^\s*$key\s*=\s*["']([^"']+)["']""").find(text)?.groupValues?.get(1)
 
     /**
+     * The Horizon engine's `--game-dir` for [version], if it is a Horizon
+     * version: the same resolution the catalog store uses
+     * (`RustEngineLauncher.resolveEngineHome` over the version's game dir), so
+     * catalog installs and the Installed viewer always read the directory the
+     * engine actually launches with. Null for Starling versions.
+     */
+    fun horizonEngineHomeFor(version: android.zeryth.launcher.game.version.installed.Version): File? {
+        val config = version.getVersionConfig()
+        val kind = config.effectiveRustEngineKind(
+            if (config.rustEngine && config.rustEngineKind == null) {
+                version.getVersionInfo()?.minecraftVersion ?: version.getVersionName()
+            } else {
+                null
+            }
+        )
+        if (kind != android.zeryth.launcher.game.rustengine.RustEngineKind.HORIZON) return null
+        return RustEngineLauncher.resolveEngineHome(version.getGameDir(), version.getVersionPath())
+    }
+
+    /**
      * Installed Horizon mods for the manager's "Installed" marks: content mods
      * from `horizon-mods/<id>.hmod` and native mods from
      * `horizon-native-mods/<id>/horizon-mod.toml` directories.
+     *
+     * The folder scans are best-effort (a user can drop files in by hand), so
+     * catalog-installed native mods are also seeded from `native-mods.json`
+     * when their unpacked package folder is missing or unreadable — the engine
+     * still refuses to start without it, but the viewer can then uninstall it
+     * fully instead of stranding it.
      */
     fun listInstalledHorizonMods(gameHome: File): List<InstalledRustMod> {
         val states = horizonModListStates(gameHome)
@@ -1790,7 +1816,125 @@ object RustContentStore {
                     )
                 }
         }
+        // Seed catalog-installed natives whose package folder is missing or
+        // unreadable from the build record the engine itself loads, so they
+        // stay visible and removable instead of vanishing from the viewer
+        // while still (unstartably) installed.
+        val recordFile = File(gameHome, HORIZON_NATIVE_RECORD)
+        if (recordFile.isFile) {
+            val knownIds = native.map { it.id }.toSet()
+            val root = runCatching { JSONObject(recordFile.readText()) }.getOrNull()
+            val libraries = root?.optJSONArray("libraries")
+            if (libraries != null) {
+                for (i in 0 until libraries.length()) {
+                    val row = libraries.optJSONObject(i) ?: continue
+                    val id = row.optString("mod").takeIf { it.isNotBlank() } ?: continue
+                    if (id in knownIds) continue
+                    val identity = row.optString("identity")
+                    val version = identity.split("\\s+".toRegex())
+                        .getOrNull(2)?.takeIf { it.isNotBlank() } ?: ""
+                    val libFile = row.optString("file")
+                    val dir = File(nativeDir, id)
+                    val icon = File(dir, "icon.png").takeIf { it.isFile }?.let { file ->
+                        runCatching { file.readBytes() }.getOrNull()?.takeIf { it.size in 1..512 * 1024 }
+                    }
+                    native += InstalledRustMod(
+                        file = dir,
+                        id = id,
+                        name = id,
+                        version = version,
+                        nativeSource = true,
+                        enabled = states[id] != false,
+                        iconBytes = icon
+                    )
+                }
+            }
+        }
         return content + native
+    }
+
+    /**
+     * Turns a Horizon mod on/off exactly as the engine reads it: `horizon-mods.txt`
+     * `mod.<id>:true|false`, preserving every other line (key bindings, the wasm
+     * memory cap) the engine owns. Native mods are on unless the line says
+     * `false`; content mods are off unless it says `true` — a single line covers
+     * both (the engine's `ModList::is_on` for natives is disabled-check first,
+     * else enabled-check).
+     */
+    fun writeHorizonModEnabled(gameHome: File, id: String, enabled: Boolean) {
+        if (!isSafeRelativePath(id)) throw IllegalArgumentException("Unsafe mod id")
+        val file = File(gameHome, HORIZON_MOD_LIST_FILE)
+        val lines = (if (file.isFile) {
+            runCatching { file.readLines() }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }).toMutableList()
+        val line = "mod.$id:${if (enabled) "true" else "false"}"
+        val at = lines.indexOfFirst { it.trim() == "mod.$id:true" || it.trim() == "mod.$id:false" }
+        if (at >= 0) lines[at] = line else lines += line
+        file.writeText(lines.joinToString("\n") + "\n")
+    }
+
+    /**
+     * Removes every trace of a Horizon mod install so the engine no longer sees
+     * it: the `.hmod` (content), the unpacked native package folder, the
+     * `native-mods.json` library row + its `.so` beside it (leaving either would
+     * make the engine refuse to start), and its `horizon-mods.txt` line.
+     */
+    fun deleteHorizonMod(gameHome: File, id: String) {
+        if (!isSafeRelativePath(id)) throw IllegalArgumentException("Unsafe mod id")
+        // Content mod file(s) in horizon-mods/<id>.hmod (by manifest id when
+        // readable, else by file stem).
+        val contentDir = File(gameHome, HORIZON_MODS_DIR)
+        if (contentDir.isDirectory) {
+            contentDir.listFiles()
+                ?.filter { it.isFile && it.extension.lowercase() == "hmod" }
+                ?.forEach { file ->
+                    val stem = file.name.substringBeforeLast('.', file.name)
+                    val manifestId = parseModManifest(file).first.first
+                    if (stem == id || manifestId == id) {
+                        runCatching { file.delete() }
+                    }
+                }
+        }
+        // Unpacked native package folder.
+        runCatching { File(File(gameHome, HORIZON_NATIVE_MODS_DIR), id).takeIf { it.isDirectory }?.deleteRecursively() }
+        // native-mods.json row + library file, so the engine's native loader
+        // no longer demands (and verifies) a .so that is no longer there.
+        val recordFile = File(gameHome, HORIZON_NATIVE_RECORD)
+        if (recordFile.isFile) {
+            runCatching { JSONObject(recordFile.readText()) }.getOrNull()?.let { root ->
+                val old = root.optJSONArray("libraries") ?: JSONArray()
+                val libraries = JSONArray()
+                val libraryFiles = mutableListOf<String>()
+                for (i in 0 until old.length()) {
+                    val row = old.optJSONObject(i) ?: continue
+                    if (row.optString("mod") == id) {
+                        row.optString("file").takeIf { it.isNotBlank() }?.let { libraryFiles += it }
+                    } else {
+                        libraries.put(row)
+                    }
+                }
+                root.put("libraries", libraries)
+                val part = File(gameHome, "$HORIZON_NATIVE_RECORD.tmp")
+                part.writeText(root.toString(2))
+                if (!part.renameTo(recordFile)) {
+                    part.copyTo(recordFile, overwrite = true)
+                    part.delete()
+                }
+                for (libraryFile in libraryFiles) {
+                    if (!isSafeRelativePath(libraryFile)) continue
+                    runCatching { File(gameHome, libraryFile).takeIf { it.isFile }?.delete() }
+                }
+            }
+        }
+        // Its toggle line (other mods' lines and key bindings stay).
+        val listFile = File(gameHome, HORIZON_MOD_LIST_FILE)
+        if (listFile.isFile) {
+            val kept = runCatching { listFile.readLines() }.getOrDefault(emptyList())
+                .filter { it.trim() != "mod.$id:true" && it.trim() != "mod.$id:false" }
+            listFile.writeText(if (kept.isEmpty()) "" else kept.joinToString("\n") + "\n")
+        }
     }
 
     // ------------------------------------------------- Horizon native trust
