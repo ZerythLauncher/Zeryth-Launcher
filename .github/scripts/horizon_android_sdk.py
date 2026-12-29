@@ -770,7 +770,7 @@ def cargo_ndk_build(root: Path, env: dict, abi: str, profile: str, packages: lis
     command = [
         "cargo", "ndk", "-t", abi, "--platform", MIN_SDK,
         "check" if check else "build", BUILD_STD, "--profile", profile, "--lib",
-        "--no-default-features", "--features", "horizon-game/system-allocator",
+        "--no-default-features", "--features", "horizon-game/system-allocator,horizon-game/audio",
         *(flag for package in packages for flag in ("-p", package)),
         *(["--verbose"] if os.environ.get("HORIZON_SDK_VERBOSE") else []),
     ]
