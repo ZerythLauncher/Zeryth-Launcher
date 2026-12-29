@@ -1617,10 +1617,12 @@ object RustContentStore {
     ): ModLabStatus {
         val source = file.sha256.lowercase()
         if (index != null) {
-            index.readyFor(source, abi)?.let { return ModLabStatus.Ready(it) }
+            // A set/dependency job has its own library row (keyed by the job, not by
+            // this member's package source), so it must win over an older single row.
             if (jobId != null) {
                 index.readyForJob(jobId, abi)?.let { return ModLabStatus.Ready(it) }
             }
+            index.readyFor(source, abi)?.let { return ModLabStatus.Ready(it) }
             index.failureFor(projectId, source, abi)?.let {
                 // Only a settled failure is final. A non-settled row is a
                 // transient/lost job the user can still retry or that may
