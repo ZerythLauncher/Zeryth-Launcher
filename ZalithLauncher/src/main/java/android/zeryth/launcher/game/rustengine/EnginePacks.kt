@@ -213,6 +213,7 @@ object EnginePacks {
         val sha = pack.sha256.lowercase()
         val dir = File(root, "packs/$sha")
         if (currentPack(root, engine) == sha && packInstalled(dir, pack)) {
+            task?.updateProgress(1f)
             return@withContext dir
         }
 

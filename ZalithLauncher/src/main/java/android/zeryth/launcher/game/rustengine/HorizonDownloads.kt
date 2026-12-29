@@ -195,6 +195,26 @@ object HorizonDownloads {
     }
 
     /**
+     * `horizon-data.bin` is a snapshot of the prepared resources' small files
+     * (sounds.json is included; .ogg files are read from disk). If it was written
+     * before the audio was installed, its reader treats sounds.json as absent and
+     * the engine starts silent. Drop a snapshot older than the audio marker or
+     * sounds.json; the engine rewrites it with sounds.json included on next start.
+     */
+    private fun invalidateStalePreparedData(resourcesDir: File, force: Boolean = false) {
+        val bin = File(resourcesDir, "horizon-data.bin")
+        if (!bin.isFile) return
+        val marker = File(resourcesDir, AUDIO_MARKER)
+        val soundsJson = File(resourcesDir, "assets/minecraft/sounds.json")
+        val stale = force ||
+            (marker.isFile && bin.lastModified() < marker.lastModified()) ||
+            (soundsJson.isFile && bin.lastModified() < soundsJson.lastModified())
+        if (!stale) return
+        val deleted = bin.delete()
+        Logger.info(TAG, "Invalidated stale horizon-data.bin (deleted=$deleted, force=$force)")
+    }
+
+    /**
      * Mandatory full Minecraft audio for Horizon: every object under
      * minecraft/sounds.json and minecraft/sounds/ in asset-index.json is
      * downloaded from Mojang (with BMCLAPI mirror fallback), SHA-1 verified,
@@ -213,6 +233,7 @@ object HorizonDownloads {
         val totalBytes = objects.sumOf { maxOf(it.size, 0L) }
         val marker = File(resourcesDir, AUDIO_MARKER)
         if (markerMatches(marker, indexSha1, objects.size, totalBytes) && sizesComplete(objects)) {
+            invalidateStalePreparedData(resourcesDir)
             task?.updateProgress(1f)
             return@withContext resourcesDir
         }
@@ -290,6 +311,7 @@ object HorizonDownloads {
             .put("bytes", totalBytes)
             .toString() + "\n"
         EnginePacks.writeAtomically(marker, markerJson)
+        invalidateStalePreparedData(resourcesDir, force = true)
         task?.updateProgress(1f)
         task?.updateMessage(androidText("$label ${objects.size}/${objects.size}"))
         Logger.info(TAG, "Horizon audio complete: ${objects.size} files, $totalBytes bytes")

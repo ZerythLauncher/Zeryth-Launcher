@@ -50,7 +50,11 @@ import android.zeryth.launcher.game.download.jvm_server.JVMSocketServer
 import android.zeryth.launcher.game.download.jvm_server.JvmService
 import android.zeryth.launcher.game.path.getGameHome
 import android.zeryth.launcher.game.path.getVersionsHome
+import android.os.Build
+import android.zeryth.launcher.game.rustengine.EnginePacks
+import android.zeryth.launcher.game.rustengine.HorizonDownloads
 import android.zeryth.launcher.game.rustengine.RustEngineKind
+import android.zeryth.launcher.game.rustengine.RustEngineSupport
 import android.zeryth.launcher.game.version.download.BaseMinecraftDownloader
 import android.zeryth.launcher.game.version.download.MinecraftDownloader
 import android.zeryth.launcher.game.version.installed.VersionConfig
@@ -73,6 +77,16 @@ import org.apache.commons.io.FileUtils
 import java.io.File
 
 private const val TAG = "GameInstaller"
+
+/** One manifest fetch shared by the Rust engine/resource/audio install tasks. */
+private class RustManifestCache(private val context: Context) {
+    private var manifest: EnginePacks.Manifest? = null
+
+    suspend fun get(): EnginePacks.Manifest {
+        manifest?.let { return it }
+        return EnginePacks.fetchManifest(context).also { manifest = it }
+    }
+}
 
 /**
  * 在安装游戏前发现存在冲突的已安装版本，抛出这个异常
@@ -293,6 +307,11 @@ class GameInstaller(
                     quiltDir = pathConfig.quiltDir,
                     tempModsDir = pathConfig.tempModsDir
                 )
+
+                // Rust Engine: download engine pack, Horizon resources and the
+                // mandatory Horizon audio here (first install), with the install
+                // dialog's progress bars, instead of when the user hits Play.
+                addRustEngineTasks()
 
                 //最终游戏安装任务
                 addTask(
@@ -558,6 +577,60 @@ class GameInstaller(
                 modName = ModLoader.QUILT_API.displayName,
                 modVer = apiVersion.displayName
             )
+        }
+    }
+
+    /**
+     * Adds the Rust engine download tasks to the install phase. The launch flow
+     * still validates/reuses these artifacts, but first install downloads them
+     * in the "Installing Game" dialog with progress bars.
+     */
+    private fun MutableList<TitledTask>.addRustEngineTasks() {
+        val kind = info.rustEngineKind
+            ?: if (info.rustEngine) RustEngineKind.STARLING else null
+            ?: return
+        if (!RustEngineSupport.supports(kind, info.gameVersion)) return
+        val manifestCache = RustManifestCache(context)
+        val engineId = when (kind) {
+            RustEngineKind.STARLING -> "starling"
+            RustEngineKind.HORIZON -> "horizon"
+        }
+        val engineName = when (kind) {
+            RustEngineKind.STARLING -> context.getString(R.string.download_game_rust_engine_starling)
+            RustEngineKind.HORIZON -> context.getString(R.string.download_game_rust_engine_horizon)
+        }
+        addTask(
+            title = androidText(R.string.download_engine_pack, engineName),
+            icon = R.drawable.ic_download,
+            dispatcher = Dispatchers.IO
+        ) { task ->
+            val abi = Build.SUPPORTED_ABIS.firstOrNull()
+                ?: throw IllegalStateException("Cannot determine the device ABI")
+            if (kind == RustEngineKind.HORIZON && abi != "arm64-v8a") {
+                throw IllegalStateException(
+                    "Horizon Engine is only available on arm64-v8a devices (detected: $abi)"
+                )
+            }
+            EnginePacks.ensureEnginePack(context, manifestCache.get(), engineId, abi, task)
+        }
+        if (kind != RustEngineKind.HORIZON) return
+        addTask(
+            title = androidText(R.string.download_horizon_resources),
+            icon = R.drawable.ic_download,
+            dispatcher = Dispatchers.IO
+        ) { task ->
+            HorizonDownloads.ensureResources(context, manifestCache.get(), info.gameVersion, task)
+        }
+        addTask(
+            title = androidText(R.string.download_horizon_audio),
+            icon = R.drawable.ic_download,
+            dispatcher = Dispatchers.IO
+        ) { task ->
+            val resourcesDir = File(
+                File(context.filesDir, "horizon-resources"),
+                info.gameVersion
+            )
+            HorizonDownloads.ensureAudio(context, resourcesDir, task)
         }
     }
 
