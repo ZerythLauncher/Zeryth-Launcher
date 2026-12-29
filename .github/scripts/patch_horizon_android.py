@@ -10162,4 +10162,171 @@ replace_once(
     "zeryth-cache:wasm",
 )
 
+# --- 29. Zeryth H24: load native mod libraries from a private copy ------------
+# Android's shared storage (--game-dir) is mounted noexec, so dlopen() of an installed
+# lib<id>.so from there fails with EACCES ("Permission denied"), and the engine's refusal
+# exits (tripping the jni TLS assertion). Set HORIZON_NATIVE_LOAD_DIR to
+# <--home>/native-libs before loading, and have native_libraries::load copy each verified
+# library there (keyed by its sha256) before mapping it. The game-dir record and unpacked
+# package stay where they are; only the mapped ELF is on private storage. Startup refusal
+# paths also write their message to horizon-boot.log (stderr is invisible on Android).
+mod_host_nl = CRATES / "horizon-mod-host" / "src" / "native_libraries.rs"
+mod_host_loading = CRATES / "horizon-mod-host" / "src" / "loading.rs"
+replace_once(
+    game_lib_rs,
+    "        zeryth_set_cache_dir(&startup.launch().context.home.join(\".horizon-cache\"));\n"
+    "        horizon_mod_host::main_with_folder(&game_dir, startup);\n",
+    "        zeryth_set_cache_dir(&startup.launch().context.home.join(\".horizon-cache\"));\n"
+    "        zeryth_set_native_load_dir(&startup.launch().context.home.join(\"native-libs\"));\n"
+    "        horizon_mod_host::main_with_folder(&game_dir, startup);\n",
+    "zeryth_set_native_load_dir(&startup.launch()",
+)
+replace_once(
+    game_lib_rs,
+    "fn zeryth_set_cache_dir(cache_dir: &std::path::Path) {\n"
+    "    // SAFETY: called once at startup beside zeryth_set_native_root, before workers read it.\n"
+    "    unsafe {\n"
+    "        std::env::set_var(\"HORIZON_CACHE_DIR\", cache_dir);\n"
+    "    }\n"
+    "}\n",
+    "fn zeryth_set_cache_dir(cache_dir: &std::path::Path) {\n"
+    "    // SAFETY: called once at startup beside zeryth_set_native_root, before workers read it.\n"
+    "    unsafe {\n"
+    "        std::env::set_var(\"HORIZON_CACHE_DIR\", cache_dir);\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "/// Zeryth Android: app-private directory for the loaded native-mod libraries. Shared\n"
+    "/// storage is noexec, so each verified game-dir .so is copied here before dlopen.\n"
+    "#[cfg(target_os = \"android\")]\n"
+    "#[allow(unsafe_code)]\n"
+    "fn zeryth_set_native_load_dir(dir: &std::path::Path) {\n"
+    "    // SAFETY: called once at startup beside zeryth_set_native_root, before workers read it.\n"
+    "    unsafe {\n"
+    "        std::env::set_var(\"HORIZON_NATIVE_LOAD_DIR\", dir);\n"
+    "    }\n"
+    "}\n",
+    "fn zeryth_set_native_load_dir(",
+)
+replace_once(
+    mod_host_nl,
+    "    verify(folder, &record.libraries)?;\n"
+    "    let mut loaded = Vec::new();\n"
+    "    for row in &record.libraries {\n"
+    "        horizon_client::spans::startup::tick(\"mods.open\");\n"
+    "        let path = folder.join(&row.file);\n",
+    "    verify(folder, &record.libraries)?;\n"
+    "    let mut loaded = Vec::new();\n"
+    "    for row in &record.libraries {\n"
+    "        horizon_client::spans::startup::tick(\"mods.open\");\n"
+    "        // zeryth-native:copy — Zeryth Android: shared storage is noexec; map a private copy\n"
+    "        // of the verified library from HORIZON_NATIVE_LOAD_DIR (keyed by sha256) when set.\n"
+    "        let source = folder.join(&row.file);\n"
+    "        let path = match std::env::var_os(\"HORIZON_NATIVE_LOAD_DIR\") {\n"
+    "            Some(dir) if !dir.is_empty() => {\n"
+    "                let target_dir = std::path::PathBuf::from(dir).join(&row.sha256);\n"
+    "                std::fs::create_dir_all(&target_dir).map_err(|e| {\n"
+    "                    format!(\"mod {}: native load dir {}: {e}\", row.id, target_dir.display())\n"
+    "                })?;\n"
+    "                let target = target_dir.join(&row.file);\n"
+    "                let bytes = std::fs::read(&source)\n"
+    "                    .map_err(|e| format!(\"mod {}: {}: {e}\", row.id, row.file))?;\n"
+    "                if std::fs::read(&target).ok().as_deref() != Some(bytes.as_slice()) {\n"
+    "                    let temp = target_dir.join(format!(\"{}.{}.tmp\", row.file, std::process::id()));\n"
+    "                    std::fs::write(&temp, &bytes)\n"
+    "                        .map_err(|e| format!(\"mod {}: native load copy: {e}\", row.id))?;\n"
+    "                    std::fs::rename(&temp, &target)\n"
+    "                        .map_err(|e| format!(\"mod {}: native load rename: {e}\", row.id))?;\n"
+    "                }\n"
+    "                target\n"
+    "            }\n"
+    "            _ => source,\n"
+    "        };\n",
+    "zeryth-native:copy",
+)
+replace_once(
+    mod_host_nl,
+    "        Err(error) => {\n"
+    "            eprintln!(\"Horizon: refusing native startup: {error}\");\n"
+    "            std::process::exit(1);\n"
+    "        }\n",
+    "        Err(error) => {\n"
+    "            eprintln!(\"Horizon: refusing native startup: {error}\");\n"
+    "            // zeryth-native:log-folder\n"
+    "            horizon_client::android_main::bootlog(&format!(\n"
+    "                \"Horizon: refusing native startup: {error}\"\n"
+    "            ));\n"
+    "            std::process::exit(1);\n"
+    "        }\n",
+    "zeryth-native:log-folder",
+)
+replace_once(
+    mod_host_nl,
+    "        let libraries = result.unwrap_or_else(|error| {\n"
+    "            eprintln!(\"Horizon: refusing native startup: {error}\");\n"
+    "            std::process::exit(1);\n"
+    "        });\n",
+    "        let libraries = result.unwrap_or_else(|error| {\n"
+    "            eprintln!(\"Horizon: refusing native startup: {error}\");\n"
+    "            // zeryth-native:log-main\n"
+    "            horizon_client::android_main::bootlog(&format!(\n"
+    "                \"Horizon: refusing native startup: {error}\"\n"
+    "            ));\n"
+    "            std::process::exit(1);\n"
+    "        });\n",
+    "zeryth-native:log-main",
+)
+replace_once(
+    mod_host_loading,
+    "    if let Err(error) = mod_api::__private::initialize() {\n"
+    "        eprintln!(\"Horizon: refusing startup because mod instrumentation is unavailable: {error}\");\n"
+    "        std::process::exit(1);\n"
+    "    }\n",
+    "    if let Err(error) = mod_api::__private::initialize() {\n"
+    "        eprintln!(\"Horizon: refusing startup because mod instrumentation is unavailable: {error}\");\n"
+    "        // zeryth-startup:log-init\n"
+    "        horizon_client::android_main::bootlog(&format!(\n"
+    "            \"Horizon: refusing startup because mod instrumentation is unavailable: {error}\"\n"
+    "        ));\n"
+    "        std::process::exit(1);\n"
+    "    }\n",
+    "zeryth-startup:log-init",
+)
+replace_once(
+    mod_host_loading,
+    "        profiler_set_turn: mod_api::__private::profiler::set_turn,\n"
+    "    }) {\n"
+    "        eprintln!(\"Horizon: {error}\");\n"
+    "        std::process::exit(1);\n"
+    "    }\n",
+    "        profiler_set_turn: mod_api::__private::profiler::set_turn,\n"
+    "    }) {\n"
+    "        eprintln!(\"Horizon: {error}\");\n"
+    "        // zeryth-startup:log-platform\n"
+    "        horizon_client::android_main::bootlog(&format!(\"Horizon: {error}\"));\n"
+    "        std::process::exit(1);\n"
+    "    }\n",
+    "zeryth-startup:log-platform",
+)
+replace_once(
+    mod_host_loading,
+    "    let mut native = match native {\n"
+    "        Ok(native) => native,\n"
+    "        Err(error) => {\n"
+    "            eprintln!(\"Horizon: {error}\");\n"
+    "            std::process::exit(1);\n"
+    "        }\n"
+    "    };\n",
+    "    let mut native = match native {\n"
+    "        Ok(native) => native,\n"
+    "        Err(error) => {\n"
+    "            eprintln!(\"Horizon: {error}\");\n"
+    "            // zeryth-startup:log-runtime\n"
+    "            horizon_client::android_main::bootlog(&format!(\"Horizon: {error}\"));\n"
+    "            std::process::exit(1);\n"
+    "        }\n"
+    "    };\n",
+    "zeryth-startup:log-runtime",
+)
+
 print("patch: done")
