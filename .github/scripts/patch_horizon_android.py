@@ -10044,4 +10044,122 @@ for rel, content in (
         path.write_text(content, encoding="utf-8")
         print(f"patch: {path.relative_to(ROOT)}: written")
 
+# --- 28. Zeryth H23: private cache root for mod content overlays -------------
+# The launcher's --game-dir is on Android shared storage (/storage/emulated/0/...), where
+# symlinks and 0700/0600 permission changes are denied. Horizon builds the mod content and
+# resource-pack overlays by symlinking the prepared resources into `<game-dir>/.horizon-cache`
+# (`Overlay::link_children`), so enabling any mod fails at startup with EACCES
+# ("Permission denied (os error 13)"). The engine also keeps decoded-image, behaviour, recipe
+# and wasm caches there. Set HORIZON_CACHE_DIR to `<--home>/.horizon-cache` (the launcher passes
+# the app-private files dir as --home) before the engine starts, and make the cache paths prefer
+# that directory when set; desktop keeps the game-folder `.horizon-cache` as before.
+replace_once(
+    game_lib_rs,
+    "        let game_dir = startup.launch().context.game_dir.clone();\n"
+    "        zeryth_set_native_root(&game_dir);\n"
+    "        horizon_mod_host::main_with_folder(&game_dir, startup);\n",
+    "        let game_dir = startup.launch().context.game_dir.clone();\n"
+    "        zeryth_set_native_root(&game_dir);\n"
+    "        zeryth_set_cache_dir(&startup.launch().context.home.join(\".horizon-cache\"));\n"
+    "        horizon_mod_host::main_with_folder(&game_dir, startup);\n",
+    "zeryth_set_cache_dir(&startup.launch()",
+)
+replace_once(
+    game_lib_rs,
+    "fn zeryth_set_native_root(game_dir: &std::path::Path) {\n"
+    "    // SAFETY: called once at the start of `main`, before the engine starts any thread that\n"
+    "    // reads the environment, and the value is never changed after.\n"
+    "    unsafe {\n"
+    "        std::env::set_var(\"HORIZON_NATIVE_ROOT\", game_dir);\n"
+    "    }\n"
+    "}\n",
+    "fn zeryth_set_native_root(game_dir: &std::path::Path) {\n"
+    "    // SAFETY: called once at the start of `main`, before the engine starts any thread that\n"
+    "    // reads the environment, and the value is never changed after.\n"
+    "    unsafe {\n"
+    "        std::env::set_var(\"HORIZON_NATIVE_ROOT\", game_dir);\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "/// Zeryth Android: private cache root (HORIZON_CACHE_DIR). The game dir is on shared\n"
+    "/// storage, where symlinked mod overlays and private permissions are denied; --home is\n"
+    "/// the app-private files dir, where both work.\n"
+    "#[cfg(target_os = \"android\")]\n"
+    "#[allow(unsafe_code)]\n"
+    "fn zeryth_set_cache_dir(cache_dir: &std::path::Path) {\n"
+    "    // SAFETY: called once at startup beside zeryth_set_native_root, before workers read it.\n"
+    "    unsafe {\n"
+    "        std::env::set_var(\"HORIZON_CACHE_DIR\", cache_dir);\n"
+    "    }\n"
+    "}\n",
+    "fn zeryth_set_cache_dir(",
+)
+replace_once(
+    game_rs,
+    "    if options.prepare_caches {\n"
+    "        let cache_dir = std::env::current_dir()?.join(\".horizon-cache\");\n",
+    "    if options.prepare_caches {\n"
+    "        // zeryth-cache:prepare — prefer the private HORIZON_CACHE_DIR (Android --home).\n"
+    "        let cache_dir = match std::env::var_os(\"HORIZON_CACHE_DIR\") {\n"
+    "            Some(dir) => std::path::PathBuf::from(dir),\n"
+    "            None => std::env::current_dir()?.join(\".horizon-cache\"),\n"
+    "        };\n",
+    "zeryth-cache:prepare",
+)
+replace_once(
+    game_rs,
+    "    let cache_dir = std::env::current_dir()?.join(\".horizon-cache\");\n"
+    "    horizon_client::lan::recipe_snapshot::set_cache_dir(cache_dir.clone());\n"
+    "    horizon_client::hud::decode_cache::set_cache_dir(&cache_dir);\n",
+    "    // zeryth-cache:runtime — prefer the private HORIZON_CACHE_DIR (Android --home).\n"
+    "    let cache_dir = match std::env::var_os(\"HORIZON_CACHE_DIR\") {\n"
+    "        Some(dir) => std::path::PathBuf::from(dir),\n"
+    "        None => std::env::current_dir()?.join(\".horizon-cache\"),\n"
+    "    };\n"
+    "    horizon_client::lan::recipe_snapshot::set_cache_dir(cache_dir.clone());\n"
+    "    horizon_client::hud::decode_cache::set_cache_dir(&cache_dir);\n",
+    "zeryth-cache:runtime",
+)
+replace_once(
+    CLIENT / "src" / "game" / "modding" / "mods" / "mod.rs",
+    "    let cache = here.join(\".horizon-cache\");\n",
+    "    // zeryth-cache:content — mod overlay symlinks need a filesystem that allows them;\n"
+    "    // Android's shared game dir does not, so use the private HORIZON_CACHE_DIR.\n"
+    "    let cache = match std::env::var_os(\"HORIZON_CACHE_DIR\") {\n"
+    "        Some(dir) => std::path::PathBuf::from(dir),\n"
+    "        None => here.join(\".horizon-cache\"),\n"
+    "    };\n",
+    "zeryth-cache:content",
+)
+replace_once(
+    CLIENT / "src" / "game" / "world" / "packs" / "mod.rs",
+    "pub fn cache_dir() -> PathBuf {\n"
+    "    std::env::current_dir()\n"
+    "        .unwrap_or_default()\n"
+    "        .join(\".horizon-cache/resourcepacks\")\n"
+    "}\n",
+    "pub fn cache_dir() -> PathBuf {\n"
+    "    // zeryth-cache:resourcepacks — same private cache root as the mod content overlay.\n"
+    "    match std::env::var_os(\"HORIZON_CACHE_DIR\") {\n"
+    "        Some(dir) => std::path::PathBuf::from(dir).join(\"resourcepacks\"),\n"
+    "        None => std::env::current_dir()\n"
+    "            .unwrap_or_default()\n"
+    "            .join(\".horizon-cache/resourcepacks\"),\n"
+    "    }\n"
+    "}\n",
+    "zeryth-cache:resourcepacks",
+)
+replace_once(
+    CRATES / "horizon-mod-wasm" / "src" / "lib.rs",
+    "    let mut cache = module_cache::ModuleCache::new(game_dir.join(module_cache::CACHE_DIR));\n",
+    "    // zeryth-cache:wasm — private root keeping the `.horizon-cache/wasm` suffix the\n"
+    "    // compile child validates.\n"
+    "    let cache_root = match std::env::var_os(\"HORIZON_CACHE_DIR\") {\n"
+    "        Some(dir) => std::path::PathBuf::from(dir).join(\"wasm\"),\n"
+    "        None => game_dir.join(module_cache::CACHE_DIR),\n"
+    "    };\n"
+    "    let mut cache = module_cache::ModuleCache::new(cache_root);\n",
+    "zeryth-cache:wasm",
+)
+
 print("patch: done")
