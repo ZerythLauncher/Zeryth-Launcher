@@ -472,6 +472,27 @@ class MixinHelpers(unittest.TestCase):
         for name in ("serde", "serde_json", "bytemuck", "glam", "alpha_mod", "beta_mod"):
             self.assertIn(name, data["dependencies"])
 
+    def test_patched_manifest_includes_registry_deps_named_by_mirrors(self):
+        packages = [{"id": "alpha", "crate": "alpha_mod"}]
+        deps = [{"lib": "horizon_client", "package": "horizon-client", "path": "crates/horizon-client"}]
+        registry = [{"key": "winit", "line": 'winit = { version = "0.30.13", features = ["android-native-activity"] }'}]
+        text = sdk.patched_manifest("alpha", "horizon_patched", packages, deps, registry)
+        self.assertIn('winit = { version = "0.30.13", features = ["android-native-activity"] }', text)
+        import tomllib
+        parsed = tomllib.loads(text)
+        self.assertEqual(parsed["dependencies"]["winit"]["version"], "0.30.13")
+        self.assertEqual(parsed["dependencies"]["winit"]["features"], ["android-native-activity"])
+        self.assertEqual(parsed["dependencies"]["horizon_client"]["package"], "horizon-client")
+        # Common externs still fill anything the game did not name.
+        self.assertIn('serde = { version = "1", features = ["derive"] }', text)
+        # A malformed registry dependency from the host tool is refused, not written.
+        with self.assertRaises(sdk.Refused):
+            sdk.patched_manifest("alpha", "horizon_patched", packages, deps,
+                                 [{"key": "bad key", "line": "bad key = 1"}])
+        with self.assertRaises(sdk.Refused):
+            sdk.patched_manifest("alpha", "horizon_patched", packages, deps,
+                                 [{"key": "winit", "line": "other = 1"}])
+
     def test_library_package_is_the_cargo_package_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             fx = Fixture(tmp)

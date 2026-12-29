@@ -9500,11 +9500,39 @@ fn run(args: &Args) -> Result<serde_json::Value, Failure> {
                 })
             })
             .collect();
+        // Registry crates named by a mirrored ancestor `use` (or a copied body), such as
+        // `winit` for horizon-client's game root, are not workspace members. Include the
+        // source crate's own dependency declaration for each one named in the final source.
+        let source_crate = libs
+            .iter()
+            .find(|l| api_gen::patch::patch_crate(CRATE, &l.lib).as_str() == name.as_str());
+        let mut registry_deps = Vec::new();
+        if let Some(source_crate) = source_crate {
+            for (key, spec) in registry_dependency_specs(&args.source, &source_crate.path)? {
+                let ident = key.replace('-', "_");
+                let package = spec
+                    .get("package")
+                    .and_then(toml::Value::as_str)
+                    .map(|package| package.replace('-', "_"));
+                let named = source.contains(&format!("{ident}::"))
+                    || source.contains(&format!("use {ident}"))
+                    || package
+                        .as_ref()
+                        .is_some_and(|package| source.contains(&format!("{package}::")));
+                if !named {
+                    continue;
+                }
+                if let Some(line) = registry_dependency_line(&key, &spec) {
+                    registry_deps.push(json!({"key": key, "line": line}));
+                }
+            }
+        }
         crates.push(json!({
             "name": name,
             "package": name,
             "dir": dir.display().to_string(),
             "deps": deps,
+            "registry_deps": registry_deps,
         }));
     }
 
@@ -9765,6 +9793,133 @@ struct WorkspaceLib {
     lib: String,
     package: String,
     path: String,
+}
+
+/// A dependency table from a crate's Cargo.toml, as an inline table spec.
+fn dependency_table(value: &toml::Value) -> Option<toml::Table> {
+    match value {
+        toml::Value::String(version) => {
+            let mut table = toml::Table::new();
+            table.insert("version".into(), toml::Value::String(version.clone()));
+            Some(table)
+        }
+        toml::Value::Table(table) => Some(table.clone()),
+        _ => None,
+    }
+}
+
+/// Merges a target-specific dependency declaration into its ordinary one, unioning features
+/// (Cargo's target tables add features; they do not replace the ordinary feature set).
+fn merge_dependency(into: &mut toml::Table, spec: toml::Table) {
+    if let Some(toml::Value::Array(extra)) = spec.get("features") {
+        let features = into
+            .entry("features")
+            .or_insert_with(|| toml::Value::Array(Vec::new()));
+        if let toml::Value::Array(current) = features {
+            for feature in extra {
+                if !current.contains(feature) {
+                    current.push(feature.clone());
+                }
+            }
+        }
+    }
+    for (key, value) in spec {
+        if key != "features" {
+            into.insert(key, value);
+        }
+    }
+}
+
+/// Whether a `[target.<key>.dependencies]` key applies to the Android target this compiler builds.
+fn cfg_targets_android(key: &str) -> bool {
+    key.contains("android")
+        || key.contains("unix")
+        || key.contains("not(target_os = \"macos\")")
+}
+
+/// Registry dependencies a source crate declares (ordinary and Android/unix target tables),
+/// excluding workspace path/git dependencies (those arrive as `deps` from `workspace_libs`).
+fn registry_dependency_specs(
+    root: &Path,
+    crate_path: &str,
+) -> Result<Vec<(String, toml::Table)>, Failure> {
+    let manifest = root.join(crate_path).join("Cargo.toml");
+    let text = fs::read_to_string(&manifest)
+        .map_err(|e| Failure::Io(format!("{}: {e}", manifest.display())))?;
+    let table: toml::Table = toml::from_str(&text)
+        .map_err(|e| Failure::Io(format!("{}: {e}", manifest.display())))?;
+    let mut specs: Vec<(String, toml::Table)> = Vec::new();
+    let add_table = |dependencies: &toml::Table, specs: &mut Vec<(String, toml::Table)>| {
+        for (key, value) in dependencies {
+            let Some(spec) = dependency_table(value) else {
+                continue;
+            };
+            if spec.contains_key("path")
+                || spec.contains_key("git")
+                || spec.contains_key("workspace")
+            {
+                continue;
+            }
+            if let Some((_, existing)) = specs.iter_mut().find(|(name, _)| name == key) {
+                merge_dependency(existing, spec);
+            } else {
+                specs.push((key.clone(), spec));
+            }
+        }
+    };
+    if let Some(toml::Value::Table(dependencies)) = table.get("dependencies") {
+        add_table(dependencies, &mut specs);
+    }
+    if let Some(toml::Value::Table(targets)) = table.get("target") {
+        for (target, value) in targets {
+            if !cfg_targets_android(target) {
+                continue;
+            }
+            if let Some(toml::Value::Table(dependencies)) = value
+                .as_table()
+                .and_then(|table| table.get("dependencies"))
+            {
+                add_table(dependencies, &mut specs);
+            }
+        }
+    }
+    Ok(specs)
+}
+
+fn inline_toml(value: &toml::Value) -> Option<String> {
+    match value {
+        toml::Value::String(text) => serde_json::to_string(text).ok(),
+        toml::Value::Boolean(flag) => Some(flag.to_string()),
+        toml::Value::Integer(number) => Some(number.to_string()),
+        toml::Value::Float(number) => Some(number.to_string()),
+        toml::Value::Array(items) => {
+            let values: Option<Vec<String>> = items.iter().map(inline_toml).collect();
+            Some(format!("[{}]", values?.join(", ")))
+        }
+        toml::Value::Table(table) => {
+            let mut parts = Vec::new();
+            for (key, value) in table {
+                parts.push(format!("{key} = {}", inline_toml(value)?));
+            }
+            Some(format!("{{ {} }}", parts.join(", ")))
+        }
+        _ => None,
+    }
+}
+
+fn registry_dependency_line(key: &str, spec: &toml::Table) -> Option<String> {
+    let mut spec = spec.clone();
+    // A dependency the game enables through a default feature must be available to the patch
+    // crate unconditionally: the patch crate has no feature table of its own.
+    spec.remove("optional");
+    let mut parts = Vec::new();
+    for (name, value) in spec {
+        parts.push(format!("{name} = {}", inline_toml(&value)?));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(format!("{key} = {{ {} }}", parts.join(", ")))
 }
 
 /// Every workspace crate under `<root>/crates/*/Cargo.toml`, with its package and library name.

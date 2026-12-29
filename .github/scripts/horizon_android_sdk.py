@@ -1236,8 +1236,10 @@ COMMON_PATCH_DEPS = (
 )
 
 
-def patched_manifest(set_id: str, name: str, packages: list[dict], deps: list[dict]) -> str:
-    """`Cargo.toml` of one patch crate `hzpatch-<set_id>-<name>`: its mods, workspace deps, common externs."""
+def patched_manifest(set_id: str, name: str, packages: list[dict], deps: list[dict],
+                     registry_deps: list[dict] | None = None) -> str:
+    """`Cargo.toml` of one patch crate `hzpatch-<set_id>-<name>`: its mods, workspace and registry deps,
+    common externs."""
     lines = [
         "[package]",
         f'name = "hzpatch-{set_id}-{name}"',
@@ -1263,6 +1265,14 @@ def patched_manifest(set_id: str, name: str, packages: list[dict], deps: list[di
             continue
         entries[lib] = (f'{lib} = {{ path = "../../{dep["path"]}", package = "{dep["package"]}", '
                         f'default-features = false }}')
+    for dep in registry_deps or []:
+        if not isinstance(dep, dict):
+            raise Refused("wrote an invalid registry dependency")
+        key, line = dep.get("key"), dep.get("line")
+        if not (isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]+", key)
+                and isinstance(line, str) and line.startswith(f"{key} = ")):
+            raise Refused("wrote an invalid registry dependency")
+        entries.setdefault(key, line)
     for key, line in COMMON_PATCH_DEPS:
         entries.setdefault(key, line)
     lines.extend(entries.values())
@@ -1417,8 +1427,12 @@ def stage_mixin_set(packages: list[dict], root: Path, out: Path, build: str, rel
         deps = crate.get("deps") or []
         if not isinstance(deps, list):
             raise Refused("wrote invalid patch crate dependencies")
-        (folder / "Cargo.toml").write_text(patched_manifest(set_id, name, packages, deps),
-                                           encoding="utf-8")
+        registry_deps = crate.get("registry_deps") or []
+        if not isinstance(registry_deps, list):
+            raise Refused("wrote invalid registry patch crate dependencies")
+        (folder / "Cargo.toml").write_text(
+            patched_manifest(set_id, name, packages, deps, registry_deps),
+            encoding="utf-8")
         patches.append(name)
     library = package_root / f"{set_id}-library"
     if library.exists():
