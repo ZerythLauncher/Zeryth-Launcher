@@ -560,6 +560,17 @@ class MixinHelpers(unittest.TestCase):
 
 
 
+class StripShippedCopy(unittest.TestCase):
+    def test_strips_and_removes_rustc_from_the_shipped_copy(self):
+        calls = []
+        sdk.strip_library("llvm-strip", "llvm-objcopy", "target/lib.so", "out/lib.so",
+                          runner=lambda command: calls.append(list(map(str, command))))
+        self.assertEqual(calls, [
+            ["llvm-strip", "--strip-unneeded", "-o", "out/lib.so", "target/lib.so"],
+            ["llvm-objcopy", "--remove-section=.rustc", "out/lib.so"],
+        ])
+
+
 class EntrySource(unittest.TestCase):
     def test_template_markers(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -173,3 +173,19 @@ LOCAL_SRC_FILES := flite_cmu_us_kal16.c
 include $(BUILD_SHARED_LIBRARY)
 
 LOCAL_PATH := $(HERE_PATH)
+
+
+# Zeryth on-demand Rust engines: tiny NativeActivity shims kept in the APK;
+# the real engine closure lives in filesDir/engine-packs/<engine>/ and is
+# loaded by EnginePacks (Java) and these shims. See zeryth_bootstrap_common.h.
+include $(CLEAR_VARS)
+LOCAL_MODULE := zeryth_bootstrap_starling
+LOCAL_LDLIBS := -ldl -llog
+LOCAL_SRC_FILES := zeryth_bootstrap_starling.c
+include $(BUILD_SHARED_LIBRARY)
+
+include $(CLEAR_VARS)
+LOCAL_MODULE := zeryth_bootstrap_horizon
+LOCAL_LDLIBS := -ldl -llog
+LOCAL_SRC_FILES := zeryth_bootstrap_horizon.c
+include $(BUILD_SHARED_LIBRARY)

@@ -34,9 +34,9 @@ jobs:
   # pinned horizon-rust/horizon checkout with the small NativeActivity shim in
   # .github/scripts/patch_horizon_android.py. LGPL-3.0-or-later: Horizon's source
   # at the pin below plus that patch script are the corresponding source for
-  # the libhorizon.so shipped in the APK; keep both available (source offer).
-  # Spike status: arm64 only, no mod-host/wasm mod loading; replace once
-  # Horizon ships its own Android build or the full integration lands.
+  # the libhorizon.so engine pack published here (source offer); keep both
+  # available. The libs and prepared resources are packaged as on-demand
+  # downloads and never baked into the APK (only the tiny bootstrap remains).
   engine-libs-horizon:
     if: github.event_name != 'pull_request'
     name: Horizon engine libs (arm64 spike)
@@ -46,6 +46,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - name: Install patchelf (engine pack RUNPATH)
+        run: |
+          if ! command -v patchelf >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y patchelf
+          fi
+          patchelf --version
 
       - name: Checkout Horizon engine source (pinned f9633b47, horizon-rust/horizon)
         uses: actions/checkout@v4
@@ -191,17 +199,12 @@ jobs:
           echo "=== dyn-syms exports ==="
           "$NDK_BIN/llvm-readelf" --dyn-syms "$OUT/libhorizon.so" | grep -E "android_main|JNI_OnLoad|Java_android_zeryth_launcher_engine_HorizonActivity"
 
-      - name: Upload Horizon engine libs (arm64)
-        uses: actions/upload-artifact@v7
-        with:
-          name: horizon-libs-arm64
-          path: horizon-build/arm64-v8a
-          if-no-files-found: error
-
       # Prepared Horizon resources (H3): horizon-prepare --prepare from Mojang's
       # pinned 26.4.1 inputs (research-lock.json: manifest 2e78ccd2, client
       # c51ee711, server 20079a47, java_major 25). Libraries and the non-sound
-      # asset objects are cached; sounds (~380MB) stay out (optional, silent).
+      # asset objects are cached; the full ~380MB Minecraft sounds/music set is
+      # NOT baked here: the app downloads it mandatorily on first launch with a
+      # progress bar (and SHA-1 verifies every object).
       - name: Set up JDK 25 for horizon-prepare exporters
         uses: actions/setup-java@v6
         with:
@@ -262,7 +265,8 @@ jobs:
             if [ "$got" != "$sha" ]; then echo "sha1 mismatch $out: $got != $sha" >&2; exit 1; fi
             mv "$out.tmp" "$out"
           ' < "$RUNNER_TEMP/libs.tsv"
-          # Assets: index + every non-sound object (sounds are ~380MB and optional).
+          # Assets: index + every non-sound object; the app downloads the
+          # mandatory ~380MB sound/music objects on first Horizon launch.
           idx_url=$(jq -r '.assetIndex.url' "$MC/26.4.1.json")
           idx_sha=$(jq -r '.assetIndex.sha1' "$MC/26.4.1.json")
           idx_id=$(jq -r '.assetIndex.id' "$MC/26.4.1.json")
@@ -301,6 +305,8 @@ jobs:
             --assets-dir "$BASE/assets" \
             --output "$OUT" 2>&1 | tee /tmp/horizon-prepare.log
           test -f "$OUT/horizon-resources.json"
+          test -f "$OUT/asset-index.json" || { echo "::error::asset-index.json missing from horizon-prepare output"; exit 1; }
+          echo "asset-index.json sha1: $(sha1sum "$OUT/asset-index.json" | cut -d' ' -f1)"
 
       - name: Bundle Starling MCPE touch textures (bedrock overlay, ~75 KB)
         run: |
@@ -332,11 +338,20 @@ jobs:
           echo "tree listing head:"
           find "$OUT" -maxdepth 3 -type f | sort | head -30
 
-      - name: Upload Horizon prepared resources (26.4.1)
+      - name: Package Horizon engine pack and resources (on-demand downloads)
+        run: |
+          set -euo pipefail
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p dist
+          python3 .github/scripts/engine_pack.py pack --kind horizon --abi arm64-v8a --src horizon-build/arm64-v8a --output dist/horizon-arm64-v8a.zip --readelf "$NDK_BIN/llvm-readelf" --patchelf patchelf --build f9633b47a8d4066fca9b6a19e5ae49fc0c54a391 --source-offer "https://github.com/horizon-rust/horizon/tree/f9633b47a8d4066fca9b6a19e5ae49fc0c54a391" --license LGPL-3.0-or-later
+          python3 .github/scripts/engine_pack.py resources --version 26.4.1 --src horizon-prepared/26.4.1 --output dist/horizon-resources-26.4.1.zip --build f9633b47a8d4066fca9b6a19e5ae49fc0c54a391 --source-offer "https://github.com/horizon-rust/horizon/tree/f9633b47a8d4066fca9b6a19e5ae49fc0c54a391" --license LGPL-3.0-or-later
+          ls -lh dist
+
+      - name: Upload Horizon engine pack and resources
         uses: actions/upload-artifact@v7
         with:
-          name: horizon-resources-26.4.1
-          path: horizon-prepared/26.4.1
+          name: engine-packs-horizon
+          path: dist/*
           if-no-files-found: error
 
   build:
@@ -362,6 +377,14 @@ jobs:
         uses: actions/checkout@v6
         with:
           submodules: recursive
+
+      - name: Install patchelf (engine pack RUNPATH)
+        run: |
+          if ! command -v patchelf >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y patchelf
+          fi
+          patchelf --version
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -408,8 +431,10 @@ jobs:
           # exactly the ABIs it built, so one arch can never restore another
           # arch's libs (the old arm64-only key/path did when the full matrix
           # ran).
-          path: ZalithLauncher/src/main/jniLibs
-          key: engine-libs-starling-v0.9.3-${{ matrix.arch }}-${{ hashFiles('.github/workflows/build.yml', '.github/scripts/patch_starling_display_name.py', '.github/scripts/collect_engine_dylibs.py') }}
+          path: |
+            ZalithLauncher/src/main/jniLibs
+            engine-packs/starling
+          key: engine-libs-starling-v0.9.3-ondemand-v1-${{ matrix.arch }}-${{ hashFiles('.github/workflows/build.yml', '.github/scripts/patch_starling_display_name.py', '.github/scripts/collect_engine_dylibs.py', '.github/scripts/engine_pack.py') }}
 
       - name: Checkout Starling engine source (pinned v0.9.3, Sunrise)
         if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
@@ -545,13 +570,15 @@ jobs:
             fi
             (cd starling-src && RUSTFLAGS="$FLAGS" cargo ndk -t "$abi" --platform 26 build -Zbuild-std=std,panic_unwind --profile fast -p sunrise-android)
             OUT="ZalithLauncher/src/main/jniLibs/$abi"
-            mkdir -p "$OUT"
+            ENGINE_OUT="engine-packs/starling/$abi"
+            mkdir -p "$OUT" "$ENGINE_OUT"
             built="starling-src/target/$triple/fast/libsunrise_android.so"
-            "$NDK_BIN/llvm-strip" --strip-unneeded -o "$OUT/libsunrise_android.so" "$built"
+            "$NDK_BIN/llvm-strip" --strip-unneeded -o "$ENGINE_OUT/libsunrise_android.so" "$built"
+            "$NDK_BIN/llvm-objcopy" --remove-section=.rustc "$ENGINE_OUT/libsunrise_android.so"
             if [ -n "$STAGED" ]; then
               # The game's other libraries, by DT_NEEDED closure (build_apk.py rust_dylibs).
-              python3 .github/scripts/collect_engine_dylibs.py "$built" "$OUT" "$NDK_BIN"
-              test -f "$OUT/libemutls.so" || { echo "error: libemutls.so not collected (link order?)"; exit 1; }
+              python3 .github/scripts/collect_engine_dylibs.py "$built" "$ENGINE_OUT" "$NDK_BIN"
+              test -f "$ENGINE_OUT/libemutls.so" || { echo "error: libemutls.so not collected (link order?)"; exit 1; }
             fi
             for spec in "libstarling_java.so:" "libstarling_javac.so:-DJAVAC"; do
               name="${spec%%:*}"; flag="${spec#*:}"
@@ -593,15 +620,32 @@ jobs:
             echo "::error::Official prebuilt engine libs are arm64-only; pass build_engine_source=true for arch ${{ matrix.arch }}"
             exit 1
           fi
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          STAGE="$RUNNER_TEMP/starling-official"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          unzip -o -q /tmp/starling.apk 'lib/arm64-v8a/*.so' -d "$STAGE"
+          mv "$STAGE/lib/arm64-v8a"/*.so "$STAGE/"
+          rm -rf "$STAGE/lib"
           OUT="ZalithLauncher/src/main/jniLibs/arm64-v8a"
-          mkdir -p "$OUT"
-          unzip -o -q /tmp/starling.apk 'lib/arm64-v8a/*.so' -d "$OUT"
-          mv "$OUT/lib/arm64-v8a"/*.so "$OUT/"
-          rm -rf "$OUT/lib"
-          for lib in libsunrise_android.so libemutls.so libstarling_java.so libstarling_javac.so libmod_api.so libsunrise_core.so libc++_shared.so; do
-            test -f "$OUT/$lib" || { echo "::error::official engine libs incomplete: $lib missing"; exit 1; }
+          ENGINE_OUT="engine-packs/starling/arm64-v8a"
+          mkdir -p "$OUT" "$ENGINE_OUT"
+          # The Rust engine closure goes to the on-demand pack (no .rustc section
+          # in shipped copies). Only small launchers/hooks stay in the APK.
+          for lib in libsunrise_android.so libsunrise_mod_host.so libsunrise_core.so libsunrise_mod_runtime.so libmod_api.so libmod_vocab.so libjei.so libemutls.so; do
+            test -f "$STAGE/$lib" || { echo "::error::official engine libs incomplete: $lib missing"; exit 1; }
+            "$NDK_BIN/llvm-strip" --strip-unneeded -o "$ENGINE_OUT/$lib" "$STAGE/$lib"
+            "$NDK_BIN/llvm-objcopy" --remove-section=.rustc "$ENGINE_OUT/$lib"
           done
-          ls -la "$OUT"
+          for lib in libstarling_java.so libstarling_javac.so libc++_shared.so libhook_impl.so libmain_hook.so libfile_redirect_hook.so libadrenotools.so; do
+            if [ -f "$STAGE/$lib" ]; then
+              cp "$STAGE/$lib" "$OUT/$lib"
+            fi
+          done
+          for lib in libstarling_java.so libstarling_javac.so libc++_shared.so; do
+            test -f "$OUT/$lib" || { echo "::error::official support libs incomplete: $lib missing"; exit 1; }
+          done
+          ls -la "$OUT" "$ENGINE_OUT"
 
       - name: Fetch Starling data assets (pinned v0.9.3 release, sha256-verified)
         run: |
@@ -613,58 +657,32 @@ jobs:
           unzip -o -q /tmp/starling.apk 'assets/diagnostic-fonts/*' -d /tmp/starling-assets
           cp /tmp/starling-assets/assets/diagnostic-fonts/*.ttf ZalithLauncher/src/main/assets/diagnostic-fonts/
 
-      # Horizon spike: only the arm64-v8a APK ships libhorizon.so (HorizonEngineLauncher
-      # is arm64-only); 'all' in the release matrix builds arm64-v8a too.
-      - name: Download Horizon engine libs (arm64 spike)
-        if: matrix.arch == 'arm64' || matrix.arch == 'all'
-        uses: actions/download-artifact@v8
-        with:
-          name: horizon-libs-arm64
-          path: horizon-libs-arm64
-
-      - name: Install Horizon engine libs into jniLibs (arm64)
-        if: matrix.arch == 'arm64' || matrix.arch == 'all'
+      # Engines and Horizon resources are NOT packaged into the APK anymore:
+      # only the tiny NativeActivity bootstraps ship in jniLibs; the launcher
+      # downloads the verified engine/resource packs on first use (progress in
+      # the launch task). Package the Starling engine pack(s) for publishing.
+      - name: Package Starling engine packs
         run: |
           set -euo pipefail
-          OUT="ZalithLauncher/src/main/jniLibs/arm64-v8a"
-          mkdir -p "$OUT"
-          test -f horizon-libs-arm64/libhorizon.so || { echo "::error::libhorizon.so missing from horizon-libs-arm64 artifact"; exit 1; }
-          count=0
-          for lib in horizon-libs-arm64/*.so; do
-            name=$(basename "$lib")
-            # Horizon's own libraries (restored from the Starling jniLibs cache of an earlier build)
-            # are replaced; any other existing name is a Starling library and a real collision.
-            case "$name" in
-              libhorizon.so|libhz_*.so) ;;
-              *) if [ -e "$OUT/$name" ]; then
-                   echo "::error::Horizon library $name collides with a Starling engine library already in jniLibs"
-                   exit 1
-                 fi ;;
-            esac
-            cp "$lib" "$OUT/$name"
-            count=$((count + 1))
+          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p dist
+          shopt -s nullglob
+          found=0
+          for dir in engine-packs/starling/*; do
+            [ -d "$dir" ] || continue
+            abi=$(basename "$dir")
+            python3 .github/scripts/engine_pack.py pack --kind starling --abi "$abi" --src "$dir" --output "dist/starling-$abi.zip" --readelf "$NDK_BIN/llvm-readelf" --patchelf patchelf --build "v0.9.3-e8f7d152" --source-offer "https://github.com/starling-client/starling/tree/v0.9.3" --license "PolyForm-Shield-1.0.0+Sunrise-Additional-Terms-1.0"
+            found=1
           done
-          echo "Installed $count Horizon libraries into $OUT"
-          ls -lh "$OUT"/libhorizon.so "$OUT"
+          test "$found" = 1 || { echo "::error::no Starling engine pack staged"; exit 1; }
+          ls -lh dist
 
-      # Prepared Horizon resources (horizon-prepare output, ~334 MB raw /
-      # ~36 MiB compressed): HorizonEngineLauncher extracts
-      # assets/horizon-resources/<vanillaId>/** into filesDir on first launch.
-      - name: Download Horizon prepared resources (arm64 spike)
-        if: matrix.arch == 'arm64' || matrix.arch == 'all'
-        uses: actions/download-artifact@v8
+      - name: Upload Starling engine packs
+        uses: actions/upload-artifact@v7
         with:
-          name: horizon-resources-26.4.1
-          path: ZalithLauncher/src/main/assets/horizon-resources/26.4.1
-
-      - name: Verify Horizon prepared resources in APK assets (arm64 spike)
-        if: matrix.arch == 'arm64' || matrix.arch == 'all'
-        run: |
-          set -euo pipefail
-          DIR="ZalithLauncher/src/main/assets/horizon-resources/26.4.1"
-          test -f "$DIR/horizon-resources.json" || { echo "::error::horizon-resources.json missing in $DIR"; exit 1; }
-          du -sh "$DIR"
-          echo "files: $(find "$DIR" -type f | wc -l)"
+          name: engine-packs-starling-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
 
       - name: Build APK for ${{ matrix.arch }}
         run: |
@@ -697,3 +715,60 @@ jobs:
         with:
           name: debug apk (${{ matrix.arch }})
           path: ZalithLauncher/build/outputs/apk/debug/*.apk
+
+  publish-engine-packs:
+    if: github.event_name != 'pull_request'
+    needs: [engine-libs-horizon, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download engine pack artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: engine-packs-*
+          path: dist
+          merge-multiple: true
+
+      - name: Fetch current engine manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p old
+          gh release download engine-packs-manifest --pattern manifest.json --dir old 2>/dev/null || true
+          [ -f old/manifest.json ] || echo '{}' > old/manifest.json
+          cat old/manifest.json | head -c 500 || true
+
+      - name: Publish engine packs and manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(dist/*.zip)
+          test ${#zips[@]} -gt 0 || { echo "::error::no engine pack zips downloaded"; exit 1; }
+          # One immutable release per distinct pack content: pushes with unchanged
+          # engine/resources reuse the same tag instead of accumulating releases.
+          tag="engine-packs-$(sha256sum dist/*.zip | sort -k2 | sha256sum | cut -c1-12)"
+          echo "Publishing engine packs to $tag"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "Engine packs ${tag#engine-packs-}" \
+              --notes "On-demand Starling/Horizon engine packs and Horizon resources (built from ${GITHUB_SHA})." \
+              --latest=false
+          fi
+          gh release upload "$tag" dist/*.zip --clobber
+          python3 .github/scripts/engine_pack.py manifest \
+            --old old/manifest.json --dist dist --repo "$REPO" --tag "$tag" --output dist/manifest.json
+          if ! gh release view engine-packs-manifest >/dev/null 2>&1; then
+            gh release create engine-packs-manifest --title "Engine packs manifest" \
+              --notes "Manifest for the launcher's on-demand engine and resource downloads." --latest=false
+          fi
+          gh release upload engine-packs-manifest dist/manifest.json --clobber
+          python3 -m json.tool dist/manifest.json >/dev/null

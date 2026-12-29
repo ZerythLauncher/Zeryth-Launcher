@@ -133,6 +133,17 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def strip_library(strip: Path, objcopy: Path, source: Path, target: Path, runner=run) -> Path:
+    """Copies a built library to its shipped path, stripped of symbols and .rustc metadata.
+
+    Keeping target/ metadata intact matters for native-mod builds; only the copy the
+    launcher downloads/ships is stripped (llvm-strip alone leaves the .rustc section).
+    """
+    runner([strip, "--strip-unneeded", "-o", target, source])
+    runner([objcopy, "--remove-section=.rustc", target])
+    return target
+
+
 def git_head(root: Path) -> str:
     done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, text=True, capture_output=True)
     if done.returncode != 0 or not done.stdout.strip():
@@ -796,8 +807,9 @@ def build(root: Path, out: Path, profile: str, abi: str) -> None:
         shutil.rmtree(out)
     out.mkdir(parents=True)
     strip = ndk_tool(ndk, "llvm-strip")
+    objcopy = ndk_tool(ndk, "llvm-objcopy")
     readelf = ndk_tool(ndk, "llvm-readelf")
-    run([strip, "--strip-unneeded", "-o", out / "libhorizon.so", built])
+    strip_library(strip, objcopy, built, out / "libhorizon.so")
     triple = TARGETS[abi]
     folders = (root / "target" / triple / profile / "deps", root / "target" / triple / profile,
                root / "target" / triple / "emutls")
@@ -837,13 +849,13 @@ def build(root: Path, out: Path, profile: str, abi: str) -> None:
                     sys.exit(f"horizon_android_sdk: {name} was not built")
                 sys.exit(f"horizon_android_sdk: needed library {name} (from {source.name}) not found under target/{triple}")
             seen.add(name)
-            run([strip, "--strip-unneeded", "-o", out / name, found])
+            strip_library(strip, objcopy, found, out / name)
             copied.append(name)
             pending.append(found)
     if EMUTLS_SONAME not in seen:
         emutls = root / "target" / triple / "emutls" / EMUTLS_SONAME
         if emutls.is_file():
-            shutil.copy2(emutls, out / EMUTLS_SONAME)
+            strip_library(strip, objcopy, emutls, out / EMUTLS_SONAME)
     names = ["libhorizon.so", *sorted(copied)]
     if EMUTLS_SONAME not in names and (out / EMUTLS_SONAME).is_file():
         names.append(EMUTLS_SONAME)
@@ -1498,11 +1510,12 @@ def mods(root: Path, out: Path, packages: list[Path], profile: str, abi: str, ch
         return
     cargo_ndk_build(root, env, abi, profile, [ENTRY, *names])
     strip = ndk_tool(ndk, "llvm-strip")
+    objcopy = ndk_tool(ndk, "llvm-objcopy")
     records = []
     for mod_id, version, crate, identity in staged:
         built = find_built(root, abi, profile, [f"lib{crate}.so"])
         library = out / f"lib{mod_id}.so"
-        run([strip, "--strip-unneeded", "-o", library, built])
+        strip_library(strip, objcopy, built, library)
         digest = sha256(library)
         records.append({"file": library.name, "sha256": digest, "kind": "mod", "mod": mod_id, "identity": identity})
         print(f"mods: {library.name}: {digest} {library.stat().st_size} bytes ({identity})", flush=True)
@@ -1510,7 +1523,7 @@ def mods(root: Path, out: Path, packages: list[Path], profile: str, abi: str, ch
         set_id = mixin["set_id"]
         built = find_built(root, abi, profile, [f"lib{set_id}_library.so"])
         library = out / f"lib{set_id}.so"
-        run([strip, "--strip-unneeded", "-o", library, built])
+        strip_library(strip, objcopy, built, library)
         digest = sha256(library)
         record = {"file": library.name, "sha256": digest, "kind": "mod", "mod": set_id,
                   "identity": mixin["identity"]}

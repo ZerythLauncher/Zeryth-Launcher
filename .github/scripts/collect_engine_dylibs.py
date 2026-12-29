@@ -7,7 +7,7 @@ Replicates rust_dylibs() from upstream's packaging/android/build_apk.py: with
 own, somewhere under target/<triple>/ (Cargo's deps folder, the emutls
 folder, ...; exact layout varies by cargo/cargo-ndk version). Walk the
 DT_NEEDED closure from the entry library, find each library by filename or
-by ELF SONAME anywhere in that tree, copy it stripped (--strip-unneeded)
+by ELF SONAME anywhere in that tree, copy it stripped (--strip-unneeded, .rustc removed)
 into the output directory, and fail if a needed non-system library is
 nowhere to be found.
 
@@ -41,10 +41,21 @@ def soname_of(readelf, path):
     return match.group(1) if match else None
 
 
+def strip_copy(strip, objcopy, src, dst):
+    """Strips a shipped copy of a dylib, including the .rustc metadata section.
+
+    llvm-strip --strip-unneeded keeps .rustc; llvm-objcopy removes it from the
+    output copy only (the cached target/ build artifacts stay untouched).
+    """
+    subprocess.run([strip, "--strip-unneeded", "-o", dst, src], check=True)
+    subprocess.run([objcopy, "--remove-section=.rustc", dst], check=True)
+
+
 def main() -> int:
     built, out, ndkbin = sys.argv[1:4]
     readelf = os.path.join(ndkbin, "llvm-readelf")
     strip = os.path.join(ndkbin, "llvm-strip")
+    objcopy = os.path.join(ndkbin, "llvm-objcopy")
     # <target>/<triple> is two levels above the built library (…/<triple>/fast/lib….so).
     triple_dir = os.path.dirname(os.path.dirname(os.path.abspath(built)))
     by_name, by_soname = {}, {}
@@ -65,7 +76,7 @@ def main() -> int:
             if src is None:
                 missing.add(name)
                 continue
-            subprocess.run([strip, "--strip-unneeded", "-o", os.path.join(out, name), src], check=True)
+            strip_copy(strip, objcopy, src, os.path.join(out, name))
             found[name] = src
             pending.append(src)
     print("engine dylibs:", ", ".join(sorted(found)))

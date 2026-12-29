@@ -32,10 +32,13 @@ class DownloadRequest(
     /** 已知的文件大小，未知时传 -1；仅用于预分配与进度统计，最终以实际响应为准 */
     val expectedSize: Long = -1L,
     /** 调用方附带的上下文对象，在进度与成功回调中原样带回 */
-    val tag: Any? = null
+    val tag: Any? = null,
+    /** 可选的 SHA-256 校验；与 sha1 同时提供时两者都必须匹配 */
+    val sha256: String? = null
 ) {
     init {
         require(urls.isNotEmpty()) { "Download requires at least one url" }
+        require(sha1 == null || sha256 == null) { "Use either sha1 or sha256, not both" }
     }
 
     override fun toString(): String = targetFile.name

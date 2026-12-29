@@ -35,6 +35,7 @@ import android.zeryth.launcher.game.recorder.RecorderPendingStart
 import android.zeryth.launcher.game.recorder.RustRecorderHost
 import android.zeryth.launcher.game.engine.HorizonBridge
 import android.zeryth.launcher.game.engine.StarlingBridge
+import android.zeryth.launcher.game.rustengine.EnginePacks
 import android.zeryth.launcher.game.rustengine.HorizonEngineLauncher
 import android.zeryth.launcher.game.rustengine.RustEngineLauncher
 import android.zeryth.launcher.ui.activities.RustCatalogOverlayActivity
@@ -62,18 +63,13 @@ class HorizonActivity : NativeActivity() {
          * (idempotent env set); the Rust side also calls RegisterNatives.
          */
         @JvmStatic
-        fun loadEngineLibrary() {
+        fun loadEngineLibrary(context: Context) {
             try {
-                System.loadLibrary("horizon")
-                Log.i("ZerythControls", "loadLibrary(horizon) ok")
+                EnginePacks.loadHorizon(context)
+                Log.i("ZerythControls", "loadLibrary(horizon) ok (downloaded pack)")
             } catch (t: Throwable) {
                 Log.e("ZerythControls", "loadLibrary(horizon) failed", t)
             }
-        }
-
-        init {
-            // Runs in HorizonActivity.<clinit>: before any instance uses the class.
-            loadEngineLibrary()
         }
     }
 
@@ -155,7 +151,7 @@ class HorizonActivity : NativeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Zeryth H12: make sure libhorizon.so is registered on this classloader
         // before any JNI call (idempotent; class init normally already did).
-        loadEngineLibrary()
+        loadEngineLibrary(applicationContext)
         super.onCreate(savedInstanceState)
         accountName = intent?.getStringExtra(HorizonEngineLauncher.EXTRA_HORIZON_ACCOUNT)
             ?.takeIf { it.isNotEmpty() } ?: "Steve"

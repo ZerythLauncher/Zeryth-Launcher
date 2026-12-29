@@ -170,10 +170,10 @@
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender">
             <meta-data
                 android:name="android.app.lib_name"
-                android:value="sunrise_android" />
+                android:value="zeryth_bootstrap_starling" />
             <meta-data
                 android:name="android.app.func_name"
-                android:value="starling_on_create" />
+                android:value="zeryth_bootstrap_starling_on_create" />
         </activity>
 
         <!-- Horizon engine spike: NativeActivity subclass hosting libhorizon.so,
@@ -193,7 +193,10 @@
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender">
             <meta-data
                 android:name="android.app.lib_name"
-                android:value="horizon" />
+                android:value="zeryth_bootstrap_horizon" />
+            <meta-data
+                android:name="android.app.func_name"
+                android:value="zeryth_bootstrap_horizon_on_create" />
         </activity>
 
         <!-- In-game Catalog replacement: translucent ZL2 Compose overlay hosted

@@ -243,7 +243,7 @@ class GameLaunchFlow(scope: CoroutineScope) {
                 addTask(
                     icon = R.drawable.ic_rocket_launch_filled,
                     title = androidText(R.string.main_launch_game)
-                ) { _ ->
+                ) { task ->
                     val vanillaId = version.getVersionInfo()?.minecraftVersion ?: version.getVersionName()
                     val error = when (rustEngineKind) {
                         RustEngineKind.STARLING -> RustEngineLauncher.prepareAndLaunch(
@@ -252,7 +252,8 @@ class GameLaunchFlow(scope: CoroutineScope) {
                             versionDir = version.getVersionPath(),
                             versionName = version.getVersionName(),
                             vanillaId = vanillaId,
-                            account = account
+                            account = account,
+                            task = task
                         )
                         RustEngineKind.HORIZON -> HorizonEngineLauncher.prepareAndLaunch(
                             context = context,
@@ -260,7 +261,8 @@ class GameLaunchFlow(scope: CoroutineScope) {
                             versionDir = version.getVersionPath(),
                             versionName = version.getVersionName(),
                             vanillaId = vanillaId,
-                            account = account
+                            account = account,
+                            task = task
                         )
                     }
                     if (error != null) throw IllegalStateException(error)

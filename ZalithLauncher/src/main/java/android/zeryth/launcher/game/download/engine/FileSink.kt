@@ -32,18 +32,19 @@ import java.security.MessageDigest
 /**
  * [Modified from HMCL FileDownloadTask](https://github.com/HMCL-dev/HMCL/blob/59bcc7fe/HMCLCore/src/main/java/org/jackhuang/hmcl/task/FileDownloadTask.java)
  *
- * 下载落盘上下文：先写入目标同目录下的临时文件，成功收尾时校验 SHA-1
+ * 下载落盘上下文：先写入目标同目录下的临时文件，成功收尾时校验 SHA-1/SHA-256
  * 并原子替换目标文件；失败丢弃时删除临时文件。
  * 写盘失败由 [broken] 标记，调用方据此在重试时放弃续传、从头开始。
  */
 class FileSink(
     targetFile: File,
-    private val expectedChecksum: String?
+    private val expectedChecksum: String?,
+    private val checksumAlgorithm: String = "SHA-1"
 ) : Closeable {
     private val target: Path = targetFile.toPath()
     private val temp: Path
     private val channel: FileChannel
-    private val digest: MessageDigest? = expectedChecksum?.let { MessageDigest.getInstance("SHA-1") }
+    private val digest: MessageDigest? = expectedChecksum?.let { MessageDigest.getInstance(checksumAlgorithm) }
 
     /** 最近一次写盘是否失败；为真时既有内容不可信，重试不得续传 */
     var broken = false
@@ -83,7 +84,7 @@ class FileSink(
             if (expectedChecksum != null) {
                 val actual = digest!!.digest().toHexString()
                 if (!expectedChecksum.equals(actual, ignoreCase = true)) {
-                    throw ChecksumMismatchException("SHA-1", expectedChecksum, actual)
+                    throw ChecksumMismatchException(checksumAlgorithm, expectedChecksum, actual)
                 }
             }
 

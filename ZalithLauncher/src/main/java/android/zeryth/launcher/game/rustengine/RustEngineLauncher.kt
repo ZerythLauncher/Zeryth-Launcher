@@ -7,6 +7,7 @@ import android.system.Os
 import android.zeryth.launcher.game.account.Account
 import android.zeryth.launcher.game.account.isLocalAccount
 import android.zeryth.launcher.game.account.isMicrosoftAccount
+import android.zeryth.launcher.coroutine.Task
 import android.zeryth.launcher.game.account.wardrobe.skin.AccountSkinStore
 import android.zeryth.launcher.game.account.wardrobe.skin.SkinModelType
 import android.zeryth.launcher.game.account.wardrobe.skin.WardrobeModel
@@ -82,7 +83,8 @@ object RustEngineLauncher {
         versionDir: File,
         versionName: String,
         vanillaId: String,
-        account: Account?
+        account: Account?,
+        task: Task? = null
     ): String? = withContext(Dispatchers.IO) {
         if (!RustEngineSupport.supports(RustEngineKind.STARLING, vanillaId)) {
             return@withContext "Rust Engine is not available for Minecraft $vanillaId"
@@ -92,6 +94,10 @@ object RustEngineLauncher {
         // so launching is always attempted and fails gracefully in-engine.
         Logger.info(TAG, "Launching Rust engine (Vulkan 1.3 present: ${supportsVulkan(context)})")
         runCatching {
+            val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull()
+                ?: throw IllegalStateException("Cannot determine the device ABI for the Starling engine")
+            val manifest = EnginePacks.fetchManifest(context)
+            EnginePacks.ensureEnginePack(context, manifest, "starling", abi, task)
             val engineHome = resolveEngineHome(gameHome, versionDir)
             stageVanillaLayout(gameHome, engineHome, versionDir, versionName, vanillaId)
 

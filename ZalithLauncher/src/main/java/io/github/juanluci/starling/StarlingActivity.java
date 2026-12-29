@@ -2,6 +2,7 @@ package io.github.juanluci.starling;
 
 import android.zeryth.launcher.R;
 import android.zeryth.launcher.game.engine.EngineBridgeHost;
+import android.zeryth.launcher.game.rustengine.EnginePacks;
 import android.zeryth.launcher.game.engine.StarlingBridge;
 import android.zeryth.launcher.game.recorder.RecorderPendingStart;
 import android.zeryth.launcher.game.recorder.RustRecorderHost;
@@ -126,6 +127,8 @@ public class StarlingActivity extends NativeActivity {
                 // The game then marks no build as made for this install: none loads.
             }
         }
+        // A chosen build of the game with native mods is a standalone library: load
+        // it first, so its Java native methods and android_main win, as before.
         File build = NativeMods.chosen(this, versionName());
         if (build != null) {
             try {
@@ -142,7 +145,15 @@ public class StarlingActivity extends NativeActivity {
                 NativeMods.failed(this, e.getMessage());
             }
         }
-        System.loadLibrary("sunrise_android");
+        // The stock engine comes from the downloaded pack; System.load registers
+        // its native methods on this classloader and resolves its closure from
+        // the pack via DT_RUNPATH=$ORIGIN. NativeActivity's bootstrap shim then
+        // calls starling_on_create (which forwards to GAME_LIBRARY when chosen).
+        try {
+            EnginePacks.loadStarling(this);
+        } catch (UnsatisfiedLinkError e) {
+            throw new UnsatisfiedLinkError("Starling engine is not ready: " + e.getMessage());
+        }
     }
 
     /** The keyboard's height in window pixels, 0 when it is hidden (android_lib.rs). */

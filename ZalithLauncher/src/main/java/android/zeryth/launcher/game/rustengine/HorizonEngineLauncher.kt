@@ -3,6 +3,7 @@ package android.zeryth.launcher.game.rustengine
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.zeryth.launcher.coroutine.Task
 import android.zeryth.launcher.game.account.Account
 import android.zeryth.launcher.utils.logging.Logger
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +50,8 @@ object HorizonEngineLauncher {
         versionDir: File,
         versionName: String,
         vanillaId: String,
-        account: Account?
+        account: Account?,
+        task: Task? = null
     ): String? = withContext(Dispatchers.IO) {
         if (!RustEngineSupport.supports(RustEngineKind.HORIZON, vanillaId)) {
             return@withContext "Horizon Engine is not available for Minecraft $vanillaId"
@@ -59,11 +61,12 @@ object HorizonEngineLauncher {
             return@withContext "Horizon Engine is only available on arm64-v8a devices (detected: ${primaryAbi ?: "unknown"})"
         }
         Logger.info(TAG, "Launching Horizon engine (spike)")
-        val resourcesDir = File(File(context.filesDir, "horizon-resources"), vanillaId)
-        ensurePreparedResources(context, vanillaId, resourcesDir)?.let { error ->
-            return@withContext error
-        }
         runCatching {
+            val manifest = EnginePacks.fetchManifest(context)
+            EnginePacks.ensureEnginePack(context, manifest, "horizon", primaryAbi, task)
+            val resourcesDir = File(File(context.filesDir, "horizon-resources"), vanillaId)
+            HorizonDownloads.ensureResources(context, manifest, vanillaId, task)
+            HorizonDownloads.ensureAudio(context, resourcesDir, task)
             val engineHome = RustEngineLauncher.resolveEngineHome(gameHome, versionDir)
             RustEngineLauncher.stageVanillaLayout(gameHome, engineHome, versionDir, versionName, vanillaId)
 
@@ -113,183 +116,4 @@ object HorizonEngineLauncher {
         }?.let { it.message ?: "Failed to launch Horizon Engine" }
     }
 
-    /**
-     * Ensure the prepared Horizon resources tree exists in filesDir from the APK
-     * assets (`assets/horizon-resources/<vanillaId>/` tree). The tree is baked by CI
-     * (horizon-prepare) and extracted on first launch; existing files are kept
-     * (cheap resume). Returns an error message on failure (launch must not
-     * continue without resources), null on success.
-     */
-    private fun ensurePreparedResources(
-        context: Context,
-        vanillaId: String,
-        targetDir: File
-    ): String? {
-        // Zeryth H14: the exact MCPE touch texture overlay (the bedrock pack
-        // under assets/minecraft/textures/gui/bedrock) is installed first and
-        // checked on every launch. Existing installs from before the overlay
-        // already have horizon-resources.json, so the old early return below
-        // skipped it and upgrades kept the H13 fallback art. Only the small
-        // overlay subtree is walked: missing files are copied (resumable,
-        // existing files kept, resources and user data untouched) and the
-        // overlay's version marker decides whether a pass is needed. An
-        // absent or incomplete overlay fails the launch loudly instead of
-        // silently rendering without textures.
-        val overlayAsset = "horizon-resources/$vanillaId/$TOUCH_OVERLAY_ASSET_DIR"
-        val overlayDest = File(targetDir, TOUCH_OVERLAY_ASSET_DIR)
-        val overlayVersion = runCatching {
-            context.assets.open("$overlayAsset/$TOUCH_OVERLAY_MARKER")
-                .bufferedReader().use { it.readText().trim() }
-        }.getOrNull()
-        if (overlayVersion.isNullOrEmpty()) {
-            return "Touch texture overlay missing from APK assets ($overlayAsset/$TOUCH_OVERLAY_MARKER)"
-        }
-        val expected = countAssetLeaves(context, overlayAsset)
-        val installedMarker = File(overlayDest, TOUCH_OVERLAY_MARKER)
-            .takeIf { it.isFile }?.readText()?.trim()
-        val have = countFiles(overlayDest)
-        if (installedMarker != overlayVersion || have < expected) {
-            val started = System.currentTimeMillis()
-            // Zeryth H16: a new overlay version replaces the files it ships;
-            // only a short count with the same version resumes around them.
-            val copied = extractAssetTree(
-                context,
-                overlayAsset,
-                overlayDest,
-                overwrite = installedMarker != overlayVersion
-            )
-            File(overlayDest, TOUCH_OVERLAY_MARKER).writeText(overlayVersion + "\n")
-            Logger.info(
-                TAG,
-                "Installed Horizon touch textures $vanillaId: copied=$copied before=$have expected=$expected " +
-                    "in ${System.currentTimeMillis() - started}ms -> ${overlayDest.absolutePath}"
-            )
-        }
-        val after = countFiles(overlayDest)
-        if (after < expected ||
-            !File(overlayDest, "ui/attack.png").isFile ||
-            !File(overlayDest, "gui.png").isFile
-        ) {
-            return "Touch texture overlay incomplete ($after/$expected files in ${overlayDest.absolutePath})"
-        }
-        // Zeryth H16: horizon-data.bin caches prepared assets by name and does
-        // not fall back to disk for assets/ paths missing from it. Builds
-        // upgraded from before H14 wrote it before the touch overlay PNGs were
-        // extracted, so the HUD atlas could not read gui/bedrock sprites.
-        // Tie the cache to the installed overlay version: delete the stale bin
-        // once per overlay version and leave the engine to rewrite it.
-        val touchCacheStamp = File(targetDir, TOUCH_CACHE_STAMP)
-        val stamp = touchCacheStamp.takeIf { it.isFile }?.readText()?.trim()
-        if (stamp != overlayVersion) {
-            val bin = File(targetDir, "horizon-data.bin")
-            val deleted = bin.isFile && bin.delete()
-            // Record the overlay version only once the stale bin is gone, so a
-            // failed delete is retried on the next launch.
-            if (!bin.isFile) {
-                touchCacheStamp.parentFile?.mkdirs()
-                touchCacheStamp.writeText(overlayVersion + "\n")
-            }
-            Logger.info(
-                TAG,
-                "Invalidated Horizon prepared cache for overlay $overlayVersion " +
-                    "(stamp=${stamp ?: "none"}, deleted horizon-data.bin=$deleted)"
-            )
-        }
-        val manifest = File(targetDir, "horizon-resources.json")
-        if (manifest.isFile) {
-            return null
-        }
-        return runCatching {
-            val started = System.currentTimeMillis()
-            val existing = countFiles(targetDir)
-            targetDir.mkdirs()
-            val copied = extractAssetTree(context, "horizon-resources/$vanillaId", targetDir)
-            if (!manifest.isFile) {
-                throw IllegalStateException(
-                    "horizon-resources.json missing after extracting assets/horizon-resources/$vanillaId (copied=$copied)"
-                )
-            }
-            val total = countFiles(targetDir)
-            Logger.info(
-                TAG,
-                "Extracted Horizon resources $vanillaId: copied=$copied before=$existing total=$total " +
-                    "in ${System.currentTimeMillis() - started}ms -> ${targetDir.absolutePath}"
-            )
-            null
-        }.exceptionOrNull()?.also {
-            Logger.error(TAG, "Failed to extract Horizon resources for $vanillaId", it)
-        }?.let { "Failed to extract Horizon resources for Minecraft $vanillaId: ${it.message ?: it::class.simpleName}" }
-    }
-
-    /** Recursively copies an APK asset folder tree; returns the number of files written. */
-    private fun extractAssetTree(
-        context: Context,
-        assetPath: String,
-        destDir: File,
-        overwrite: Boolean = false
-    ): Int {
-        val assets = context.assets
-        val entries = assets.list(assetPath) ?: return 0
-        destDir.mkdirs()
-        var written = 0
-        for (name in entries) {
-            val childAsset = "$assetPath/$name"
-            val childDest = File(destDir, name)
-            val nested = assets.list(childAsset)
-            if (!nested.isNullOrEmpty()) {
-                written += extractAssetTree(context, childAsset, childDest, overwrite)
-                continue
-            }
-            val stream = runCatching { assets.open(childAsset) }.getOrNull()
-            if (stream == null) {
-                // Empty directory (or no children): create it and move on.
-                childDest.mkdirs()
-                continue
-            }
-            stream.use { input ->
-                // Cheap resume: an existing file is kept, except when the
-                // overlay version changed and its files must be replaced.
-                if (overwrite || !childDest.isFile) {
-                    childDest.parentFile?.mkdirs()
-                    val part = File(childDest.parentFile, childDest.name + ".part")
-                    part.outputStream().buffered().use { output -> input.copyTo(output) }
-                    if (!part.renameTo(childDest)) {
-                        part.copyTo(childDest, overwrite = true)
-                        part.delete()
-                    }
-                    written++
-                }
-            }
-        }
-        return written
-    }
-
-    private fun countFiles(dir: File): Int =
-        if (dir.isDirectory) dir.walkTopDown().count { it.isFile } else 0
-
-    /** Counts leaf assets under an APK asset folder (recursive). */
-    private fun countAssetLeaves(context: Context, assetPath: String): Int {
-        val entries = context.assets.list(assetPath) ?: return 0
-        var count = 0
-        for (name in entries) {
-            val child = "$assetPath/$name"
-            val nested = context.assets.list(child)
-            if (!nested.isNullOrEmpty()) {
-                count += countAssetLeaves(context, child)
-            } else {
-                count++
-            }
-        }
-        return count
-    }
-
-    /** Zeryth H14: touch overlay root inside the prepared resources tree
-     *  (assets/minecraft/textures/gui/bedrock -> HUD sprites under gui/bedrock). */
-    private const val TOUCH_OVERLAY_ASSET_DIR = "assets/minecraft/textures/gui/bedrock"
-
-    /** Version marker written into the overlay by the CI fetch script. */
-    private const val TOUCH_OVERLAY_MARKER = "zeryth-touch-overlay.txt"
-
-    /** Zeryth H16: stamp tying horizon-data.bin to the installed overlay version. */
-    private const val TOUCH_CACHE_STAMP = "zeryth-touch-cache.txt"
 }
