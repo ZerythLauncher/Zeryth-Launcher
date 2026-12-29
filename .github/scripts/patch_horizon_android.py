@@ -9859,27 +9859,36 @@ fn prune_unused_import_lines(source: &str, libs: &[WorkspaceLib]) -> String {
     let mut kept = String::with_capacity(source.len());
     for line in source.split_inclusive('\n') {
         let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("use ") {
-            if let Some(path) = rest.strip_suffix(';') {
-                if !path.contains('{')
-                    && !path.contains('}')
-                    && !path.contains('*')
-                    && !path.contains(" as ")
-                {
-                    let path = path.trim().trim_start_matches("::");
-                    let parts: Vec<&str> = path.split("::").collect();
-                    if parts.len() >= 2 && libs.iter().any(|l| l.lib == parts[0]) {
-                        let binding = parts[parts.len() - 1].trim();
-                        if is_identifier(binding) && binding != "self" {
-                            let mut others = String::with_capacity(source.len());
-                            for other in source.lines() {
-                                if other.trim() != trimmed {
-                                    others.push_str(other);
-                                    others.push('\n');
+        let after_attribute = kept.lines().last().is_some_and(|prev| prev.trim().starts_with("#["));
+        if !after_attribute && !trimmed.contains("//") {
+            if let Some(rest) = trimmed.strip_prefix("use ") {
+                if let Some(path) = rest.strip_suffix(';') {
+                    if !path.contains('{')
+                        && !path.contains('}')
+                        && !path.contains('*')
+                        && !path.contains(" as ")
+                    {
+                        let path = path.trim().trim_start_matches("::");
+                        let parts: Vec<&str> = path.split("::").collect();
+                        if parts.len() >= 2 && libs.iter().any(|l| l.lib == parts[0]) {
+                            let binding = parts[parts.len() - 1].trim();
+                            // Only lowercase module/function imports: uppercase traits and
+                            // types can be used through methods/receivers without the name
+                            // appearing again (`Clipboard::set`, `Mth::msin`).
+                            if is_identifier(binding)
+                                && binding != "self"
+                                && binding.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+                            {
+                                let mut others = String::with_capacity(source.len());
+                                for other in source.lines() {
+                                    if other.trim() != trimmed {
+                                        others.push_str(other);
+                                        others.push('\n');
+                                    }
                                 }
-                            }
-                            if !mentions_ident(&others, binding) {
-                                continue;
+                                if !mentions_ident(&others, binding) {
+                                    continue;
+                                }
                             }
                         }
                     }
