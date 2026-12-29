@@ -1437,12 +1437,17 @@ object RustContentStore {
         if (index != null) {
             index.readyFor(source, abi)?.let { return ModLabStatus.Ready(it) }
             index.failureFor(projectId, source, abi)?.let {
-                return ModLabStatus.Broken(
-                    jobId = it.job,
-                    state = "failed",
-                    error = it.error.takeIf { e -> e.isNotBlank() },
-                    settled = it.settled
-                )
+                // Only a settled failure is final. A non-settled row is a
+                // transient/lost job the user can still retry or that may
+                // already be building again; never turn it into Broken here.
+                if (it.settled) {
+                    return ModLabStatus.Broken(
+                        jobId = it.job,
+                        state = "failed",
+                        error = it.error.takeIf { e -> e.isNotBlank() },
+                        settled = true
+                    )
+                }
             }
         }
         if (jobId == null) {
@@ -1452,7 +1457,17 @@ object RustContentStore {
             return if (index == null) ModLabStatus.Unknown() else ModLabStatus.Building(jobId)
         }
         return when (jobState.state) {
-            "failed" -> ModLabStatus.Broken(jobId, "failed", jobState.error, jobState.settled)
+            // The worker's `failed` with settled=false is not a verdict: it is
+            // also what a just-uploaded request looks like while GitHub's
+            // release download is still propagating (or a job that may be
+            // asked again). Treat it as still in progress so the UI never
+            // shows Broken seconds into a build that is actually running;
+            // the polling loop only gives up after it persists.
+            "failed" -> if (jobState.settled) {
+                ModLabStatus.Broken(jobId, "failed", jobState.error, true)
+            } else {
+                ModLabStatus.Building(jobId, "queued", jobState.ahead, jobState.seconds)
+            }
             "done" -> ModLabStatus.Building(jobId, "done", jobState.ahead, jobState.seconds)
             "queued", "building" -> ModLabStatus.Building(jobId, jobState.state, jobState.ahead, jobState.seconds)
             else -> ModLabStatus.Unknown(jobState.state.takeIf { it.isNotBlank() })
