@@ -8,6 +8,7 @@ import tempfile
 import textwrap
 import unittest
 import zipfile
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("horizon_android_sdk", HERE / "horizon_android_sdk.py")
@@ -218,14 +219,166 @@ class StageMod(unittest.TestCase):
             self.assertNotIn(".horizon/sdk", cloth)
             self.assertIn("crates/horizon-mod-api", cloth)
 
+    def test_permission_booleans_and_bridge_rows_are_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            bridge = ("[[native.bridge]]\nid = 'stack_in'\nkind = 'INVOKE'\n"
+                      "target = \"horizon_client::game::shield::Game<'_>::stack_in\"\n")
+            native = "http = true\nworld_control = true\nlevel_reset = false\n" + bridge
+            staged = fx.stage(mod_files("perms", API_CARGO.format(id="perms"),
+                                        native=native, extra={"src/helper.rs": ""}))
+            self.assertTrue(staged["mixin"])
+            # API-only path can carry permissions too.
+            api = fx.stage(mod_files("apiperms", API_CARGO.format(id="apiperms"),
+                                     native="http = true\nworld_control = true\n",
+                                     source="#[mod_api::horizon_mod]\nimpl mod_api::Hooks for A {}\n"),
+                           stem="b")
+            self.assertEqual(api[0], "apiperms")
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            with self.assertRaises(sdk.Refused) as caught:
+                fx.stage_refused(mod_files("badperm", API_CARGO.format(id="badperm"),
+                                           native="http = 'yes'\n"), "badperm")
+            self.assertIn("non-boolean [native] http permission", str(caught.exception))
+
+    def test_native_dependency_library_stages_target_and_dependency_crates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            target_path = fx.tmp / "hub_atlas.hmod"
+            target_path.write_bytes(hmod(mod_files(
+                "hub_atlas", API_CARGO.format(id="hub_atlas"),
+                source="#[mod_api::horizon_mod]\nimpl mod_api::Hooks for H {}\n"
+                       "pub fn perk() -> Option<u32> { serverkeys::client_perk_tier(\"x\") }\n",
+                native="[dependencies]\nserverkeys = { version = '^0.14.1' }\n")))
+            dep_path = fx.tmp / "serverkeys.hmod"
+            dep_path.write_bytes(hmod(mod_files(
+                "serverkeys", API_CARGO.format(id="serverkeys"),
+                source="#[mod_api::horizon_mod]\nimpl mod_api::Hooks for S {}\n"
+                       "pub fn client_perk_tier(_: &str) -> Option<u32> { None }\n")))
+            target = sdk.read_package(target_path, fx.out)
+            dep = sdk.read_package(dep_path, fx.out)
+            for pkg in (target, dep):
+                sdk.install_package(pkg, fx.out)
+            ids = {target["id"], dep["id"]}
+            self.assertEqual(sdk.required_mod_deps(target, ids), ["serverkeys"])
+            self.assertEqual(sdk.required_mod_deps(dep, ids), [])
+            with self.assertRaises(sdk.Refused) as caught:
+                sdk.required_mod_deps(target, {"hub_atlas"})
+            self.assertIn("depends on native mod serverkeys", str(caught.exception))
+            staged = [sdk.stage_mixin_mod(pkg, fx.pkg_root, fx.root,
+                                          extra_deps=sdk.required_mod_deps(pkg, ids))
+                      for pkg in (target, dep)]
+            library = sdk.stage_api_dependency_library(target, staged, fx.root, fx.out,
+                                                       "f" * 40, "1.99.1", fx.template)
+            self.assertEqual(library["mods"], ["hub_atlas", "serverkeys"])
+            self.assertEqual(library["package"], "smod-hub_atlas-library")
+            target_manifest = (fx.pkg_root / "hub_atlas/Cargo.toml").read_text()
+            self.assertIn('serverkeys = { path = "../serverkeys", package = "smod-serverkeys" }',
+                          target_manifest)
+            self.assertIn('name = "smod-hub_atlas"', target_manifest)
+            dep_manifest = (fx.pkg_root / "serverkeys/Cargo.toml").read_text()
+            self.assertIn('name = "smod-serverkeys"', dep_manifest)
+            self.assertIn('crate-type = ["rlib"]', dep_manifest)
+            self.assertNotIn('serverkeys = { path =', dep_manifest)
+            lib_manifest = (fx.pkg_root / "hub_atlas-library/Cargo.toml").read_text()
+            self.assertIn('name = "smod-hub_atlas-library"', lib_manifest)
+            self.assertIn('mod_hub_atlas = { path = "../hub_atlas", package = "smod-hub_atlas" }',
+                          lib_manifest)
+            self.assertIn('mod_serverkeys = { path = "../serverkeys", package = "smod-serverkeys" }',
+                          lib_manifest)
+            entry = (fx.pkg_root / "hub_atlas-library/src/lib.rs").read_text()
+            self.assertIn('"hub_atlas" => mod_hub_atlas::__horizon_hooks,', entry)
+            self.assertIn('"serverkeys" => mod_serverkeys::__horizon_hooks,', entry)
+            self.assertIn('BuiltMod { id: "serverkeys"', entry)
+
+    def test_mixin_dependency_keeps_the_requested_mod_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            target_path = fx.tmp / "printer.hmod"
+            target_path.write_bytes(hmod(mod_files(
+                "printer", API_CARGO.format(id="printer"),
+                source="#[mod_api::horizon_mod]\nimpl mod_api::Hooks for P {}\n",
+                native="[dependencies]\nlitematica = '^0.29.2-h1'\n")))
+            dep_path = fx.tmp / "litematica.hmod"
+            dep_path.write_bytes(hmod(mod_files(
+                "litematica", API_CARGO.format(id="litematica"),
+                source="#[mod_api::horizon_mod]\nimpl mod_api::Hooks for L {}\n",
+                native="[[native.mixin]]\nid = 'm'\ntarget = 'game::f'\nkind = 'HEAD'\nhelper = 'h.rs'\n",
+                extra={"h.rs": "// helper\n"})))
+            target = sdk.read_package(target_path, fx.out)
+            dep = sdk.read_package(dep_path, fx.out)
+            for pkg in (target, dep):
+                sdk.install_package(pkg, fx.out)
+            ids = {target["id"], dep["id"]}
+            ordered = [target, dep]
+            staged = {pkg["id"]: sdk.stage_mixin_mod(
+                pkg, fx.pkg_root, fx.root, extra_deps=sdk.required_mod_deps(pkg, ids))
+                for pkg in ordered}
+            calls = {}
+
+            def fake_patch(root, out, build, packages):
+                calls["packages"] = [p["id"] for p in packages]
+                return {"crates": [], "installs": []}
+
+            with mock.patch.object(sdk, "run_patch", side_effect=fake_patch):
+                library = sdk.stage_mixin_set([staged["litematica"], staged["printer"]],
+                                              fx.root, fx.out, "f" * 40, "1.99.1", fx.template,
+                                              fixed_identity=("printer", "1.2.3"))
+            self.assertEqual(calls["packages"], ["litematica", "printer"])
+            self.assertEqual(library["set_id"], "printer")
+            self.assertEqual(library["version"], "1.2.3")
+            self.assertEqual(library["identity"], "f" * 40 + " printer 1.2.3 1.99.1")
+            self.assertEqual(library["mods"], ["litematica", "printer"])
+            self.assertIn('litematica = { path = "../litematica", package = "smod-litematica" }',
+                          (fx.pkg_root / "printer/Cargo.toml").read_text())
+
+    def test_mods_builds_a_dependency_library_and_records_its_mods(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            (fx.root / "functions.json").write_text("{}")
+            (fx.root / ".unstaged").mkdir()
+            (fx.root / "Cargo.toml").write_text('[workspace]\nmembers = [\n    "native-mods-build/*",\n]\n')
+            target_path = fx.tmp / "hub_atlas.hmod"
+            target_path.write_bytes(hmod(mod_files(
+                "hub_atlas", API_CARGO.format(id="hub_atlas"),
+                source="#[mod_api::horizon_mod]\nimpl mod_api::Hooks for H {}\n"
+                       "pub fn perk() -> Option<u32> { serverkeys::client_perk_tier(\"x\") }\n",
+                native="[dependencies]\nserverkeys = { version = '^0.14.1' }\n")))
+            dep_path = fx.tmp / "serverkeys.hmod"
+            dep_path.write_bytes(hmod(mod_files(
+                "serverkeys", API_CARGO.format(id="serverkeys"),
+                source="#[mod_api::horizon_mod]\nimpl mod_api::Hooks for S {}\n"
+                       "pub fn client_perk_tier(_: &str) -> Option<u32> { None }\n")))
+            built = fx.root / "target" / sdk.TARGETS["arm64-v8a"] / "fast"
+
+            def fake_cargo(root, env, abi, profile, names, check=False):
+                built.mkdir(parents=True, exist_ok=True)
+                self.assertEqual(names, ["horizon-game", "smod-hub_atlas-library"])
+                (built / "libhub_atlas_library.so").write_bytes(b"ELF dependency library")
+
+            def fake_strip(strip, objcopy, source, target):
+                pathlib.Path(target).write_bytes(pathlib.Path(source).read_bytes())
+                return pathlib.Path(target)
+
+            with mock.patch.object(sdk, "ndk_dir", return_value=fx.tmp), \
+                    mock.patch.object(sdk, "cargo_env", return_value={}), \
+                    mock.patch.object(sdk, "cargo_ndk_build", side_effect=fake_cargo), \
+                    mock.patch.object(sdk, "build_identity", return_value=("f" * 40, "1.99.1")), \
+                    mock.patch.object(sdk, "ndk_tool", side_effect=lambda ndk, name: fx.tmp / name), \
+                    mock.patch.object(sdk, "strip_library", side_effect=fake_strip):
+                sdk.mods(fx.root, fx.out, [target_path, dep_path], "fast", "arm64-v8a")
+            record = json.loads((fx.out / "native-mods.json").read_text())
+            row = next(r for r in record["libraries"] if r["mod"] == "hub_atlas")
+            self.assertEqual(row["file"], "libhub_atlas.so")
+            self.assertEqual(row["mods"], ["hub_atlas", "serverkeys"])
+            self.assertEqual((fx.out / "libhub_atlas.so").read_bytes(), b"ELF dependency library")
+
     def test_refusals(self):
         with tempfile.TemporaryDirectory() as tmp:
             fx = Fixture(tmp)
             cases = [
                 ("state", mod_files("state", API_CARGO.format(id="state"),
                                     native="[[native.state]]\nid = 'x'\n"), "E_MIXIN_UNSUPPORTED"),
-                ("bridge", mod_files("bridge", API_CARGO.format(id="bridge"),
-                                     native="[[native.bridge]]\nid = 'x'\n"), "E_MIXIN_UNSUPPORTED"),
                 ("loop", mod_files("loop", API_CARGO.format(id="loop"),
                                    native="[[native.loop]]\nid = 'x'\n"), "E_MIXIN_UNSUPPORTED"),
                 ("internals", {**mod_files("internals", API_CARGO.format(id="internals")),

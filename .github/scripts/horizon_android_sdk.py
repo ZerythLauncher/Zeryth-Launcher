@@ -1015,7 +1015,7 @@ def is_sdk(name: str, spec) -> bool:
 
 
 def package_manifest(mod_id: str, version: str, crate: str, cargo: dict, work: Path, root: Path,
-                     crate_type: str = "dylib") -> str:
+                     crate_type: str = "dylib", extra_deps: list[str] | None = None) -> str:
     package = cargo.get("package") or {}
     edition = str(package.get("edition") or "2024")
     if edition not in ("2015", "2018", "2021", "2024"):
@@ -1048,6 +1048,11 @@ def package_manifest(mod_id: str, version: str, crate: str, cargo: dict, work: P
             fields = ", ".join(f"{key} = {json.dumps(value)}" for key, value in spec.items()
                                if key in ("version", "features", "default-features", "optional", "package"))
             lines.append(f"{name} = {{ {fields} }}")
+    for dep_id in extra_deps or []:
+        key = dep_id.replace("-", "_")
+        if not IDENT.fullmatch(key):
+            raise Refused(f"has an invalid native dependency id {dep_id!r}")
+        lines.append(f'{key} = {{ path = "../{dep_id}", package = "smod-{dep_id}" }}')
     return "\n".join(lines) + "\n"
 
 
@@ -1097,20 +1102,26 @@ def read_package(path: Path, out: Path) -> dict:
         raise Refused(f"is made for mod API {manifest.get('api')}, not this game's 0.2")
     if manifest.get("internals"):
         raise Refused("E_MIXIN_UNSUPPORTED: [[internals]] rows are not supported by this compiler yet")
-    for table, key in (("[native.state]", "state"), ("[[native.bridge]]", "bridge"),
-                       ("[[native.loop]]", "loop")):
+    for table, key in (("[native.state]", "state"), ("[[native.loop]]", "loop")):
         if native.get(key):
             raise Refused(f"E_MIXIN_UNSUPPORTED: {table} rows are not supported by this compiler yet")
+    permissions = ("world_control", "level_reset", "level_unload", "http", "websocket",
+                   "microphone", "udp_socket")
+    for key in permissions:
+        if key in native and not isinstance(native[key], bool):
+            raise Refused(f"has a non-boolean [native] {key} permission")
     other = sorted(key for key, value in native.items()
-                   if key not in ("game", "horizon", "mixins", "mixin", "module", "state", "bridge", "loop")
+                   if key not in ("game", "horizon", "mixins", "mixin", "module", "state", "bridge",
+                                  "loop", *permissions)
                    and value)
     if other:
         raise Refused("E_MIXIN_UNSUPPORTED: it has [native." + "], [native.".join(other)
                       + "] rows, which this compiler does not build yet")
     mixins = native.get("mixin") or []
     modules = native.get("module") or []
-    if not isinstance(mixins, list) or not isinstance(modules, list):
-        raise Refused("E_MIXIN_UNSUPPORTED: its [native] mixin/module rows are not rows")
+    bridges = native.get("bridge") or []
+    if not isinstance(mixins, list) or not isinstance(modules, list) or not isinstance(bridges, list):
+        raise Refused("E_MIXIN_UNSUPPORTED: its [native] mixin/module/bridge rows are not rows")
     cargo_file = folder / "Cargo.toml"
     if not cargo_file.is_file():
         raise Refused("has no Cargo.toml")
@@ -1143,11 +1154,14 @@ def read_package(path: Path, out: Path) -> dict:
     side = SIDES.get(str(manifest.get("side", "both")), "None")
     if side == "None":
         raise Refused(f"has an invalid side {manifest.get('side')!r}")
+    mod_deps = manifest.get("dependencies") or {}
+    if not isinstance(mod_deps, dict):
+        raise Refused("has an invalid [dependencies] table")
     return {
         "path": path, "folder": folder, "manifest": manifest, "cargo": cargo,
         "id": mod_id, "version": version, "crate": crate, "api_alias": api_alias,
-        "side": side, "lib_path": lib, "mixins": mixins, "modules": modules,
-        "mixin": bool(mixins or modules),
+        "side": side, "lib_path": lib, "mixins": mixins, "modules": modules, "bridges": bridges,
+        "mixin": bool(mixins or modules or bridges), "mod_deps": mod_deps,
     }
 
 
@@ -1203,7 +1217,8 @@ def stage_api_mod(pkg: dict, package_root: Path, build: str, release: str, templ
     return mod_id, version, crate, identity
 
 
-def stage_mixin_mod(pkg: dict, package_root: Path, root: Path) -> dict:
+def stage_mixin_mod(pkg: dict, package_root: Path, root: Path,
+                    extra_deps: list[str] | None = None) -> dict:
     """A mixin mod's own crate as an rlib package `smod-<id>`; returns the package with work/hooks."""
     work = package_root / pkg["id"]
     if work.exists():
@@ -1211,7 +1226,8 @@ def stage_mixin_mod(pkg: dict, package_root: Path, root: Path) -> dict:
     shutil.copytree(pkg["folder"], work, symlinks=False)
     rewrite_own(work, root, pkg["cargo"])
     (work / "Cargo.toml").write_text(
-        package_manifest(pkg["id"], pkg["version"], pkg["crate"], pkg["cargo"], work, root, "rlib"),
+        package_manifest(pkg["id"], pkg["version"], pkg["crate"], pkg["cargo"], work, root, "rlib",
+                         extra_deps=extra_deps),
         encoding="utf-8")
     source = work / pkg["lib_path"]
     if not source.is_file():
@@ -1417,11 +1433,18 @@ def copy_patched_sources(source: Path, target: Path) -> None:
 
 
 def stage_mixin_set(packages: list[dict], root: Path, out: Path, build: str, release: str,
-                    template: str) -> dict:
-    """Stages one mixin set: its rlib mods, patch crates and entry library dylib via the patch tool."""
+                    template: str, fixed_identity: tuple[str, str] | None = None) -> dict:
+    """Stages one mixin set: its rlib mods, patch crates and entry library dylib via the patch tool.
+
+    `fixed_identity` keeps a dependency bundle's library keyed by its requested mod id and
+    version instead of the `mixins` set identity."""
     package_root = root / MODS_DIR
     packages = sorted(packages, key=lambda pkg: pkg["id"])
-    set_id, version, identity = mixin_identity(packages, build, release)
+    if fixed_identity is None:
+        set_id, version, identity = mixin_identity(packages, build, release)
+    else:
+        set_id, version = fixed_identity
+        identity = f"{build} {set_id} {version} {release}"
     result = run_patch(root, out, build, packages)
     crates = result.get("crates")
     if not isinstance(crates, list):
@@ -1461,6 +1484,39 @@ def stage_mixin_set(packages: list[dict], root: Path, out: Path, build: str, rel
             "mods": [pkg["id"] for pkg in packages], "package": library_package(set_id)}
 
 
+def required_mod_deps(pkg: dict, all_ids: set[str]) -> list[str]:
+    """The native-mod dependency ids `pkg` needs as Cargo path crates."""
+    out = []
+    for dep_id, spec in (pkg.get("mod_deps") or {}).items():
+        if isinstance(spec, dict) and spec.get("optional"):
+            continue
+        if not isinstance(dep_id, str) or not IDENT.fullmatch(dep_id.replace("-", "_")):
+            raise Refused(f"has an invalid native dependency id {dep_id!r}")
+        if dep_id not in all_ids:
+            raise Refused(f"depends on native mod {dep_id}, whose package was not supplied")
+        out.append(dep_id)
+    return out
+
+
+def stage_api_dependency_library(target: dict, staged: list[dict], root: Path, out: Path,
+                                 build: str, release: str, template: str) -> dict:
+    """One library dylib holding an API-only mod and its native-mod dependency crates."""
+    packages = sorted(staged, key=lambda p: (p["id"] != target["id"], p["id"]))
+    set_id, version = target["id"], target["version"]
+    identity = f"{build} {set_id} {version} {release}"
+    package_root = root / MODS_DIR
+    library = package_root / f"{set_id}-library"
+    if library.exists():
+        shutil.rmtree(library)
+    (library / "src").mkdir(parents=True)
+    (library / "Cargo.toml").write_text(library_manifest(set_id, packages, []), encoding="utf-8")
+    (library / "src" / "lib.rs").write_text(
+        library_entry(template, identity, packages, []), encoding="utf-8")
+    print(f"mods: staged native dependency library {set_id} {version} ({len(packages)} mod(s))", flush=True)
+    return {"set_id": set_id, "version": version, "identity": identity,
+            "mods": [pkg["id"] for pkg in packages], "package": library_package(set_id)}
+
+
 def mods(root: Path, out: Path, packages: list[Path], profile: str, abi: str, check=False) -> None:
     root, out = root.resolve(), out.resolve()
     if profile not in PROFILES:
@@ -1496,29 +1552,63 @@ def mods(root: Path, out: Path, packages: list[Path], profile: str, abi: str, ch
                 sys.exit(f"{path.name}: this mod {error}.")
             refused[path.name] = str(error)
     staged, staged_mixin = [], []
-    for pkg in loaded:
-        path = pkg["path"]
-        try:
-            if pkg["mixin"]:
-                staged_mixin.append(stage_mixin_mod(pkg, package_root, root))
-            else:
-                staged.append(stage_api_mod(pkg, package_root, build, release, template, out))
-        except Refused as error:
-            if not check:
-                sys.exit(f"{path.name}: this mod {error}.")
-            refused[path.name] = str(error)
-            shutil.rmtree(package_root / pkg["id"], ignore_errors=True)
     mixin = None
-    if staged_mixin:
+    all_ids = {pkg["id"] for pkg in loaded}
+    declared_dep_ids = set()
+    for pkg in loaded:
+        for dep_id, spec in (pkg.get("mod_deps") or {}).items():
+            if isinstance(spec, dict) and spec.get("optional"):
+                continue
+            if isinstance(dep_id, str):
+                declared_dep_ids.add(dep_id)
+    dependency_case = bool(declared_dep_ids)
+    if dependency_case:
         try:
-            mixin = stage_mixin_set(staged_mixin, root, out, build, release, template)
+            targets = [pkg for pkg in loaded if pkg["id"] not in declared_dep_ids]
+            if len(targets) != 1:
+                raise Refused("native-mod dependencies are supported for one requested mod at a time")
+            target = targets[0]
+            for pkg in loaded:
+                pkg["required_deps"] = required_mod_deps(pkg, all_ids)
+            ordered = [target] + sorted((pkg for pkg in loaded if pkg["id"] in declared_dep_ids),
+                                         key=lambda pkg: pkg["id"])
+            staged_mixin = [stage_mixin_mod(pkg, package_root, root,
+                                            extra_deps=pkg["required_deps"]) for pkg in ordered]
+            if any(pkg["mixin"] for pkg in ordered):
+                # A dependency that patches the game (litematica) brings its mixins into the
+                # same library, keyed by the requested mod's id/version.
+                mixin = stage_mixin_set(staged_mixin, root, out, build, release, template,
+                                        fixed_identity=(target["id"], target["version"]))
+            else:
+                mixin = stage_api_dependency_library(target, staged_mixin, root, out, build, release, template)
         except Refused as error:
             if not check:
-                for pkg in staged_mixin:
-                    print(f"{pkg['path'].name}: this mod {error}.", file=sys.stderr)
-                sys.exit(1)
-            for pkg in staged_mixin:
+                sys.exit(f"mods: {error}.")
+            for pkg in loaded:
                 refused[pkg["path"].name] = str(error)
+    else:
+        for pkg in loaded:
+            path = pkg["path"]
+            try:
+                if pkg["mixin"]:
+                    staged_mixin.append(stage_mixin_mod(pkg, package_root, root))
+                else:
+                    staged.append(stage_api_mod(pkg, package_root, build, release, template, out))
+            except Refused as error:
+                if not check:
+                    sys.exit(f"{path.name}: this mod {error}.")
+                refused[path.name] = str(error)
+                shutil.rmtree(package_root / pkg["id"], ignore_errors=True)
+        if staged_mixin:
+            try:
+                mixin = stage_mixin_set(staged_mixin, root, out, build, release, template)
+            except Refused as error:
+                if not check:
+                    for pkg in staged_mixin:
+                        print(f"{pkg['path'].name}: this mod {error}.", file=sys.stderr)
+                    sys.exit(1)
+                for pkg in staged_mixin:
+                    refused[pkg["path"].name] = str(error)
     if not staged and mixin is None and not check:
         sys.exit("mods: nothing to build")
     ndk = ndk_dir()

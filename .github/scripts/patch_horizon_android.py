@@ -9487,8 +9487,13 @@ fn run(args: &Args) -> Result<serde_json::Value, Failure> {
     for (name, _lib) in &generated.libs {
         let dir = final_dir.join(name);
         let source_path = dir.join("src").join("lib.rs");
-        let source = fs::read_to_string(&source_path)
+        let mut source = fs::read_to_string(&source_path)
             .map_err(|e| Failure::Io(format!("{}: {e}", source_path.display())))?;
+        let pruned = prune_unused_import_lines(&source, &libs);
+        if pruned != source {
+            write(&source_path, &pruned)?;
+            source = pruned;
+        }
         let deps: Vec<serde_json::Value> = libs
             .iter()
             .filter(|l| l.lib != *name && names_crate(&source, &l.lib))
@@ -9570,11 +9575,6 @@ fn check_supported(manifest: &Manifest) -> Result<(), Failure> {
     if !native.state.is_empty() {
         return Err(Failure::Refused(format!(
             "E_MIXIN_STATE_LAYOUT: {id}: state rows are not supported by this compiler yet"
-        )));
-    }
-    if !native.bridge.is_empty() {
-        return Err(Failure::Refused(format!(
-            "E_MIXIN_UNSUPPORTED: {id}: bridge rows are not supported by this compiler yet"
         )));
     }
     if !native.r#loop.is_empty() {
@@ -9694,6 +9694,21 @@ fn extras(mods: &[Mod]) -> Result<api_gen::patch::Extras, Failure> {
                 name: module.name.clone(),
                 text,
                 public: module.visibility.as_deref() == Some("pub"),
+            });
+        }
+        let normalize = |s: &str| s.replace('-', "_").to_ascii_lowercase();
+        for bridge in &native.bridge {
+            let field = |key: &str| bridge.fields.get(key).and_then(toml::Value::as_str);
+            extras.bridges.push(api_gen::patch::Bridge {
+                id: format!("{id}:{}", bridge.id),
+                method: format!(
+                    "__horizon_mixins_{}_{}",
+                    normalize(id),
+                    normalize(&bridge.id)
+                ),
+                kind: field("kind").unwrap_or_default().to_owned(),
+                target: field("target").unwrap_or_default().to_owned(),
+                member: field("member").map(str::to_owned),
             });
         }
     }
@@ -9835,6 +9850,71 @@ fn cfg_targets_android(key: &str) -> bool {
         || key.contains("not(target_arch = \"wasm32\")")
         || key.contains("not(target_os = \"windows\")")
         || key.contains("not(windows)")
+}
+
+/// Removes single-line `use` imports of workspace crates whose imported name is not
+/// mentioned anywhere else in the generated source. Mirrored ancestor preludes can name
+/// optional game crates the Android build leaves out (horizon-dualsense's hidapi).
+fn prune_unused_import_lines(source: &str, libs: &[WorkspaceLib]) -> String {
+    let mut kept = String::with_capacity(source.len());
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("use ") {
+            if let Some(path) = rest.strip_suffix(';') {
+                if !path.contains('{')
+                    && !path.contains('}')
+                    && !path.contains('*')
+                    && !path.contains(" as ")
+                {
+                    let path = path.trim().trim_start_matches("::");
+                    let parts: Vec<&str> = path.split("::").collect();
+                    if parts.len() >= 2 && libs.iter().any(|l| l.lib == parts[0]) {
+                        let binding = parts[parts.len() - 1].trim();
+                        if is_identifier(binding) && binding != "self" {
+                            let mut others = String::with_capacity(source.len());
+                            for other in source.lines() {
+                                if other.trim() != trimmed {
+                                    others.push_str(other);
+                                    others.push('\n');
+                                }
+                            }
+                            if !mentions_ident(&others, binding) {
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        kept.push_str(line);
+    }
+    kept
+}
+
+fn is_identifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(c) if c == '_' || c.is_ascii_alphabetic() => {}
+        _ => return false,
+    }
+    chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+}
+
+fn mentions_ident(source: &str, ident: &str) -> bool {
+    let mut start = 0;
+    while let Some(offset) = source[start..].find(ident) {
+        let at = start + offset;
+        let before_ok = at == 0
+            || !matches!(source.as_bytes()[at - 1], b'_' | b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z');
+        let after = at + ident.len();
+        let after_ok = after >= source.len()
+            || !matches!(source.as_bytes()[after], b'_' | b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z');
+        if before_ok && after_ok {
+            return true;
+        }
+        start = after;
+    }
+    false
 }
 
 /// Whether `source` names the crate `lib` as a Rust path or import (not only via `lib::`).
