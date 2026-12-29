@@ -47,7 +47,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      # Reuse the whole Horizon engine output when the inputs that make it are unchanged
+      # (the same pattern as the Starling engine-lib cache below): the packed engine and
+      # resources zips, the collected libraries and the prepared resources. A Kotlin-only
+      # push skips the Horizon build entirely; a change to one of these inputs gives a new
+      # key, and the fresh output is saved under it when the job succeeds.
+      - name: Cache Horizon engine outputs
+        id: horizon-engine-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            horizon-build
+            horizon-prepared
+            dist
+          key: horizon-engine-26.4.1-${{ hashFiles('.github/workflows/build.yml', '.github/scripts/patch_horizon_android.py', '.github/scripts/horizon_android_sdk.py', '.github/scripts/fetch_horizon_touch_textures.py', '.github/scripts/engine_pack.py') }}
+
       - name: Install patchelf (engine pack RUNPATH)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           if ! command -v patchelf >/dev/null 2>&1; then
             sudo apt-get update -qq
@@ -56,6 +72,7 @@ jobs:
           patchelf --version
 
       - name: Checkout Horizon engine source (pinned f9633b47, horizon-rust/horizon)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: horizon-rust/horizon
@@ -64,6 +81,7 @@ jobs:
           persist-credentials: false
 
       - name: Install cargo-ndk
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           version="4.1.2"
           curl -sL "https://github.com/bbqsrc/cargo-ndk/releases/download/v${version}/cargo-ndk-x86_64-unknown-linux-gnu-v${version}.tgz" |
@@ -72,6 +90,7 @@ jobs:
           cargo ndk --version
 
       - name: Install pinned Android NDK for Horizon (28.2.13676358)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           if [ ! -d "$ANDROID_HOME/ndk/28.2.13676358" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
@@ -81,6 +100,7 @@ jobs:
       # Horizon's own Android check pins rustc via tools/ci/rust-version (1.99.1,
       # same as Starling's pin). Fail loudly if the pin moves under us.
       - name: Check Horizon toolchain pin (tools/ci/rust-version)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           version=$(cat horizon-src/tools/ci/rust-version)
           echo "Horizon tools/ci/rust-version: $version"
@@ -90,28 +110,33 @@ jobs:
           fi
 
       - name: Setup pinned Rust toolchain for Horizon engine (1.99.1)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@1.99.1
         with:
           targets: aarch64-linux-android
           components: rust-src
 
       - name: Install sccache for Rust builds
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Enable sccache GitHub backend
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
           echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
 
       - name: Cache Horizon Rust target
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: horizon-src/target
-          key: horizon-f9633b47-arm64-v3
+          key: horizon-f9633b47-arm64-${{ hashFiles('.github/workflows/build.yml', '.github/scripts/patch_horizon_android.py', '.github/scripts/horizon_android_sdk.py') }}
           restore-keys: |
             horizon-f9633b47-arm64-
 
       - name: Make room for the Horizon build
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           sudo swapoff -a || true
           where=/mnt; size=20G
@@ -125,6 +150,7 @@ jobs:
           echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
 
       - name: Patch Horizon for Android NativeActivity (Zeryth spike shim)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: python3 .github/scripts/patch_horizon_android.py horizon-src
 
       # Horizon native-mod compiler (Zeryth): the same staged + multi-library build the mod-builds base
@@ -135,14 +161,17 @@ jobs:
       # from rust-src (emulated TLS), the NDK builtins and one shared libhz_emutls.so, then collects
       # libhorizon.so and its whole non-system DT_NEEDED closure, stripped, into horizon-build/.
       - name: Stage Horizon (replacement slots, internals, build data)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         env:
           HORIZON_GAME_BUILD_ID: f9633b47a8d4066fca9b6a19e5ae49fc0c54a391
         run: python3 .github/scripts/horizon_android_sdk.py stage horizon-src f9633b47a8d4066fca9b6a19e5ae49fc0c54a391
 
       - name: Prepare staged Horizon for the multi-library Android build
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: python3 .github/scripts/horizon_android_sdk.py prepare horizon-src
 
       - name: Build libhorizon.so and its libraries for arm64-v8a (fast)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         env:
           HORIZON_GAME_BUILD_ID: f9633b47a8d4066fca9b6a19e5ae49fc0c54a391
           HORIZON_SDK_VERBOSE: "1"
@@ -174,6 +203,7 @@ jobs:
       # Unstripped libhorizon.so (same build as the shipped one) for offline
       # symbolication of native crash PCs with addr2line/llvm-symbolizer.
       - name: Upload unstripped libhorizon.so (symbols for crash PCs)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: horizon-unstripped-arm64
@@ -181,6 +211,7 @@ jobs:
           if-no-files-found: error
 
       - name: Verify Horizon engine libs (arm64-v8a)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -206,12 +237,14 @@ jobs:
       # NOT baked here: the app downloads it mandatorily on first launch with a
       # progress bar (and SHA-1 verifies every object).
       - name: Set up JDK 25 for horizon-prepare exporters
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         uses: actions/setup-java@v6
         with:
           distribution: "temurin"
           java-version: "25"
 
       - name: Cache Horizon prepare inputs (libraries + assets)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         id: prepare-input-cache
         uses: actions/cache@v4
         with:
@@ -221,6 +254,7 @@ jobs:
           key: horizon-prepare-inputs-26.4.1-2e78ccd2-0ce67b61-${{ hashFiles('.github/workflows/build.yml') }}
 
       - name: Download Horizon prepare inputs (version JSON, jars, libraries, non-sound assets)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           MC="$RUNNER_TEMP/horizon-mc"
@@ -287,6 +321,7 @@ jobs:
           du -sh "$BASE/libraries" "$BASE/assets"
 
       - name: Prepare Horizon resources for 26.4.1 (horizon-prepare)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           MC="$HORIZON_MC_INPUTS"
@@ -309,6 +344,7 @@ jobs:
           echo "asset-index.json sha1: $(sha1sum "$OUT/asset-index.json" | cut -d' ' -f1)"
 
       - name: Bundle Starling MCPE touch textures (bedrock overlay, ~75 KB)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           OUT="$PWD/horizon-prepared/26.4.1"
@@ -324,6 +360,7 @@ jobs:
           find "$DIR" -name '*.png' | sort | head -10
 
       - name: Measure prepared Horizon resources
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           OUT="$PWD/horizon-prepared/26.4.1"
@@ -339,6 +376,7 @@ jobs:
           find "$OUT" -maxdepth 3 -type f | sort | head -30
 
       - name: Package Horizon engine pack and resources (on-demand downloads)
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
