@@ -636,6 +636,18 @@ fun RustHubContent(
                                     enabled = !engineControlsEnabled &&
                                         ControlSettings.gestureControl.state
                                 )
+                                MenuSliderLayout(
+                                    color = menuItemColor,
+                                    contentColor = menuItemContentColor,
+                                    title = stringResource(R.string.settings_control_gesture_long_press_delay_title),
+                                    value = ControlSettings.gestureLongPressDelay.state,
+                                    valueRange = ControlSettings.gestureLongPressDelay.floatRange,
+                                    suffix = "ms",
+                                    enabled = !engineControlsEnabled &&
+                                        ControlSettings.gestureControl.state,
+                                    onValueChange = { ControlSettings.gestureLongPressDelay.updateState(it) },
+                                    onValueChangeFinished = { ControlSettings.gestureLongPressDelay.save(it) }
+                                )
                             }
                             // Touch controls: layout, HUD and button set.
                             2 -> {

@@ -1450,4 +1450,85 @@ for base in lang_roots:
             path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(f"patch: {path.relative_to(ROOT)}: lang values rebranded")
 
+
+# Zeryth mouse/touchpad layer: forward the ZL2 panel's wheel deltas with both
+# axes and the fractional amount (Java CallbackBridge.sendScroll(x, y)), like
+# a desktop mouse's wheel instead of quantized up/down tokens.
+_starling_mobile = CRATES / "sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs"
+_starling_mobile_text = _starling_mobile.read_text(encoding="utf-8")
+if '!token.starts_with("mouse.scroll.delta:")' not in _starling_mobile_text:
+    _tap_old = (
+        "    pub(super) fn android_custom_token_tap(&mut self, token: &str) {\n"
+        "        self.android_custom_token_edge(token, true);\n"
+        "        if token != \"mouse.virtual.toggle\"\n"
+        "            && token != \"mouse.scroll.up\"\n"
+        "            && token != \"mouse.scroll.down\"\n"
+        "        {\n"
+        "            self.android_custom_token_edge(token, false);\n"
+        "        }\n"
+        "    }\n"
+    )
+    _tap_new = (
+        "    pub(super) fn android_custom_token_tap(&mut self, token: &str) {\n"
+        "        self.android_custom_token_edge(token, true);\n"
+        "        if token != \"mouse.virtual.toggle\"\n"
+        "            && token != \"mouse.scroll.up\"\n"
+        "            && token != \"mouse.scroll.down\"\n"
+        "            && !token.starts_with(\"mouse.scroll.delta:\")\n"
+        "        {\n"
+        "            self.android_custom_token_edge(token, false);\n"
+        "        }\n"
+        "    }\n"
+    )
+    if _starling_mobile_text.count(_tap_old) != 1:
+        raise SystemExit(f"patch: mouse delta tap anchor not unique/found in {_starling_mobile} (pin drift?)")
+    _starling_mobile_text = _starling_mobile_text.replace(_tap_old, _tap_new, 1)
+    _starling_mobile.write_text(_starling_mobile_text, encoding="utf-8")
+    print(f"patch: {_starling_mobile.relative_to(ROOT)}: mouse delta scroll tap exclusion inserted")
+if 'name.strip_prefix("mouse.scroll.delta:")' not in _starling_mobile_text:
+    _wheel_anchor = (
+        "        if name == \"mouse.scroll.up\" || name == \"mouse.scroll.down\" {\n"
+    )
+    if _starling_mobile_text.count(_wheel_anchor) != 1:
+        raise SystemExit(f"patch: mouse delta wheel anchor not unique/found in {_starling_mobile} (pin drift?)")
+    _wheel_block = (
+        "        // Zeryth: a wheel delta from the ZL2 panel's mouse/touchpad layer.\n"
+        "        // Both axes and the fractional amount ride one token (Java's\n"
+        "        // CallbackBridge.sendScroll(x, y)), instead of quantized up/down taps.\n"
+        "        if let Some(rest) = name.strip_prefix(\"mouse.scroll.delta:\") {\n"
+        "            if down\n"
+        "                && let Some((x, y)) = rest.split_once(':')\n"
+        "                && let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>())\n"
+        "                && x.is_finite()\n"
+        "                && y.is_finite()\n"
+        "            {\n"
+        "                if self.pad_in_menu() && self.client.screen == Screen::Options {\n"
+        "                    if let Some(b) = self.gui_batch() {\n"
+        "                        self.client.chat_ui.options.finger_scroll_at(\n"
+        "                            &self.client.settings,\n"
+        "                            (b.width, b.height),\n"
+        "                            self.client.cursor,\n"
+        "                            y,\n"
+        "                        );\n"
+        "                    }\n"
+        "                } else if let Some(id) = self.client.window.0.as_ref().map(|w| w.id()) {\n"
+        "                    self.handle_window_event(\n"
+        "                        &SyntheticLoop,\n"
+        "                        id,\n"
+        "                        WindowEvent::MouseWheel {\n"
+        "                            device_id: DeviceId::dummy(),\n"
+        "                            delta: MouseScrollDelta::LineDelta(x, y),\n"
+        "                            phase: TouchPhase::Moved,\n"
+        "                        },\n"
+        "                        InputOrigin::User,\n"
+        "                    );\n"
+        "                }\n"
+        "            }\n"
+        "            return;\n"
+        "        }\n"
+    )
+    _starling_mobile_text = _starling_mobile_text.replace(_wheel_anchor, _wheel_block + _wheel_anchor, 1)
+    _starling_mobile.write_text(_starling_mobile_text, encoding="utf-8")
+    print(f"patch: {_starling_mobile.relative_to(ROOT)}: mouse delta wheel handler inserted")
+
 print("patch: done")

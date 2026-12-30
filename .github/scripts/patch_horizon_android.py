@@ -3414,15 +3414,31 @@ replace_once(
                     log::warn!("Zeryth token {token}: {error}");
                 }
             } else if let Some(button) = horizon_client::keybinds::mouse_button(default) {
-                if let Err(error) = self.mouse_mapping(button, down, Source::Keyboard) {
-                    log::warn!("Zeryth token {token}: {error}");
-                }
+                self.zeryth_dispatch_mouse(event_loop, id, button, down);
             }
             return;
         }
         if let Some(button) = horizon_client::keybinds::mouse_button(token) {
-            if let Err(error) = self.mouse_mapping(button, down, Source::Keyboard) {
-                log::warn!("Zeryth token {token}: {error}");
+            self.zeryth_dispatch_mouse(event_loop, id, button, down);
+            return;
+        }
+        if let Some(rest) = token.strip_prefix("mouse.scroll.delta:") {
+            if down
+                && let Some((x, y)) = rest.split_once(':')
+                && let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>())
+                && x.is_finite()
+                && y.is_finite()
+            {
+                self.handle_window_event(
+                    event_loop,
+                    id,
+                    winit::event::WindowEvent::MouseWheel {
+                        device_id: winit::event::DeviceId::dummy(),
+                        delta: winit::event::MouseScrollDelta::LineDelta(x, y),
+                        phase: winit::event::TouchPhase::Moved,
+                    },
+                    super::input_trace::InputOrigin::User,
+                );
             }
             return;
         }
@@ -3460,6 +3476,45 @@ replace_once(
         }
     }
 
+    /// Zeryth: one overlay mouse-button token as the real mouse input.
+    /// Gameplay keeps `mouse_mapping` (the ZL2 overlay is not a grabbed
+    /// pointer, so the window's capture-first press gate does not apply);
+    /// screens/inventories dispatch a synthetic `MouseInput` through the
+    /// normal window path so widgets, slots and drags behave as Starling's
+    /// `android_custom_mouse`/`android_menu_mouse` do.
+    fn zeryth_dispatch_mouse(
+        &mut self,
+        event_loop: &dyn EventLoopCtl,
+        id: winit::window::WindowId,
+        button: winit::event::MouseButton,
+        down: bool,
+    ) {
+        let gameplay = self.screen == Screen::Playing
+            && self.title.is_none()
+            && !self.pause
+            && !self.pad_in_menu();
+        if gameplay {
+            if let Err(error) = self.mouse_mapping(button, down, Source::Keyboard) {
+                log::warn!("Zeryth mouse token: {error}");
+            }
+            return;
+        }
+        self.handle_window_event(
+            event_loop,
+            id,
+            winit::event::WindowEvent::MouseInput {
+                device_id: winit::event::DeviceId::dummy(),
+                state: if down {
+                    winit::event::ElementState::Pressed
+                } else {
+                    winit::event::ElementState::Released
+                },
+                button,
+            },
+            super::input_trace::InputOrigin::User,
+        );
+    }
+
     /// Zeryth C3: drain the JNI bridge queues (HorizonActivity's natives feed
     /// them from the launcher overlay): touch-settings reload, editor request,
     /// held/one-shot custom tokens, synthetic touches and look drags. Runs once
@@ -3494,6 +3549,7 @@ replace_once(
             if token != "mouse.scroll.up"
                 && token != "mouse.scroll.down"
                 && token != "mouse.virtual.toggle"
+                && !token.starts_with("mouse.scroll.delta:")
             {
                 self.zeryth_dispatch_token(event_loop, window_id, &token, false);
             }

@@ -20,6 +20,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.background
@@ -1121,25 +1122,11 @@ private fun MouseControlLayout(
     val capturedSpeedFactor = ControlSettings.mouseCaptureSensitivity.state / 100f
     val tapAction = ControlSettings.gestureTapMouseAction.state.toAction()
     val longPressAction = ControlSettings.gestureLongPressMouseAction.state.toAction()
+    val slideMode = ControlSettings.mouseControlMode.state == MouseControlMode.SLIDE
+    // Held captured-gesture button (gestureControl only) and held touchpad
+    // left button (Swipe Control + Touchpad Mode, independent of gestures).
     val heldToken = remember { mutableStateOf<String?>(null) }
-    // The visible-mode cursor, as the pointer layer reports it.
-    var cursorPosition by remember { mutableStateOf(Offset.Zero) }
-    // The cursor-driven synthetic touch sent for a touchpad drag (menus).
-    // CURSOR_TOUCH_ID never collides with a live finger's replayed id.
-    val cursorDragging = remember { mutableStateOf(false) }
-    val lastCursor = remember { mutableStateOf(Offset.Zero) }
-
-    fun sendCursor(action: Int, position: Offset) {
-        val width = screenSize.width
-        val height = screenSize.height
-        if (width <= 0 || height <= 0) return
-        EngineBridgeHost.active.sendTouchEvent(
-            action,
-            CURSOR_TOUCH_ID,
-            position.x / width,
-            position.y / height
-        )
-    }
+    val visibleLeftHeld = remember { mutableStateOf(false) }
 
     // A pure cursor move (no button): replays as CursorMoved in the engine so
     // menu buttons highlight on hover as with a desktop mouse.
@@ -1155,29 +1142,17 @@ private fun MouseControlLayout(
         )
     }
 
-    fun endCursorDrag() {
-        if (cursorDragging.value) {
-            sendCursor(EngineBridge.TOUCH_ACTION_UP, lastCursor.value)
-        }
-        cursorDragging.value = false
-    }
-
-    // Finish a cursor drag when the hub opens or the panel goes away: no
-    // synthetic pointer may stay down in the engine.
-    LaunchedEffect(hubOpen) {
-        if (hubOpen) endCursorDrag()
-    }
-    DisposableEffect(Unit) {
-        onDispose { endCursorDrag() }
+    fun mouseTokenForAction(action: Int): String? = when (action) {
+        LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_LEFT.toInt() -> "key.mouse.left"
+        LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_RIGHT.toInt() -> "key.mouse.right"
+        LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_MIDDLE.toInt() -> "key.mouse.middle"
+        else -> null
     }
 
     fun holdToken(action: Int) {
         if (!ControlSettings.gestureControl.flow.value) return
-        val token = when (action) {
-            LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_LEFT.toInt() -> "key.mouse.left"
-            LwjglGlfwKeycode.GLFW_MOUSE_BUTTON_RIGHT.toInt() -> "key.mouse.right"
-            else -> null
-        } ?: return
+        val token = mouseTokenForAction(action) ?: return
+        releaseToken()
         heldToken.value = token
         EngineBridgeHost.active.sendCustomInputState(token, true)
     }
@@ -1189,9 +1164,31 @@ private fun MouseControlLayout(
         }
     }
 
+    // Java GameScreen's visible onLongPress always holds the left button,
+    // regardless of gestureControl (Touchpad Mode).
+    fun holdVisibleLeft() {
+        if (visibleLeftHeld.value) return
+        visibleLeftHeld.value = true
+        EngineBridgeHost.active.sendCustomInputState("key.mouse.left", true)
+    }
+
+    fun releaseVisibleLeft() {
+        if (!visibleLeftHeld.value) return
+        visibleLeftHeld.value = false
+        EngineBridgeHost.active.sendCustomInputState("key.mouse.left", false)
+    }
+
+    fun releaseAllHeld() {
+        releaseVisibleLeft()
+        releaseToken()
+    }
+
     // A held button must not stay stuck when the hub opens or the panel goes.
+    LaunchedEffect(hubOpen) {
+        if (hubOpen) releaseAllHeld()
+    }
     DisposableEffect(Unit) {
-        onDispose { releaseToken() }
+        onDispose { releaseAllHeld() }
     }
 
     SwitchableMouseLayout(
@@ -1229,19 +1226,28 @@ private fun MouseControlLayout(
         // the reported position. Taps under the hub are ignored so the hub
         // cannot click the engine menu behind it.
         onPointerMove = { position ->
-            cursorPosition = position
-            lastCursor.value = position
             // Hover: menus highlight under the cursor like a desktop mouse.
             sendCursorMove(position)
         },
         onTap = { position ->
-            // Swipe mode: the cursor is a mouse, a tap clicks once at it.
-            // Tap mode forwards the finger itself (see the Initial guard), so
-            // this is not reached there.
-            if (!hubOpen) sendSyntheticTap(position, screenSize)
+            if (!hubOpen) {
+                if (slideMode) {
+                    // Swipe Control + Touchpad Mode: a tap is a left mouse
+                    // click at the cursor, as the Java instance does.
+                    sendMouseButton(MotionEvent.BUTTON_PRIMARY, true)
+                    sendMouseButton(MotionEvent.BUTTON_PRIMARY, false)
+                } else {
+                    // Tap Control keeps the finger/touch replay unchanged.
+                    sendSyntheticTap(position, screenSize)
+                }
+            }
         },
-        onLongPress = { holdToken(longPressAction) },
-        onLongPressEnd = { releaseToken() },
+        onLongPress = {
+            if (slideMode) holdVisibleLeft() else holdToken(longPressAction)
+        },
+        onLongPressEnd = {
+            if (slideMode) releaseVisibleLeft() else releaseToken()
+        },
         onMouseScroll = { scroll -> sendScroll(scroll) },
         onMouseButton = { button, pressed -> sendMouseButton(button, pressed) },
         isMoveOnlyPointer = isMoveOnlyPointer,
@@ -1251,18 +1257,16 @@ private fun MouseControlLayout(
         },
         onReleasePointer = { id ->
             if (cursorPointer.value == id) {
-                endCursorDrag()
+                releaseVisibleLeft()
                 cursorPointer.value = null
             }
+            if (isCursorGrabbing) releaseToken()
             onReleasePointer(id)
         },
         enableScrollGesture = ControlSettings.gestureControl.state,
         onScrollGesture = { scroll -> sendScroll(scroll) }
     )
 }
-
-/** Engine pointer id for the cursor-driven touchpad drag (not a live finger). */
-private const val CURSOR_TOUCH_ID = 2001
 
 /** Synthetic tap pointer id and its delayed release. */
 private const val TAP_TOUCH_ID = 1001
@@ -1289,20 +1293,24 @@ private fun sendSyntheticTap(position: Offset, screenSize: IntSize) {
 
 private fun sendMouseButton(button: Int, pressed: Boolean) {
     val token = when (button) {
-        0 -> "key.mouse.left"
-        1 -> "key.mouse.right"
-        2 -> "key.mouse.middle"
+        MotionEvent.BUTTON_PRIMARY -> "key.mouse.left"
+        MotionEvent.BUTTON_SECONDARY, MotionEvent.BUTTON_STYLUS_SECONDARY -> "key.mouse.right"
+        MotionEvent.BUTTON_TERTIARY -> "key.mouse.middle"
+        MotionEvent.BUTTON_BACK -> "key.mouse.4"
+        MotionEvent.BUTTON_FORWARD -> "key.mouse.5"
         else -> return
     }
     EngineBridgeHost.active.sendCustomInputState(token, pressed)
 }
 
 private fun sendScroll(scroll: Offset) {
-    if (scroll.y == 0f) return
-    val token = if (scroll.y < 0f) "mouse.scroll.up" else "mouse.scroll.down"
-    repeat(kotlin.math.abs(scroll.y).toInt().coerceIn(1, 4)) {
-        EngineBridgeHost.active.sendCustomInput(token)
-    }
+    val x = scroll.x
+    val y = scroll.y
+    if (!x.isFinite() || !y.isFinite()) return
+    if (x == 0f && y == 0f) return
+    // Forward both axes and fractional amounts like Java's
+    // CallbackBridge.sendScroll(x, y), instead of quantizing y to tokens.
+    EngineBridgeHost.active.sendCustomInput("mouse.scroll.delta:$x:$y")
 }
 
 /** ZL2 control event -> engine token (held while the control is pressed). */
