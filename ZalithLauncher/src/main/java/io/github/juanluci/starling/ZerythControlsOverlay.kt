@@ -2,6 +2,8 @@ package io.github.juanluci.starling
 
 import android.zeryth.launcher.bridge.CURSOR_DISABLED
 import android.zeryth.launcher.bridge.CURSOR_ENABLED
+import android.zeryth.launcher.bridge.CursorShape
+import android.zeryth.launcher.bridge.ZLBridgeStates
 import android.zeryth.launcher.setting.GameUiSettings
 import android.zeryth.launcher.setting.enums.GestureActionType
 import android.zeryth.launcher.setting.enums.MouseControlMode
@@ -633,6 +635,22 @@ private fun ZalithControls(
             }
             ticks++
             delay(250)
+        }
+    }
+    // Live cursor shape from the Rust engine: the same cursor icons the Java
+    // instance selects through its GLFW cursor callback (hand over buttons,
+    // I-beam over text fields, resize arrows over sliders, etc.).
+    LaunchedEffect(Unit) {
+        var lastShape = -1
+        while (true) {
+            val shape = EngineBridgeHost.active.getZerythCursorShape()
+            if (shape != lastShape) {
+                lastShape = shape
+                ZLBridgeStates.changeCursorShape(
+                    CursorShape.entries.getOrElse(shape) { CursorShape.Arrow }
+                )
+            }
+            delay(16)
         }
     }
     // The engine's own H button is hidden while the ZL2 ball is shown.

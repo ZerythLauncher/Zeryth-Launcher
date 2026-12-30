@@ -40,6 +40,9 @@ interface EngineBridge {
 
     /** Null when the engine's FPS is unavailable (as [StarlingActivity.getZerythFps]). */
     fun getZerythFps(): Int?
+
+    /** Engine cursor shape for the ZL2 virtual mouse (CursorShape ordinal). */
+    fun getZerythCursorShape(): Int
     fun setZerythBallVisible(visible: Boolean)
     fun isZerythHubOpen(): Boolean
     fun setZerythHubOpen(open: Boolean)
@@ -119,6 +122,8 @@ object StarlingBridge : EngineBridge {
     override fun isZerythPlaying(): Boolean = StarlingActivity.isZerythPlaying()
 
     override fun getZerythFps(): Int? = StarlingActivity.getZerythFps()
+
+    override fun getZerythCursorShape(): Int = StarlingActivity.getZerythCursorShape()
 
     override fun setZerythBallVisible(visible: Boolean) =
         StarlingActivity.setZerythBallVisible(visible)
@@ -322,6 +327,13 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
     } catch (t: Throwable) {
         failed("getZerythFps", t)
         null
+    }
+
+    override fun getZerythCursorShape(): Int = try {
+        activity.nativeZerythCursorShape()
+    } catch (t: Throwable) {
+        failed("getZerythCursorShape", t)
+        0
     }
 
     override fun setZerythBallVisible(visible: Boolean) {

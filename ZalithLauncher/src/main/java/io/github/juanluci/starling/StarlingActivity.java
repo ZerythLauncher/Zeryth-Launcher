@@ -286,6 +286,19 @@ public class StarlingActivity extends NativeActivity {
         }
     }
 
+    /** Zeryth integration: engine cursor shape for the ZL2 virtual mouse overlay
+     *  (CursorShape ordinal: 0 arrow, 1 I-beam, 2 hand, 3 crosshair,
+     *  4 resize NS, 5 resize EW, 6 resize all, 7 not allowed). */
+    public static native int nativeZerythCursorShape();
+
+    public static int getZerythCursorShape() {
+        try {
+            return nativeZerythCursorShape();
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
     /** Zeryth integration: hide the engine's H hub button while the ZL2 ball shows. */
     public static native void nativeZerythBallVisible(boolean visible);
 

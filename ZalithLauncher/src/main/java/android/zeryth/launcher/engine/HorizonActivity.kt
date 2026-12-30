@@ -127,6 +127,9 @@ class HorizonActivity : NativeActivity() {
     /** 引擎滚动窗口 FPS。 */
     external fun nativeGetZerythFps(): Int
 
+    /** 引擎当前请求的鼠标指针形状（CursorShape 序号：0 箭头 … 7 禁止）。 */
+    external fun nativeZerythCursorShape(): Int
+
     /** ZL2 悬浮球显示时隐藏引擎自己的 H 按钮（C4 使用）。 */
     external fun nativeSetZerythBallVisible(visible: Boolean)
 

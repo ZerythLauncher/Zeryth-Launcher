@@ -514,6 +514,8 @@ pub static ZERYTH_HELD: std::sync::Mutex<std::collections::BTreeSet<String>> =
 pub static ZERYTH_PLAYING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 pub static ZERYTH_FPS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+pub static ZERYTH_CURSOR_SHAPE: std::sync::atomic::AtomicI32 =
+    std::sync::atomic::AtomicI32::new(0);
 pub static ZERYTH_BALL_VISIBLE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 pub static ZERYTH_TOUCH_RELOAD: std::sync::atomic::AtomicBool =
@@ -853,6 +855,14 @@ pub(crate) fn zeryth_log_look_dropped(overlay: bool, marker_playing: bool) {
 
 pub fn zeryth_fps() -> i32 {
     ZERYTH_FPS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn zeryth_set_cursor_shape(shape: i32) {
+    ZERYTH_CURSOR_SHAPE.store(shape.clamp(0, 7), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn zeryth_cursor_shape() -> i32 {
+    ZERYTH_CURSOR_SHAPE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub fn zeryth_set_ball_visible(visible: bool) {
@@ -1745,7 +1755,7 @@ fn register_natives_jni() {
                     let activity = jni::objects::JObject::from_raw(activity_ptr);
                     match env.get_object_class(&activity) {
                         Ok(class) => {
-                            let table: [(&str, &str, *const ()); 13] = [
+                            let table: [(&str, &str, *const ()); 14] = [
                                 (
                                     "nativeSendTouchEvent",
                                     "(IIFF)V",
@@ -1780,6 +1790,12 @@ fn register_natives_jni() {
                                     "nativeGetZerythFps",
                                     "()I",
                                     Java_android_zeryth_launcher_engine_HorizonActivity_nativeGetZerythFps
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeZerythCursorShape",
+                                    "()I",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeZerythCursorShape
                                         as *const (),
                                 ),
                                 (
@@ -1997,6 +2013,15 @@ pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativ
     _this: jni::objects::JObject,
 ) -> jni::sys::jint {
     horizon_client::android_main::zeryth_fps()
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeZerythCursorShape(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+) -> jni::sys::jint {
+    horizon_client::android_main::zeryth_cursor_shape()
 }
 
 #[allow(unsafe_code)]
@@ -10499,6 +10524,37 @@ replace_once(
     "        }\n"
     "    };\n",
     "zeryth-startup:log-runtime",
+)
+
+# Zeryth cursor-shape mirror: publish the per-frame widget cursor request to
+# the launcher overlay's virtual mouse (same shapes as the Java instance).
+replace_once(
+    CLIENT / "src" / "game" / "interface" / "pointer_capture.rs",
+    "        let effective = if self.settings.allow_cursor_changes && !self.key_focus_driving() {\n"
+    "            wanted\n"
+    "        } else {\n"
+    "            Cursor::Arrow\n"
+    "        };\n"
+    "        if effective == self.cursor_icon || !self.keyboard_mouse {\n",
+    "        let effective = if self.settings.allow_cursor_changes && !self.key_focus_driving() {\n"
+    "            wanted\n"
+    "        } else {\n"
+    "            Cursor::Arrow\n"
+    "        };\n"
+    "        // Zeryth: mirror the cursor the frame's widgets requested to the\n"
+    "        // launcher's virtual mouse overlay (same CursorShape states as Java).\n"
+    "        crate::android_main::zeryth_set_cursor_shape(match effective {\n"
+    "            Cursor::Arrow => 0,\n"
+    "            Cursor::Ibeam => 1,\n"
+    "            Cursor::PointingHand => 2,\n"
+    "            Cursor::Crosshair => 3,\n"
+    "            Cursor::ResizeNs => 4,\n"
+    "            Cursor::ResizeEw => 5,\n"
+    "            Cursor::ResizeAll => 6,\n"
+    "            Cursor::NotAllowed => 7,\n"
+    "        });\n"
+    "        if effective == self.cursor_icon || !self.keyboard_mouse {\n",
+    "zeryth_set_cursor_shape(match effective",
 )
 
 print("patch: done")
