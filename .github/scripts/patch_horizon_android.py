@@ -5940,6 +5940,33 @@ replace_once(
     "            self.pad_output_off();\n",
     "let hardware_off = !self.settings.controller.enabled || self.input_source.is_some();",
 )
+# Zeryth C1 touch-clear fix: the hardware-off early return skips the normal touch branch's
+# `clear()` when out of play. On MCPE controls the Pause button is
+# `Button::Start`; its finger stayed in TouchControls (and the press stayed
+# latched) while the pause menu was open, so after Resume the button had no
+# fresh down edge and worked only once. Release touch controls and flush their
+# key releases on this early return too.
+replace_once(
+    pad_rs,
+    "        {\n"
+    "            self.pad_output_off();\n"
+    "            self.pad_cancel_inputs(event_loop);\n"
+    "            // The radial menu closed with the pad: its overlay fades out, as for a cancel.\n",
+    "        {\n"
+    "            // Zeryth C1 touch-clear fix: leaving play (pause/menus/overlay) must release the\n"
+    "            // MCPE touch controls even with controller hardware off; this early\n"
+    "            // return used to skip the touch branch's clear(), leaving a pause\n"
+    "            // finger's Button::Start latched across Resume. Flush queued key\n"
+    "            // releases too.\n"
+    "            self.touch_controls.clear();\n"
+    "            self.zeryth_touch_holding = false;\n"
+    "            let touch_keys = self.touch_controls.key_events();\n"
+    "            self.pad_output_off();\n"
+    "            self.pad_cancel_inputs(event_loop);\n"
+    "            self.mcpe_dispatch_touch_tokens(touch_keys);\n"
+    "            // The radial menu closed with the pad: its overlay fades out, as for a cancel.\n",
+    "self.zeryth_touch_holding = false;\n            let touch_keys = self.touch_controls.key_events();",
+)
 replace_once(
     pad_rs,
     "        let hardware = match self.pad.feed {\n"
@@ -9024,7 +9051,7 @@ replace_once(
     "fn zeryth_menu_op(",
 )
 
-# --- 25. Zeryth H20: load native mod libraries from the game directory ---------
+# --- 25. Zeryth C1 touch-clear fix: load native mod libraries from the game directory ---------
 # The desktop executable sits in the game directory and loads its checked native
 # libraries from beside itself; on Android the engine is libhorizon.so inside the
 # APK's native lib dir (read-only, /system/bin/app_process), so the record
