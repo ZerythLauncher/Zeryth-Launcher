@@ -20,18 +20,27 @@ package android.zeryth.launcher.filemanager.ui.components
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,8 +59,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import android.zeryth.launcher.R
 import android.zeryth.launcher.filemanager.logic.entry.FmEntry
-import android.zeryth.launcher.filemanager.ui.theme.fmCardColor
+import android.zeryth.launcher.filemanager.ui.theme.fmItemColor
 import android.zeryth.launcher.filemanager.ui.theme.fmOnCardColor
+import android.zeryth.launcher.filemanager.ui.theme.fmOnItemColor
 import android.zeryth.launcher.filemanager.ui.theme.fmSecondaryTextColor
 import android.zeryth.launcher.filemanager.ui.theme.fmSelectionColor
 import android.zeryth.launcher.ui.components.marquee
@@ -66,7 +76,7 @@ fun FmEntryItem(
     selected: Boolean,
     cutMarked: Boolean,
     highlighted: Boolean = false,
-    position: FmCardPosition = FmCardPosition.Single,
+    showTrailingActions: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
     onLongClick: () -> Unit = {},
@@ -82,7 +92,7 @@ fun FmEntryItem(
     onDelete: () -> Unit = {}
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val shape = rememberFmCardShape(position)
+    val shape = MaterialTheme.shapes.large
     val swipeState = rememberFmSwipeTriggerState()
     val selectionColor = fmSelectionColor()
     val unselectionColor = selectionColor.copy(alpha = 0f)
@@ -108,7 +118,8 @@ fun FmEntryItem(
                 onTriggered = onSwipeTrigger
             ),
         shape = shape,
-        color = fmCardColor(),
+        color = fmItemColor(),
+        contentColor = fmOnItemColor(),
         shadowElevation = 6.dp * swipeState.dragFraction
     ) {
         Row(
@@ -134,10 +145,22 @@ fun FmEntryItem(
                         }
                     }
                 )
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 多选模式只读勾选指示，切换仍由整行点击处理
+            AnimatedVisibility(
+                visible = multiSelect,
+                enter = fadeIn(tween(180)) + expandHorizontally(tween(220)),
+                exit = fadeOut(tween(140)) + shrinkHorizontally(tween(180))
+            ) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = null
+                )
+            }
+
             //图标
             FmIcons.IconFor(
                 modifier = Modifier.alpha(contentAlpha),
@@ -145,42 +168,60 @@ fun FmEntryItem(
                 isDirectory = entry.isDirectory,
             )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .alpha(contentAlpha)
             ) {
-                // 下拉菜单锚点
-                if (!multiSelect) {
-                    FmEntryMenu(
-                        expanded = menuExpanded,
-                        onDismiss = { menuExpanded = false },
-                        entry = entry,
-                        onEdit = onEdit,
-                        onRename = onRename,
-                        onProperty = onProperty,
-                        onExtract = onExtract,
-                        onShare = onShare,
-                        onCompress = onCompress,
-                        onCopy = onCopy,
-                        onCut = onCut,
-                        onDelete = onDelete
-                    )
-                }
+                Text(
+                    modifier = Modifier.fillMaxWidth(),
+                    text = entry.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = fmOnCardColor(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                EntrySubtitle(
+                    modifier = Modifier.fillMaxWidth(),
+                    entry = entry
+                )
+            }
 
-                Column(
-                    modifier = Modifier.alpha(contentAlpha)
-                ) {
-                    Text(
-                        modifier = Modifier.fillMaxWidth(),
-                        text = entry.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = fmOnCardColor(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    EntrySubtitle(
-                        modifier = Modifier.fillMaxWidth(),
-                        entry = entry
-                    )
+            // 列表模式尾部操作：属性 + 更多菜单（网格模式隐藏）
+            AnimatedVisibility(
+                visible = !multiSelect && showTrailingActions,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(140))
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onProperty) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_info_outlined),
+                            contentDescription = stringResource(R.string.fm_property)
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { menuExpanded = true }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_more_vert),
+                                contentDescription = stringResource(R.string.generic_more)
+                            )
+                        }
+                        FmEntryMenu(
+                            expanded = menuExpanded,
+                            onDismiss = { menuExpanded = false },
+                            entry = entry,
+                            onEdit = onEdit,
+                            onRename = onRename,
+                            onProperty = onProperty,
+                            onExtract = onExtract,
+                            onShare = onShare,
+                            onCompress = onCompress,
+                            onCopy = onCopy,
+                            onCut = onCut,
+                            onDelete = onDelete
+                        )
+                    }
                 }
             }
         }
@@ -267,37 +308,18 @@ private fun FmEntryMenu(
         shape = MaterialTheme.shapes.large,
         shadowElevation = 3.dp
     ) {
-        if (entry.archiveType == null) {
-            if (entry.isFile) {
-                MenuItem(R.string.generic_edit, R.drawable.ic_edit_outlined, onEdit, Modifier.fillMaxWidth())
-            }
-            Row(Modifier.fillMaxWidth()) {
-                MenuItem(R.string.generic_rename, R.drawable.ic_edit_filled, onRename, Modifier.weight(1f))
-                MenuItem(R.string.fm_archive, R.drawable.ic_archive_filled, onCompress, Modifier.weight(1f))
-            }
-        } else {
-            MenuItem(R.string.generic_rename, R.drawable.ic_edit_filled, onRename, Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth()) {
-                MenuItem(R.string.fm_archive, R.drawable.ic_archive_filled, onCompress, Modifier.weight(1f))
-                MenuItem(R.string.fm_extract, R.drawable.ic_unarchive_filled, onExtract, Modifier.weight(1f))
-            }
+        if (entry.archiveType == null && entry.isFile) {
+            MenuItem(R.string.generic_edit, R.drawable.ic_edit_outlined, onEdit)
         }
-        Row(Modifier.fillMaxWidth()) {
-            MenuItem(R.string.generic_copy, R.drawable.ic_content_copy_filled, onCopy, Modifier.weight(1f))
-            MenuItem(R.string.fm_cut, R.drawable.ic_drive_file_move_filled, onCut, Modifier.weight(1f))
+        MenuItem(R.string.generic_rename, R.drawable.ic_edit_outlined, onRename)
+        MenuItem(R.string.fm_archive, R.drawable.ic_archive_filled, onCompress)
+        if (entry.archiveType != null) {
+            MenuItem(R.string.fm_extract, R.drawable.ic_unarchive_outlined, onExtract)
         }
-        if (entry.isFile) {
-            MenuItem(R.string.generic_delete, R.drawable.ic_delete_filled, onDelete, Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth()) {
-                MenuItem(R.string.fm_property, R.drawable.ic_info_filled, onProperty, Modifier.weight(1f))
-                MenuItem(R.string.generic_share, R.drawable.ic_share_filled, onShare, Modifier.weight(1f))
-            }
-        } else {
-            Row(Modifier.fillMaxWidth()) {
-                MenuItem(R.string.generic_delete, R.drawable.ic_delete_filled, onDelete, Modifier.weight(1f))
-                MenuItem(R.string.generic_share, R.drawable.ic_share_filled, onShare, Modifier.weight(1f))
-            }
-            MenuItem(R.string.fm_property, R.drawable.ic_info_filled, onProperty, Modifier.fillMaxWidth())
-        }
+        MenuItem(R.string.generic_copy, R.drawable.ic_copy_all_outlined, onCopy)
+        MenuItem(R.string.fm_cut, R.drawable.ic_file_copy_filled, onCut)
+        MenuItem(R.string.generic_delete, R.drawable.ic_delete_outlined, onDelete)
+        MenuItem(R.string.fm_property, R.drawable.ic_info_outlined, onProperty)
+        MenuItem(R.string.generic_share, R.drawable.ic_share_filled, onShare)
     }
 }

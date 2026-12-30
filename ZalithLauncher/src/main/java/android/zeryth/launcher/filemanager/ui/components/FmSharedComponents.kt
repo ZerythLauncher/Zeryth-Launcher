@@ -18,16 +18,20 @@
 
 package android.zeryth.launcher.filemanager.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.zeryth.launcher.filemanager.ui.theme.fmSecondaryTextColor
+import android.zeryth.launcher.ui.components.marquee
 
 /** 属性-值 行布局 */
 @Composable
@@ -49,5 +53,28 @@ fun PropertyRow(
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f)
         )
+    }
+}
+
+/** 顶栏下方的多段副文本行（供文件管理器各页面共享） */
+@Composable
+fun AppBarSubTexts(
+    texts: List<String>,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.marquee(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        texts.forEach { text ->
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = fmSecondaryTextColor(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
