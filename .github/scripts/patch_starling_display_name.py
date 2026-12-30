@@ -1457,32 +1457,28 @@ for base in lang_roots:
 _starling_mobile = CRATES / "sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs"
 _starling_mobile_text = _starling_mobile.read_text(encoding="utf-8")
 if '!token.starts_with("mouse.scroll.delta:")' not in _starling_mobile_text:
-    _tap_old = (
-        "    pub(super) fn android_custom_token_tap(&mut self, token: &str) {\n"
-        "        self.android_custom_token_edge(token, true);\n"
-        "        if token != \"mouse.virtual.toggle\"\n"
-        "            && token != \"mouse.scroll.up\"\n"
-        "            && token != \"mouse.scroll.down\"\n"
-        "        {\n"
-        "            self.android_custom_token_edge(token, false);\n"
-        "        }\n"
-        "    }\n"
+    # Staging --widen turns pub(super) into pub and restores pristine files,
+    # so locate the function by its signature without assuming visibility.
+    import re as _re
+    _tap_match = _re.search(
+        r"fn android_custom_token_tap\(&mut (?:self|this), token: &str\) \{\n",
+        _starling_mobile_text,
     )
-    _tap_new = (
-        "    pub(super) fn android_custom_token_tap(&mut self, token: &str) {\n"
-        "        self.android_custom_token_edge(token, true);\n"
-        "        if token != \"mouse.virtual.toggle\"\n"
-        "            && token != \"mouse.scroll.up\"\n"
+    if not _tap_match:
+        raise SystemExit(f"patch: mouse delta tap signature not found in {_starling_mobile} (pin drift?)")
+    _tap_cond = (
         "            && token != \"mouse.scroll.down\"\n"
-        "            && !token.starts_with(\"mouse.scroll.delta:\")\n"
-        "        {\n"
-        "            self.android_custom_token_edge(token, false);\n"
-        "        }\n"
-        "    }\n"
     )
-    if _starling_mobile_text.count(_tap_old) != 1:
+    _tap_cond_at = _starling_mobile_text.find(_tap_cond, _tap_match.end(), _tap_match.end() + 600)
+    if _tap_cond_at < 0:
         raise SystemExit(f"patch: mouse delta tap anchor not unique/found in {_starling_mobile} (pin drift?)")
-    _starling_mobile_text = _starling_mobile_text.replace(_tap_old, _tap_new, 1)
+    _tap_cond_end = _tap_cond_at + len(_tap_cond)
+    _tap_line = "            && !token.starts_with(\"mouse.scroll.delta:\")\n"
+    _starling_mobile_text = (
+        _starling_mobile_text[:_tap_cond_end]
+        + _tap_line
+        + _starling_mobile_text[_tap_cond_end:]
+    )
     _starling_mobile.write_text(_starling_mobile_text, encoding="utf-8")
     print(f"patch: {_starling_mobile.relative_to(ROOT)}: mouse delta scroll tap exclusion inserted")
 if 'name.strip_prefix("mouse.scroll.delta:")' not in _starling_mobile_text:
