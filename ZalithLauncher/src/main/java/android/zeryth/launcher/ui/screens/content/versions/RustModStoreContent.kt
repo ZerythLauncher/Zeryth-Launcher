@@ -93,7 +93,7 @@ private const val TAG = "SunriseModsManager"
  * avoids flashing Broken seconds into a healthy build while still letting a truly stuck job be
  * retried after the worker itself has given up.
  */
-private const val LAB_TRANSIENT_FAILURE_GRACE_MS = 30_000L
+internal const val LAB_TRANSIENT_FAILURE_GRACE_MS = 30_000L
 
 /** Registry icons currently loading: a small bound avoids burst-throttling the catalog host. */
 private val registryIconSemaphore = Semaphore(4)
@@ -189,13 +189,23 @@ fun RustModStoreContent(
     var labBrokenDetail by remember {
         mutableStateOf<RustContentStore.ModLabStatus.Broken?>(null)
     }
+    // Imported native .hmod packages wait in private staging until their Mod Lab build
+    // finishes, then install automatically (local source replaces the catalog package).
+    var horizonImports by remember {
+        mutableStateOf<Map<String, RustContentStore.HorizonImportedMod>>(emptyMap())
+    }
+    var horizonImporting by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var horizonFailedReported by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var horizonInstallFailed by remember { mutableStateOf<Set<String>>(emptySet()) }
     // One-time trust confirmation before the first Horizon native-mod compile
     // or install (native mods are Rust code running with the game's access).
     var trustAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var trustCancelAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun withHorizonTrust(action: () -> Unit) {
         if (!isHorizon || RustContentStore.horizonNativeTrusted(context)) {
             action()
         } else {
+            trustCancelAction = null
             trustAction = action
         }
     }
@@ -208,6 +218,77 @@ fun RustModStoreContent(
                 message = androidText(e.message ?: "")
             )
         )
+    }
+
+    fun startHorizonImportedBuild(staged: RustContentStore.HorizonImportedMod) {
+        horizonImports = horizonImports + (staged.sha256 to staged)
+        horizonFailedReported = horizonFailedReported - staged.sha256
+        horizonInstallFailed = horizonInstallFailed - staged.sha256
+        val start: () -> Unit = {
+            horizonImporting = horizonImporting + staged.sha256
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        RustContentStore.requestHorizonImportedModBuild(
+                            context = context,
+                            build = labBuild,
+                            abi = labAbi,
+                            imported = staged,
+                            registry = registry,
+                            gameHome = engineHome
+                        )
+                    }
+                }
+                val loadedJobs = withContext(Dispatchers.IO) {
+                    runCatching {
+                        RustContentStore.modLabJobs(context, labBackend.id, labBuild, labAbi)
+                    }.getOrDefault(emptyMap())
+                }
+                val loadedTimes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        RustContentStore.modLabJobTimes(context, labBackend.id, labBuild, labAbi)
+                    }.getOrDefault(emptyMap())
+                }
+                horizonImporting = horizonImporting - staged.sha256
+                result.onSuccess {
+                    labJobIds = loadedJobs
+                    val newJobId = loadedJobs[staged.sha256]
+                    if (newJobId != null) {
+                        labJobs = labJobs - newJobId
+                        labFailedSince = labFailedSince - newJobId
+                        labJobClock = labJobClock - newJobId
+                        labJobSeen = labJobSeen + (
+                            newJobId to (loadedTimes[staged.sha256] ?: System.currentTimeMillis())
+                            )
+                    }
+                    reloadCounter++
+                }.onFailure {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            RustContentStore.removeHorizonImportedMod(context, staged.sha256)
+                        }
+                    }
+                    horizonImports = horizonImports - staged.sha256
+                    submitFailure(it)
+                }
+            }
+        }
+        if (RustContentStore.horizonNativeTrusted(context)) {
+            start()
+        } else {
+            trustAction = start
+            trustCancelAction = {
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            RustContentStore.removeHorizonImportedMod(context, staged.sha256)
+                        }
+                    }
+                    horizonImports = horizonImports - staged.sha256
+                    reloadCounter++
+                }
+            }
+        }
     }
 
     LaunchedEffect(registryReload, isHorizon) {
@@ -365,11 +446,17 @@ fun RustModStoreContent(
                         RustContentStore.destForName(installHome, name)
                     }
                     RustContentStore.downloadVerified(url, 0L, "", dest)
-                    dest
+                    if (isHorizon && name.lowercase().endsWith(".hmod")) {
+                        RustContentStore.stageHorizonImportedMod(context, dest)
+                    } else {
+                        null
+                    }
                 }
             }
             installingId = null
-            result.onSuccess { reloadCounter++ }.onFailure { submitFailure(it) }
+            result.onSuccess { staged ->
+                if (staged != null) startHorizonImportedBuild(staged) else reloadCounter++
+            }.onFailure { submitFailure(it) }
         }
     }
 
@@ -392,6 +479,19 @@ fun RustModStoreContent(
             runCatching {
                 RustContentStore.modLabJobTimes(context, backend.id, labBuild, labAbi)
             }.getOrDefault(emptyMap())
+        }
+        if (isHorizon) {
+            horizonImports = withContext(Dispatchers.IO) {
+                val loaded = runCatching {
+                    RustContentStore.horizonImportedMods(context)
+                }.getOrDefault(emptyMap()).toMutableMap()
+                if (RustContentStore.horizonNativeTrusted(context)) {
+                    runCatching {
+                        RustContentStore.migrateHorizonNativeImports(context, installHome)
+                    }.getOrDefault(emptyList()).forEach { loaded[it.sha256] = it }
+                }
+                loaded
+            }
         }
         if (loadedTimes.isNotEmpty()) {
             val seen = loadedJobs.entries.mapNotNull { (sha, jobId) ->
@@ -689,7 +789,7 @@ fun RustModStoreContent(
         // Compact progress viewer for the user's ongoing builds (replaces the
         // old explanatory subtext at the top of the Horizon catalog).
         val labProgressJobs: List<LabProgressJob> = remember(
-            labJobIds, labJobs, labIndex, labFilesBySha, labAbi, labJobSeen
+            labJobIds, labJobs, labIndex, labFilesBySha, labAbi, labJobSeen, horizonImports
         ) {
             val out = mutableListOf<LabProgressJob>()
             val seenJobIds = mutableSetOf<String>()
@@ -713,7 +813,9 @@ fun RustModStoreContent(
                     else -> continue
                 }
                 seenJobIds += jobId
-                val name = entry?.first?.name?.takeIf { it.isNotBlank() } ?: sha.take(8)
+                val name = entry?.first?.name?.takeIf { it.isNotBlank() }
+                    ?: horizonImports[sha]?.name?.takeIf { it.isNotBlank() }
+                    ?: sha.take(8)
                 out += LabProgressJob(jobId = jobId, name = name, status = building)
             }
             out.sortedBy { labJobSeen[it.jobId] ?: Long.MAX_VALUE }
@@ -806,6 +908,88 @@ fun RustModStoreContent(
             }
         }
 
+        // An imported native .hmod is installed automatically as soon as its Mod Lab build is
+        // Ready (and a published compile failure is shown once instead of lingering silently).
+        LaunchedEffect(
+            isHorizon, labIndex, labJobs, labJobIds, horizonImports, labAbi, labBuild,
+            registry, installingId, horizonImporting, horizonInstallFailed
+        ) {
+            if (!isHorizon || horizonImports.isEmpty()) return@LaunchedEffect
+            for (imported in horizonImports.values.toList()) {
+                val sha = imported.sha256
+                if (imported.installed || sha in horizonImporting) continue
+                val jobId = labJobIds[sha]
+                if (jobId == null) {
+                    // Recover an import staged just before the app/screen closed, or a second
+                    // file from one batch whose trust prompt was replaced by the next file.
+                    if (sha !in horizonInstallFailed &&
+                        RustContentStore.horizonNativeTrusted(context)
+                    ) {
+                        startHorizonImportedBuild(imported)
+                    }
+                    continue
+                }
+                val jobState = labJobs[jobId]
+                when (val status = fallbackLabStatus(labIndex, sha, labAbi, jobId, jobState)) {
+                    is RustContentStore.ModLabStatus.Ready -> {
+                        if (installingId == null && horizonImporting.isEmpty() &&
+                            sha !in horizonInstallFailed
+                        ) {
+                            val library = status.library
+                            val indexNow = labIndex
+                            val registryNow = registry
+                            val gameHome = engineHome
+                            horizonImporting = horizonImporting + sha
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        RustContentStore.installHorizonImportedNativeMod(
+                                            context = context,
+                                            gameHome = gameHome,
+                                            build = labBuild,
+                                            abi = labAbi,
+                                            library = library,
+                                            imported = imported,
+                                            registry = registryNow,
+                                            index = indexNow
+                                        )
+                                    }
+                                }
+                                horizonImporting = horizonImporting - sha
+                                result.onSuccess {
+                                    horizonImports = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            RustContentStore.horizonImportedMods(context)
+                                        }.getOrDefault(emptyMap())
+                                    }
+                                    reloadCounter++
+                                }.onFailure {
+                                    horizonInstallFailed = horizonInstallFailed + sha
+                                    submitFailure(it)
+                                }
+                            }
+                        }
+                    }
+                    is RustContentStore.ModLabStatus.Broken -> {
+                        if (sha !in horizonFailedReported) {
+                            horizonFailedReported = horizonFailedReported + sha
+                            labBrokenDetail = status
+                            horizonImports = horizonImports - sha
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        RustContentStore.removeHorizonImportedMod(context, sha)
+                                    }
+                                }
+                                reloadCounter++
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
         val ctx = rememberAnimatedContext(isVisible = isVisible)
 
         Box(
@@ -884,6 +1068,18 @@ fun RustModStoreContent(
                             targetDir = importDir,
                             checkExtension = importExtensions,
                             submitError = submitError,
+                            onFileCopied = { task, file ->
+                                if (isHorizon && file.extension.lowercase() == "hmod") {
+                                    val staged = withContext(Dispatchers.IO) {
+                                        RustContentStore.stageHorizonImportedMod(context, file)
+                                    }
+                                    if (staged != null) {
+                                        withContext(Dispatchers.Main.immediate) {
+                                            startHorizonImportedBuild(staged)
+                                        }
+                                    }
+                                }
+                            },
                             onImported = { reloadCounter++ }
                         )
                         if (embedded) {
@@ -1458,7 +1654,12 @@ fun RustModStoreContent(
         val pendingTrust = trustAction
         if (pendingTrust != null) {
             AlertDialog(
-                onDismissRequest = { trustAction = null },
+                onDismissRequest = {
+                    val cancel = trustCancelAction
+                    trustAction = null
+                    trustCancelAction = null
+                    cancel?.invoke()
+                },
                 title = {
                     Text(text = stringResource(R.string.rust_mod_lab_horizon_trust_title))
                 },
@@ -1470,13 +1671,19 @@ fun RustModStoreContent(
                         RustContentStore.setHorizonNativeTrusted(context, true)
                         val action = trustAction
                         trustAction = null
+                        trustCancelAction = null
                         action?.invoke()
                     }) {
                         Text(text = stringResource(R.string.rust_mod_lab_horizon_trust_accept))
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { trustAction = null }) {
+                    TextButton(onClick = {
+                        val cancel = trustCancelAction
+                        trustAction = null
+                        trustCancelAction = null
+                        cancel?.invoke()
+                    }) {
                         Text(text = stringResource(R.string.rust_mod_lab_horizon_trust_cancel))
                     }
                 }
@@ -1633,7 +1840,7 @@ private fun labBuildingLabel(status: RustContentStore.ModLabStatus.Building): St
     }
 
 /** One in-progress Mod Lab build shown in the catalog's compact progress line. */
-private data class LabProgressJob(
+internal data class LabProgressJob(
     val jobId: String,
     val name: String,
     val status: RustContentStore.ModLabStatus.Building
@@ -1643,7 +1850,7 @@ private data class LabProgressJob(
  * Fallback status when the catalog project for a persisted job is not loaded: the store index and
  * the worker poll state still decide Ready/Broken/in-progress without a RegistryFile.
  */
-private fun fallbackLabStatus(
+internal fun fallbackLabStatus(
     index: RustContentStore.ModLabIndex?,
     sha: String,
     abi: String,
@@ -1708,7 +1915,7 @@ private fun formatLabElapsed(seconds: Long): String {
  * builds run at once.
  */
 @Composable
-private fun ModLabProgressLine(
+internal fun ModLabProgressLine(
     jobs: List<LabProgressJob>,
     seenAt: Map<String, Long>,
     clock: Map<String, Pair<Long, Long>>,

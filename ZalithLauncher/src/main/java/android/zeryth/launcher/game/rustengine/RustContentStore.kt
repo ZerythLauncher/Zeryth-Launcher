@@ -49,6 +49,8 @@ object RustContentStore {
     const val HORIZON_NATIVE_MODS_DIR = "horizon-native-mods"
     const val HORIZON_MOD_LIST_FILE = "horizon-mods.txt"
     const val HORIZON_NATIVE_RECORD = "native-mods.json"
+    private const val HORIZON_IMPORT_PREFS = "horizon_imported_mods"
+    private const val HORIZON_IMPORT_DIR = "horizon-imported-mods"
 
     const val REGISTRY_INDEX_URL = "https://sunrise-org.github.io/sunrise-mods/v2/index.json"
 
@@ -129,7 +131,7 @@ object RustContentStore {
                     val version = json?.optString("version")?.takeIf { it.isNotBlank() } ?: tomlField(t, "version") ?: ""
                     Pair(
                         Triple(id ?: "", name ?: "", version),
-                        t.contains("[native]")
+                        horizonManifestIsNative(t)
                     )
                 }
             }
@@ -1134,7 +1136,19 @@ object RustContentStore {
         val version: String,
         val url: String,
         val size: Long,
-        val sha256: String
+        val sha256: String,
+        /** Local `.hmod` staging file for an imported mod (empty for catalog packages). */
+        val localFile: String = ""
+    )
+
+    /** A native `.hmod` imported by hand and staged for the Horizon Mod Lab. */
+    data class HorizonImportedMod(
+        val sha256: String,
+        val id: String,
+        val name: String,
+        val version: String,
+        val fileName: String,
+        val installed: Boolean = false
     )
 
     sealed class ModLabStatus {
@@ -1384,6 +1398,7 @@ object RustContentStore {
                     .put("url", member.url)
                     .put("size", member.size)
                     .put("sha256", member.sha256.lowercase())
+                    .put("local", member.localFile)
             )
         }
         context.getSharedPreferences(MOD_LAB_PREFS, Context.MODE_PRIVATE).edit()
@@ -1405,10 +1420,13 @@ object RustContentStore {
             val row = arr.optJSONObject(i) ?: continue
             val id = row.optString("id")
             val url = row.optString("url")
+            val local = row.optString("local")
+            val hasLocal = local.isNotBlank() && File(local).isFile
             val sha = row.optString("sha256").lowercase()
             val size = row.optLong("size", 0L)
-            if (id.isBlank() || !url.startsWith("https://") || !isLowerHex(sha, 64) || size <= 0L) continue
-            out += HorizonPackage(id, row.optString("version"), url, size, sha)
+            if (id.isBlank() || (!url.startsWith("https://") && !hasLocal)) continue
+            if (!isLowerHex(sha, 64) || size <= 0L) continue
+            out += HorizonPackage(id, row.optString("version"), url, size, sha, if (hasLocal) local else "")
         }
         return out.takeIf { it.isNotEmpty() }
     }
@@ -1442,47 +1460,92 @@ object RustContentStore {
         registry: RegistryIndex? = null,
         gameHome: File? = null
     ): String {
-        val backend = horizonModLabBackend()
         val dir = File(context.cacheDir, "mod-lab").apply { mkdirs() }
         val pkg = File(dir, "${file.sha256.lowercase()}.pkg")
         downloadVerified(file.url, file.size, file.sha256, pkg)
         val bytes = pkg.readBytes()
         val manifest = readZipEntry(pkg, "horizon-mod.toml") ?: ""
         pkg.delete()
-        val members = mutableListOf<HorizonPackage>()
-        if (projectId.isNotBlank() && registry != null && gameHome != null &&
+        val target = HorizonPackage(
+            projectId,
+            file.version,
+            file.url,
+            file.size,
+            file.sha256.lowercase()
+        )
+        return requestHorizonModLabBuildPackages(
+            context, build, abi, target, bytes, manifest, registry, gameHome
+        )
+    }
+
+    /**
+     * Requests a Horizon Mod Lab build for a native `.hmod` imported from the device.
+     * Its source stays in private staging so installation can unpack the original
+     * package, and mixin builds still combine with enabled installed mixin mods.
+     */
+    fun requestHorizonImportedModBuild(
+        context: Context,
+        build: String,
+        abi: String,
+        imported: HorizonImportedMod,
+        registry: RegistryIndex? = null,
+        gameHome: File? = null
+    ): String {
+        val source = horizonImportedSourceFile(context, imported.sha256)
+        if (!source.isFile) error("The imported mod file is missing")
+        val bytes = source.readBytes()
+        if (sha256OfBytes(bytes) != imported.sha256.lowercase()) {
+            error("The imported mod file changed")
+        }
+        val manifest = readZipEntry(source, "horizon-mod.toml") ?: ""
+        val target = HorizonPackage(
+            imported.id,
+            imported.version,
+            "",
+            bytes.size.toLong(),
+            imported.sha256.lowercase(),
+            localFile = source.absolutePath
+        )
+        return requestHorizonModLabBuildPackages(
+            context, build, abi, target, bytes, manifest, registry, gameHome
+        )
+    }
+
+    private fun requestHorizonModLabBuildPackages(
+        context: Context,
+        build: String,
+        abi: String,
+        target: HorizonPackage,
+        targetBytes: ByteArray,
+        manifest: String,
+        registry: RegistryIndex?,
+        gameHome: File?
+    ): String {
+        val backend = horizonModLabBackend()
+        val dir = File(context.cacheDir, "mod-lab").apply { mkdirs() }
+        val members = mutableListOf(target)
+        if (target.id.isNotBlank() && registry != null && gameHome != null &&
             horizonManifestHasMixins(manifest)
         ) {
-            members += HorizonPackage(projectId, file.version, file.url, file.size, file.sha256.lowercase())
             val installedNow = listInstalledHorizonMods(gameHome)
             for (mod in installedNow) {
-                if (!mod.nativeSource || !mod.enabled || mod.id == projectId) continue
+                if (!mod.nativeSource || !mod.enabled || mod.id == target.id) continue
                 val manifestFile = File(mod.file, "horizon-mod.toml")
                 val text = runCatching { manifestFile.readText() }.getOrNull() ?: continue
                 if (!horizonManifestHasMixins(text)) continue
-                val depProject = registry.projects.firstOrNull { it.id == mod.id } ?: continue
-                val depFile = depProject.versions.firstOrNull { it.version == mod.version } ?: continue
-                members += HorizonPackage(
-                    mod.id,
-                    depFile.version,
-                    depFile.url,
-                    depFile.size,
-                    depFile.sha256.lowercase()
-                )
+                val pkg = horizonInstalledSourcePackage(context, registry, mod.id, mod.version)
+                    ?: continue
+                if (members.none { it.sha256 == pkg.sha256 || it.id == pkg.id }) {
+                    members += pkg
+                }
             }
         }
         if (members.size >= 2) {
             val sorted = members.sortedBy { it.sha256 }
             val out = java.io.ByteArrayOutputStream()
             for (member in sorted) {
-                val body = if (member.sha256 == file.sha256.lowercase()) bytes else {
-                    val depPkg = File(dir, "${member.sha256}.pkg")
-                    try {
-                        downloadVerified(member.url, member.size, member.sha256, depPkg)
-                        depPkg.readBytes()
-                    } finally {
-                        runCatching { depPkg.delete() }
-                    }
+                val body = if (member.sha256 == target.sha256) targetBytes else {
+                    horizonPackageBytes(member, dir)
                 }
                 out.write(
                     byteArrayOf(
@@ -1501,9 +1564,60 @@ object RustContentStore {
             saveHorizonSetRequest(context, build, abi, jobId, members)
             return jobId
         }
-        val jobId = postModLabBuild(backend, build, abi, bytes, "h2")
-        saveModLabJob(context, backend.id, build, abi, file.sha256, jobId)
+        val jobId = postModLabBuild(backend, build, abi, targetBytes, "h2")
+        saveModLabJob(context, backend.id, build, abi, target.sha256, jobId)
         return jobId
+    }
+
+    /** Find the original package for an enabled installed native mixin mod (local or catalog). */
+    private fun horizonInstalledSourcePackage(
+        context: Context,
+        registry: RegistryIndex,
+        id: String,
+        version: String
+    ): HorizonPackage? {
+        val imported = horizonImportedMods(context).values.firstOrNull {
+            it.id == id && it.version == version &&
+                horizonImportedSourceFile(context, it.sha256).isFile
+        }
+        if (imported != null) {
+            val source = horizonImportedSourceFile(context, imported.sha256)
+            return HorizonPackage(
+                imported.id,
+                imported.version,
+                "",
+                source.length(),
+                imported.sha256,
+                localFile = source.absolutePath
+            )
+        }
+        val project = registry.projects.firstOrNull { it.id == id } ?: return null
+        val file = project.versions.firstOrNull { it.version == version } ?: return null
+        return HorizonPackage(
+            id,
+            file.version,
+            file.url,
+            file.size,
+            file.sha256.lowercase()
+        )
+    }
+
+    private fun horizonPackageBytes(pkg: HorizonPackage, dir: File): ByteArray {
+        if (pkg.localFile.isNotBlank()) {
+            val local = File(pkg.localFile)
+            if (!local.isFile) error("Mod package ${pkg.id} is missing")
+            if (pkg.size > 0 && local.length() != pkg.size) error("Mod package ${pkg.id} changed")
+            val bytes = local.readBytes()
+            if (sha256OfBytes(bytes) != pkg.sha256.lowercase()) error("Mod package ${pkg.id} changed")
+            return bytes
+        }
+        val depPkg = File(dir, "${pkg.sha256.lowercase()}.pkg")
+        try {
+            downloadVerified(pkg.url, pkg.size, pkg.sha256, depPkg)
+            return depPkg.readBytes()
+        } finally {
+            runCatching { depPkg.delete() }
+        }
     }
 
     private fun postHorizonModSetBuild(
@@ -1796,6 +1910,18 @@ object RustContentStore {
     // - horizon-mods.txt (`mod.<id>:true|false`; native mods on unless false,
     //   content mods off unless true).
 
+    /**
+     * True when a Horizon/Starling manifest declares native Rust code (`[native]` or a
+     * `[native.*]`/`[[native.*]]` table). Content `.hmod` packages have no native table.
+     */
+    fun horizonManifestIsNative(manifestText: String): Boolean =
+        Regex("""(?m)^\s*(?:\[native\]|\[\[?native\.[A-Za-z0-9_-]+\]\]?)\s*(?:#.*)?$""")
+            .containsMatchIn(manifestText)
+
+    /** True when a `.hmod` is a native source package (not a content/wasm mod). */
+    fun horizonHmodIsNative(file: File): Boolean =
+        readZipEntry(file, "horizon-mod.toml")?.let { horizonManifestIsNative(it) } ?: false
+
     private fun isSafeRelativePath(name: String): Boolean =
         name.isNotBlank() &&
             !name.startsWith("/") &&
@@ -1803,6 +1929,147 @@ object RustContentStore {
             !name.contains("..") &&
             !name.contains("\\") &&
             !name.contains(":")
+
+    private fun sha256OfFile(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sha256OfBytes(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    private fun horizonImportDir(context: Context): File =
+        File(context.filesDir, HORIZON_IMPORT_DIR).apply { mkdirs() }
+
+    private fun horizonImportedSourceFile(context: Context, sha256: String): File =
+        File(horizonImportDir(context), "${sha256.lowercase()}.hmod")
+
+    private fun saveHorizonImportedMod(context: Context, record: RustContentStore.HorizonImportedMod) {
+        val json = JSONObject()
+            .put("id", record.id)
+            .put("name", record.name)
+            .put("version", record.version)
+            .put("fileName", record.fileName)
+            .put("installed", record.installed)
+        context.getSharedPreferences(HORIZON_IMPORT_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(record.sha256.lowercase(), json.toString())
+            .commit()
+    }
+
+    /** Imported Horizon native mods, keyed by staging SHA-256. */
+    fun horizonImportedMods(context: Context): Map<String, HorizonImportedMod> {
+        val prefs = context.getSharedPreferences(HORIZON_IMPORT_PREFS, Context.MODE_PRIVATE)
+        val out = linkedMapOf<String, HorizonImportedMod>()
+        for ((key, value) in prefs.all) {
+            if (value !is String || !isLowerHex(key, 64)) continue
+            val row = runCatching { JSONObject(value) }.getOrNull() ?: continue
+            val id = row.optString("id").takeIf { isSafeRelativePath(it) } ?: continue
+            val name = row.optString("name").ifBlank { id }
+            val version = row.optString("version")
+            val fileName = row.optString("fileName").ifBlank { "$id.hmod" }
+            out[key] = HorizonImportedMod(
+                sha256 = key,
+                id = id,
+                name = name,
+                version = version,
+                fileName = fileName,
+                installed = row.optBoolean("installed", false)
+            )
+        }
+        return out
+    }
+
+    /**
+     * Moves a user-imported Horizon `.hmod` into private staging when it is a native
+     * source package; returns null for content/wasm `.hmod` packages (which stay in
+     * `horizon-mods/` and are loaded by the engine directly).
+     */
+    fun stageHorizonImportedMod(context: Context, source: File): HorizonImportedMod? {
+        if (!source.isFile || !horizonHmodIsNative(source)) return null
+        val sha256 = sha256OfFile(source)
+        val fields = parseModManifest(source).first
+        val id = fields.first.takeIf { it.isNotBlank() && isSafeRelativePath(it) }
+            ?: error("The mod package has no valid id")
+        val name = fields.second.ifBlank { id }
+        val version = fields.third
+        if (version.isBlank()) error("The mod package has no version")
+        val dest = horizonImportedSourceFile(context, sha256)
+        if (source.canonicalFile != dest.canonicalFile) {
+            run {
+                val part = File(dest.parentFile, "${dest.name}.part")
+                try {
+                    source.copyTo(part, overwrite = true)
+                    if (!part.renameTo(dest)) {
+                        part.copyTo(dest, overwrite = true)
+                        part.delete()
+                    }
+                } catch (e: Exception) {
+                    runCatching { part.delete() }
+                    throw e
+                }
+            }
+            // The engine would try to load a native source package placed in horizon-mods;
+            // only remove the copy after the staged file is safely in place.
+            runCatching { source.delete() }
+        }
+        val record = HorizonImportedMod(
+            sha256 = sha256,
+            id = id,
+            name = name,
+            version = version,
+            fileName = source.name,
+            installed = false
+        )
+        saveHorizonImportedMod(context, record)
+        return record
+    }
+
+    /**
+     * Moves native `.hmod` files left in `horizon-mods/` by older imports into private
+     * staging, so an already-imported native mod starts compiling after updating too.
+     */
+    fun migrateHorizonNativeImports(context: Context, gameHome: File): List<HorizonImportedMod> {
+        val dir = File(gameHome, HORIZON_MODS_DIR)
+        if (!dir.isDirectory) return emptyList()
+        val out = mutableListOf<HorizonImportedMod>()
+        dir.listFiles()
+            ?.filter { it.isFile && it.extension.lowercase() == "hmod" }
+            ?.sortedBy { it.name.lowercase() }
+            ?.forEach { file ->
+                runCatching { stageHorizonImportedMod(context, file) }
+                    .getOrNull()
+                    ?.let { out += it }
+            }
+        return out
+    }
+
+    fun markHorizonImportedModInstalled(context: Context, sha256: String) {
+        val existing = horizonImportedMods(context)[sha256.lowercase()] ?: return
+        saveHorizonImportedMod(context, existing.copy(installed = true))
+    }
+
+    fun removeHorizonImportedMod(context: Context, sha256: String) {
+        val sha = sha256.lowercase()
+        context.getSharedPreferences(HORIZON_IMPORT_PREFS, Context.MODE_PRIVATE).edit()
+            .remove(sha)
+            .commit()
+        runCatching { horizonImportedSourceFile(context, sha).delete() }
+    }
+
+    /** Last cached Horizon catalog (no network), for local import builds that need mixin siblings. */
+    fun cachedHorizonCatalogRegistry(context: Context): RegistryIndex? = runCatching {
+        val cache = horizonCatalogCacheFile(context.filesDir)
+        if (cache.isFile) parseHorizonCatalog(cache.readBytes()) else null
+    }.getOrNull()
 
     /**
      * Installs a compiled Horizon native [library] for [build]: one library dylib,
@@ -1848,7 +2115,19 @@ object RustContentStore {
             for (pkgInfo in packages) {
                 val pkgName = pkgInfo.sha256.lowercase().ifBlank { pkgInfo.id }
                 val depPkg = File(dir, "$pkgName.hmod")
-                downloadVerified(pkgInfo.url, pkgInfo.size, pkgInfo.sha256, depPkg)
+                if (pkgInfo.localFile.isNotBlank()) {
+                    val local = File(pkgInfo.localFile)
+                    if (!local.isFile) error("The imported mod package is missing")
+                    if (pkgInfo.size > 0 && local.length() != pkgInfo.size) {
+                        error("The imported mod package changed")
+                    }
+                    if (sha256OfFile(local) != pkgInfo.sha256.lowercase()) {
+                        error("The imported mod package changed")
+                    }
+                    local.copyTo(depPkg, overwrite = true)
+                } else {
+                    downloadVerified(pkgInfo.url, pkgInfo.size, pkgInfo.sha256, depPkg)
+                }
                 pkgFiles += pkgInfo to depPkg
             }
             gameHome.mkdirs()
@@ -2036,6 +2315,108 @@ object RustContentStore {
         return out
     }
 
+    /**
+     * Source packages needed to install a compiled imported native mod: the local staged
+     * `.hmod` itself plus any native dependencies recorded on the library row.
+     */
+    private fun horizonImportedInstallPackages(
+        context: Context,
+        build: String,
+        abi: String,
+        library: ModLabLibrary,
+        imported: HorizonImportedMod,
+        registry: RegistryIndex?,
+        index: ModLabIndex?
+    ): List<HorizonPackage> {
+        if (library.id == "mixins") {
+            return horizonSetRequestForJob(context, build, abi, library.job)
+                ?: error("This set build has no local package record; compile it again")
+        }
+        val source = horizonImportedSourceFile(context, imported.sha256)
+        if (!source.isFile) error("The imported mod package is missing")
+        val target = HorizonPackage(
+            imported.id,
+            imported.version,
+            "",
+            source.length(),
+            imported.sha256.lowercase(),
+            localFile = source.absolutePath
+        )
+        val memberIds = library.mods.distinct()
+        if (memberIds.size <= 1) return listOf(target)
+        val effectiveRegistry = registry ?: runCatching {
+            val cache = horizonCatalogCacheFile(context.filesDir)
+            if (cache.isFile) parseHorizonCatalog(cache.readBytes()) else null
+        }.getOrNull() ?: runCatching {
+            parseHorizonCatalog(fetchBytes(HORIZON_CATALOG_URL, 32L * 1024 * 1024))
+        }.getOrNull()
+        val out = mutableListOf(target)
+        val seen = mutableSetOf(imported.id)
+        for (depId in memberIds) {
+            if (!seen.add(depId)) continue
+            val pkg = horizonDependencyPackage(context, effectiveRegistry, index, depId)
+                ?: error("Dependency $depId is not available; compile it again")
+            out += pkg
+        }
+        return out
+    }
+
+    private fun horizonDependencyPackage(
+        context: Context,
+        registry: RegistryIndex?,
+        index: ModLabIndex?,
+        depId: String
+    ): HorizonPackage? {
+        val builtSources = index?.mods
+            ?.filter { it.id == depId }
+            ?.map { it.source }
+            ?.toSet()
+            .orEmpty()
+        val imports = horizonImportedMods(context).values.filter {
+            it.id == depId && horizonImportedSourceFile(context, it.sha256).isFile
+        }
+        val local = imports.firstOrNull { it.sha256 in builtSources } ?: imports.firstOrNull()
+        if (local != null) {
+            val source = horizonImportedSourceFile(context, local.sha256)
+            return HorizonPackage(
+                local.id,
+                local.version,
+                "",
+                source.length(),
+                local.sha256,
+                localFile = source.absolutePath
+            )
+        }
+        val project = registry?.projects?.firstOrNull { it.id == depId } ?: return null
+        val file = project.versions.firstOrNull { it.sha256.lowercase() in builtSources }
+            ?: project.latest ?: return null
+        return HorizonPackage(
+            depId,
+            file.version,
+            file.url,
+            file.size,
+            file.sha256.lowercase()
+        )
+    }
+
+    /** Installs a compiled imported native mod and marks its staged record installed. */
+    fun installHorizonImportedNativeMod(
+        context: Context,
+        gameHome: File,
+        build: String,
+        abi: String,
+        library: ModLabLibrary,
+        imported: HorizonImportedMod,
+        registry: RegistryIndex?,
+        index: ModLabIndex?
+    ) {
+        val packages = horizonImportedInstallPackages(
+            context, build, abi, library, imported, registry, index
+        )
+        installHorizonNativeModBundle(context, gameHome, build, library, packages)
+        markHorizonImportedModInstalled(context, imported.sha256)
+    }
+
     private fun horizonModListStates(gameHome: File): Map<String, Boolean> {
         val file = File(gameHome, HORIZON_MOD_LIST_FILE)
         if (!file.isFile) return emptyMap()
@@ -2195,7 +2576,7 @@ object RustContentStore {
      * `native-mods.json` library row + its `.so` beside it (leaving either would
      * make the engine refuse to start), and its `horizon-mods.txt` line.
      */
-    fun deleteHorizonMod(gameHome: File, id: String) {
+    fun deleteHorizonMod(gameHome: File, id: String, context: Context? = null) {
         if (!isSafeRelativePath(id)) throw IllegalArgumentException("Unsafe mod id")
         // Content mod file(s) in horizon-mods/<id>.hmod (by manifest id when
         // readable, else by file stem).
@@ -2248,6 +2629,13 @@ object RustContentStore {
             val kept = runCatching { listFile.readLines() }.getOrDefault(emptyList())
                 .filter { it.trim() != "mod.$id:true" && it.trim() != "mod.$id:false" }
             listFile.writeText(if (kept.isEmpty()) "" else kept.joinToString("\n") + "\n")
+        }
+        if (context != null) {
+            runCatching {
+                for (imported in horizonImportedMods(context).values.filter { it.id == id }) {
+                    removeHorizonImportedMod(context, imported.sha256)
+                }
+            }
         }
     }
 
