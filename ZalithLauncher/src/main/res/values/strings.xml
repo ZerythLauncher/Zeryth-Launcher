@@ -3498,7 +3498,7 @@
     <string name="versions_settings_rust_settings">Engine Settings</string>
     <string name="versions_settings_rust_skins">Skins</string>
     <string name="rust_mods_title">Mods</string>
-    <string name="rust_mods_search_hint">Search mods or paste .smod HTTPS link…</string>
+    <string name="rust_mods_search_hint">Search</string>
     <string name="rust_mods_installed">Installed mods</string>
     <string name="rust_mods_browse">Sunrise registry</string>
     <string name="rust_mods_available">%1$d mods available - select Install to download</string>

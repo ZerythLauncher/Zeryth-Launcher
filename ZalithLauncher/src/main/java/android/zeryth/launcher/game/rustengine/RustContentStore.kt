@@ -1124,7 +1124,9 @@ object RustContentStore {
         val error: String? = null,
         val settled: Boolean = false,
         val ahead: Int? = null,
-        val seconds: Long? = null
+        val seconds: Long? = null,
+        /** When the worker read a published `.failed.json` (Unix seconds); null for the transient fallback. */
+        val at: Long? = null
     )
 
     data class HorizonPackage(
@@ -1342,9 +1344,25 @@ object RustContentStore {
         sha256: String,
         jobId: String
     ) {
+        val key = modLabJobKey(backendId, build, abi, sha256)
         context.getSharedPreferences(MOD_LAB_PREFS, Context.MODE_PRIVATE).edit()
-            .putString(modLabJobKey(backendId, build, abi, sha256), jobId)
+            .putString(key, jobId)
+            .putLong("$key.at", System.currentTimeMillis())
             .commit()
+    }
+
+    /** Persisted request times for (backend, build, abi): package SHA-256 -> epoch milliseconds. */
+    fun modLabJobTimes(context: Context, backendId: String, build: String, abi: String): Map<String, Long> {
+        val prefix = "$backendId|$build|$abi|"
+        val all = context.getSharedPreferences(MOD_LAB_PREFS, Context.MODE_PRIVATE).all
+        val out = mutableMapOf<String, Long>()
+        for ((key, value) in all) {
+            if (key.startsWith(prefix) && key.endsWith(".at") && value is Long) {
+                val sha = key.removePrefix(prefix).removeSuffix(".at")
+                if (isLowerHex(sha, 64)) out[sha] = value
+            }
+        }
+        return out
     }
 
     private fun horizonSetKey(build: String, abi: String, job: String): String =
@@ -1593,7 +1611,8 @@ object RustContentStore {
             error = json.optString("error").takeIf { it.isNotBlank() },
             settled = json.optBoolean("settled", false),
             ahead = if (json.has("ahead")) json.optInt("ahead") else null,
-            seconds = if (json.has("seconds")) json.optLong("seconds") else null
+            seconds = if (json.has("seconds")) json.optLong("seconds") else null,
+            at = if (json.has("at")) json.optLong("at") else null
         )
     }
 
@@ -1654,13 +1673,11 @@ object RustContentStore {
             return if (index == null) ModLabStatus.Unknown() else ModLabStatus.Building(jobId)
         }
         return when (jobState.state) {
-            // The worker's `failed` with settled=false is not a verdict: it is
-            // also what a just-uploaded request looks like while GitHub's
-            // release download is still propagating (or a job that may be
-            // asked again). Treat it as still in progress so the UI never
-            // shows Broken seconds into a build that is actually running;
-            // the polling loop only gives up after it persists.
-            "failed" -> if (jobState.settled) {
+            // The worker's `failed` with settled=false and no `at` is not a verdict: it is
+            // also what a just-uploaded request looks like while GitHub's release download
+            // is still propagating (or a job that may be asked again). A published failure
+            // (`settled` or a `.failed.json` timestamp `at`) is final immediately.
+            "failed" -> if (jobState.settled || jobState.at != null) {
                 ModLabStatus.Broken(jobId, "failed", jobState.error, true)
             } else {
                 ModLabStatus.Building(jobId, "queued", jobState.ahead, jobState.seconds)

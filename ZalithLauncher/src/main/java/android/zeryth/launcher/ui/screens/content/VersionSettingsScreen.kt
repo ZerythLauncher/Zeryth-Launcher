@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +50,7 @@ import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.entryProvider
 import android.zeryth.launcher.R
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
+import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionsManager
 import android.zeryth.launcher.notification.NotificationManager
@@ -114,6 +116,9 @@ fun VersionSettingsScreen(
     }
 
     VersionViewModelStoreScope(version = key.version) {
+        val isHorizon = remember(key.version) {
+            RustContentStore.horizonEngineHomeFor(key.version) != null
+        }
         BaseScreen(
             screenKey = key,
             currentKey = backScreenViewModel.mainScreen.currentKey
@@ -124,6 +129,7 @@ fun VersionSettingsScreen(
                     backStack = key.backStack,
                     versionsScreenKey = key.currentKey,
                     isRustEngine = key.version.isRustEngine(),
+                    isHorizon = isHorizon,
                     modifier = Modifier.fillMaxHeight()
                 )
 
@@ -179,17 +185,20 @@ private fun TabMenu(
     backStack: NavBackStack<TitledNavKey>,
     versionsScreenKey: TitledNavKey?,
     isRustEngine: Boolean = false,
+    isHorizon: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     // Rust-engine instances mirror the Sunrise launcher's sidebar inside the
     // version manager: Mods (Sunrise registry/.smod), Native Mods, Installed
     // content library, resource packs/shaders (shared folders, Java screens),
     // engine settings and skins. Java-only Config/Modify are hidden; Java
-    // instances vice versa hide the Rust-only entries.
+    // instances vice versa hide the Rust-only entries. Horizon has no Engine
+    // Settings screen, so that entry is Starling-only.
     val items = if (isRustEngine) {
         settingItems.filterNot { item ->
             item.key is NormalNavKey.Versions.Config ||
-                item.key is NormalNavKey.Versions.ModifyVersion
+                item.key is NormalNavKey.Versions.ModifyVersion ||
+                (isHorizon && item.key is NormalNavKey.Versions.RustSettings)
         }
     } else {
         settingItems.filterNot {

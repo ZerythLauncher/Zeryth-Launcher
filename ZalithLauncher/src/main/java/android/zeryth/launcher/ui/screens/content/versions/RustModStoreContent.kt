@@ -93,7 +93,7 @@ private const val TAG = "SunriseModsManager"
  * avoids flashing Broken seconds into a healthy build while still letting a truly stuck job be
  * retried after the worker itself has given up.
  */
-private const val LAB_TRANSIENT_FAILURE_GRACE_MS = 60_000L
+private const val LAB_TRANSIENT_FAILURE_GRACE_MS = 30_000L
 
 /** Registry icons currently loading: a small bound avoids burst-throttling the catalog host. */
 private val registryIconSemaphore = Semaphore(4)
@@ -382,10 +382,22 @@ fun RustModStoreContent(
                 RustContentStore.readCachedModLabIndex(filesDir, backend, labBuild, labAbi)
             }.getOrNull()
         }
-        labJobIds = withContext(Dispatchers.IO) {
+        val loadedJobs = withContext(Dispatchers.IO) {
             runCatching {
                 RustContentStore.modLabJobs(context, backend.id, labBuild, labAbi)
             }.getOrDefault(emptyMap())
+        }
+        labJobIds = loadedJobs
+        val loadedTimes = withContext(Dispatchers.IO) {
+            runCatching {
+                RustContentStore.modLabJobTimes(context, backend.id, labBuild, labAbi)
+            }.getOrDefault(emptyMap())
+        }
+        if (loadedTimes.isNotEmpty()) {
+            val seen = loadedJobs.entries.mapNotNull { (sha, jobId) ->
+                loadedTimes[sha]?.let { jobId to it }
+            }.toMap()
+            if (seen.isNotEmpty()) labJobSeen = labJobSeen + seen
         }
         val fetched = withContext(Dispatchers.IO) {
             runCatching {
@@ -469,6 +481,15 @@ fun RustModStoreContent(
                                 }.getOrDefault(emptyMap())
                             }
                             labJobIds = jobs
+                            val times = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    RustContentStore.modLabJobTimes(context, backend.id, labBuild, labAbi)
+                                }.getOrDefault(emptyMap())
+                            }
+                            val seen = jobs.entries.mapNotNull { (sha, id) ->
+                                times[sha]?.let { id to it }
+                            }.toMap()
+                            if (seen.isNotEmpty()) labJobSeen = labJobSeen + seen
                         } else {
                             labJobIds = labJobIds + (key to jobId)
                         }
@@ -671,7 +692,9 @@ fun RustModStoreContent(
             labJobIds, labJobs, labIndex, labFilesBySha, labAbi, labJobSeen
         ) {
             val out = mutableListOf<LabProgressJob>()
+            val seenJobIds = mutableSetOf<String>()
             for ((sha, jobId) in labJobIds) {
+                if (jobId in seenJobIds) continue
                 val entry = labFilesBySha[sha]
                 val status = if (entry != null) {
                     RustContentStore.resolveModLabStatus(
@@ -689,6 +712,7 @@ fun RustModStoreContent(
                     is RustContentStore.ModLabStatus.Building -> status
                     else -> continue
                 }
+                seenJobIds += jobId
                 val name = entry?.first?.name?.takeIf { it.isNotBlank() } ?: sha.take(8)
                 out += LabProgressJob(jobId = jobId, name = name, status = building)
             }
@@ -722,7 +746,10 @@ fun RustModStoreContent(
                         }
                         when (state.state) {
                             "failed" -> {
-                                if (state.settled) {
+                                if (state.settled || state.at != null) {
+                                    // A published failure (compile error, or a run that failed and
+                                    // wrote .failed.json): terminal at once, never a lingering
+                                    // "Queued/Building" progress row.
                                     labFailedSince = labFailedSince - jobId
                                 } else {
                                     val since = labFailedSince[jobId]
@@ -769,7 +796,7 @@ fun RustModStoreContent(
                         // Network failure: keep the last known badge and retry
                         // while the screen stays open.
                         val failedSettled = labJobs[jobId]?.let {
-                            it.state == "failed" && it.settled
+                            it.state == "failed" && (it.settled || it.at != null)
                         } == true
                         if (!failedSettled) anyActive = true
                     }
@@ -1650,7 +1677,7 @@ private fun fallbackLabStatus(
         }
     }
     return when (state.state) {
-        "failed" -> if (state.settled) {
+        "failed" -> if (state.settled || state.at != null) {
             RustContentStore.ModLabStatus.Broken(jobId, "failed", state.error, true)
         } else {
             RustContentStore.ModLabStatus.Building(jobId, "queued", state.ahead, state.seconds)
