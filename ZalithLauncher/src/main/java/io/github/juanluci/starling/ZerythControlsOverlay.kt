@@ -1167,19 +1167,19 @@ private fun MouseControlLayout(
         else -> null
     }
 
+    fun releaseToken() {
+        heldToken.value?.let {
+            EngineBridgeHost.active.sendCustomInputState(it, false)
+            heldToken.value = null
+        }
+    }
+
     fun holdToken(action: Int) {
         if (!ControlSettings.gestureControl.flow.value) return
         val token = mouseTokenForAction(action) ?: return
         releaseToken()
         heldToken.value = token
         EngineBridgeHost.active.sendCustomInputState(token, true)
-    }
-
-    fun releaseToken() {
-        heldToken.value?.let {
-            EngineBridgeHost.active.sendCustomInputState(it, false)
-            heldToken.value = null
-        }
     }
 
     // Java GameScreen's visible onLongPress always holds the left button,
