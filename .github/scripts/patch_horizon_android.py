@@ -10494,6 +10494,42 @@ replace_once(
     "zeryth-guest-stack:android-platform",
 )
 
+# --- 28c. Zeryth H27: compile wasm modules in-process on Android --------------
+# ModuleCache::load_or_compile spawns current_exe() as a compiler child to
+# enforce the compile budget. On Android current_exe() is app_process, not the
+# game, so the child exits without writing a cache entry and every wasm load
+# fails with "no valid cache entry". There is no standalone game executable to
+# spawn on Android, so compile in-process and write the same private cache.
+module_cache_rs = CRATES / "horizon-mod-wasm" / "src" / "module_cache.rs"
+replace_once(
+    module_cache_rs,
+    "        #[cfg(unix)]\n"
+    "        let child = if cfg!(test) {\n"
+    "            None\n"
+    "        } else {\n"
+    "            Some((\n"
+    "                production_command as fn(&Path, &str) -> std::process::Command,\n"
+    "                self.budget.limit,\n"
+    "            ))\n"
+    "        };\n"
+    "        #[cfg(not(unix))]\n"
+    "        let child = None;\n",
+    "        // zeryth-wasm-cache:android — Android has no standalone game executable\n"
+    "        // to spawn (current_exe() is app_process), so compile and cache in-process.\n"
+    "        #[cfg(all(unix, not(target_os = \"android\")))]\n"
+    "        let child = if cfg!(test) {\n"
+    "            None\n"
+    "        } else {\n"
+    "            Some((\n"
+    "                production_command as fn(&Path, &str) -> std::process::Command,\n"
+    "                self.budget.limit,\n"
+    "            ))\n"
+    "        };\n"
+    "        #[cfg(any(not(unix), target_os = \"android\"))]\n"
+    "        let child = None;\n",
+    "zeryth-wasm-cache:android",
+)
+
 # --- 29. Zeryth H24: load native mod libraries from a private copy ------------
 # Android's shared storage (--game-dir) is mounted noexec, so dlopen() of an installed
 # lib<id>.so from there fails with EACCES ("Permission denied"), and the engine's refusal
