@@ -30,6 +30,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import android.zeryth.launcher.ui.activities.EXTRA_OPEN_RECORDINGS
 import android.zeryth.launcher.ui.activities.MainActivity
@@ -233,14 +234,39 @@ object RustRecorderHost {
         else -> false
     }
 
-    /** Host onResume: re-assert pause suppression while a start is in flight. */
+    /** Whether a permission/consent/countdown/start hand-off is in flight. */
     @JvmStatic
-    fun onHostResume() {
-        // The engine clears its hub-open flag atomically on Focused(true)
-        // (patch_starling_display_name.py: game_client.rs), so the host only
-        // ever asserts true during the start flow and never clears it here.
+    fun isStartInFlight(): Boolean = _phase.value != RecorderStartPhase.Idle
+
+    /**
+     * Host onResume: re-assert pause suppression while a start is in flight.
+     * The engine clears its hub-open flag atomically on Focused(true)
+     * (patch_starling_display_name.py / patch_horizon_android.py), so the host
+     * only ever asserts true during the start flow and never clears it here.
+     */
+    @JvmStatic
+    fun onHostResume(activity: Activity) {
         if (_phase.value != RecorderStartPhase.Idle) {
             EngineBridgeHost.active.setZerythHubOpen(true)
+            hideSoftKeyboard(activity)
+        }
+    }
+
+    /** Recorder countdown/start must never sit under the soft keyboard. */
+    @JvmStatic
+    fun hideSoftKeyboard(activity: Activity) {
+        activity.runOnUiThread {
+            try {
+                val decor = activity.window?.decorView ?: return@runOnUiThread
+                val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE)
+                    as? InputMethodManager
+                imm?.hideSoftInputFromWindow(decor.windowToken, 0)
+                val focused = activity.currentFocus
+                if (focused is android.widget.EditText) {
+                    focused.clearFocus()
+                }
+            } catch (ignored: Throwable) {
+            }
         }
     }
 
@@ -362,6 +388,7 @@ object RustRecorderHost {
             Log.i(TAG, "Recorder start already pending (${pending.action}, ${_phase.value})")
             return
         }
+        hideSoftKeyboard(activity)
         if (Build.VERSION.SDK_INT < 34) {
             // Display-mirror capture through MediaProjection is explicitly
             // deferred; below Android 14 the Rust path does not start.
@@ -500,6 +527,7 @@ object RustRecorderHost {
 
     private fun startCountdown(activity: Activity, pending: RecorderPendingStart) {
         removeCountdownCallbacks()
+        hideSoftKeyboard(activity)
         countdownPending = pending
         countdownActivity = WeakReference(activity)
         _phase.value = RecorderStartPhase.Countdown(COUNTDOWN_START)

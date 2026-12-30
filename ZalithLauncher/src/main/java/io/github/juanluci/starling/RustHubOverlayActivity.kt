@@ -23,6 +23,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import android.zeryth.launcher.R
 import android.zeryth.launcher.game.engine.EngineBridgeHost
+import android.zeryth.launcher.game.recorder.RustRecorderHost
 import android.zeryth.launcher.ui.screens.content.versions.RustHubContent
 import android.zeryth.launcher.ui.theme.ZalithLauncherTheme
 import android.zeryth.launcher.ui.toAndroidString
@@ -110,8 +111,12 @@ open class RustHubOverlayActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        // Zeryth H10b: the hub is closed again (recorder flows read the flag).
-        EngineBridgeHost.active.setZerythHubOpen(false)
+        // Zeryth H10b: the hub is closed again, unless the recorder start
+        // flow it just launched is holding hub-open through permissions /
+        // consent / countdown (it clears on the engine's Focused(true)).
+        if (!RustRecorderHost.isStartInFlight()) {
+            EngineBridgeHost.active.setZerythHubOpen(false)
+        }
         // The engine reloads its touch settings before the next touch frame.
         EngineBridgeHost.active.requestTouchReload()
         super.onDestroy()

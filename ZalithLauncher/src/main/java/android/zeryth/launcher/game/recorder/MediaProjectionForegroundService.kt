@@ -18,6 +18,8 @@
 
 package android.zeryth.launcher.game.recorder
 
+import android.app.ActivityManager
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -28,6 +30,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.Process
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import android.zeryth.launcher.R
@@ -47,7 +50,7 @@ import kotlinx.coroutines.CompletableDeferred
  * `onTimeout` is intentionally not overridden: the app targets SDK 34, where
  * the callback does not exist.
  */
-class MediaProjectionForegroundService : Service() {
+open class MediaProjectionForegroundService : Service() {
     companion object {
         const val ACTION_START = "android.zeryth.launcher.recorder.action.START"
         const val ACTION_STOP = "android.zeryth.launcher.recorder.action.STOP"
@@ -92,7 +95,7 @@ class MediaProjectionForegroundService : Service() {
                     IllegalStateException("Superseded by a newer service start")
                 )
             }
-            val intent = Intent(context, MediaProjectionForegroundService::class.java)
+            val intent = Intent(context, serviceClass(context))
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_MODE_MASK, modeMask)
                 .putExtra(EXTRA_STARTED_AT, System.currentTimeMillis())
@@ -103,7 +106,38 @@ class MediaProjectionForegroundService : Service() {
 
         /** Stop the service (call after the recording was finalised). */
         fun stop(context: Context) {
-            context.stopService(Intent(context, MediaProjectionForegroundService::class.java))
+            context.stopService(Intent(context, serviceClass(context)))
+        }
+
+        /**
+         * The recorder service must run in the same process as GameRecorder
+         * and RustRecorderHost: readyDeferred and the recorder state are
+         * process-local statics. Starling lives in :game (the base service),
+         * HorizonActivity lives in :horizon (the subclass service).
+         */
+        private fun serviceClass(context: Context): Class<out MediaProjectionForegroundService> =
+            if (isHorizonProcess(context)) {
+                HorizonMediaProjectionForegroundService::class.java
+            } else {
+                MediaProjectionForegroundService::class.java
+            }
+
+        private fun isHorizonProcess(context: Context): Boolean {
+            val name = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    Application.getProcessName()
+                } else {
+                    null
+                }
+            } catch (ignored: Throwable) {
+                null
+            } ?: try {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                am?.runningAppProcesses?.firstOrNull { it.pid == Process.myPid() }?.processName
+            } catch (ignored: Throwable) {
+                null
+            } ?: context.applicationInfo?.processName ?: return false
+            return name.endsWith(":horizon")
         }
     }
 
@@ -161,7 +195,7 @@ class MediaProjectionForegroundService : Service() {
         val stopIntent = PendingIntent.getService(
             this,
             REQUEST_STOP,
-            Intent(this, MediaProjectionForegroundService::class.java).setAction(ACTION_STOP),
+            Intent(this, javaClass).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val openIntent = PendingIntent.getActivity(
@@ -202,3 +236,11 @@ class MediaProjectionForegroundService : Service() {
         manager.createNotificationChannel(channel)
     }
 }
+
+/**
+ * Recorder foreground service in Horizon's engine process (:horizon). Same
+ * implementation as [MediaProjectionForegroundService], declared separately
+ * so Android starts it in the same process as HorizonActivity's GameRecorder
+ * and RustRecorderHost (the Java instance uses the :game base service).
+ */
+class HorizonMediaProjectionForegroundService : MediaProjectionForegroundService()

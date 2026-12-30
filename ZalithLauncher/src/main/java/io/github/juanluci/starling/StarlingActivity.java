@@ -557,7 +557,7 @@ public class StarlingActivity extends NativeActivity {
         // Re-assert the engine pause suppression while a recorder start is in
         // flight (permission dialog / consent activity / countdown).  Only ever
         // asserts true: the engine clears the flag on Focused(true).
-        RustRecorderHost.onHostResume();
+        RustRecorderHost.onHostResume(this);
         displayPreferences.listen(true);
         displayPreferences.layout();
         // ZL2 controls overlay: shown only while the hub's "Zalith Controls"

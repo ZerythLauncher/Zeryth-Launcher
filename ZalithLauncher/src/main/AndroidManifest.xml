@@ -368,6 +368,15 @@
             android:process=":game"
             android:foregroundServiceType="mediaProjection|microphone" />
 
+        <!-- Horizon engine runs in :horizon; its recorder controller and
+             MediaProjection token are process-local, so the service must run
+             there too (HorizonActivity's Rust recorder). -->
+        <service
+            android:name=".game.recorder.HorizonMediaProjectionForegroundService"
+            android:exported="false"
+            android:process=":horizon"
+            android:foregroundServiceType="mediaProjection|microphone" />
+
         <service
             android:name=".terracotta.TerracottaVPNService"
             android:permission="android.permission.BIND_VPN_SERVICE"

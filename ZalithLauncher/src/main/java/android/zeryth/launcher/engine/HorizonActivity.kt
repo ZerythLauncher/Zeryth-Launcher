@@ -133,6 +133,9 @@ class HorizonActivity : NativeActivity() {
     /** ZL2 悬浮球显示时隐藏引擎自己的 H 按钮（C4 使用）。 */
     external fun nativeSetZerythBallVisible(visible: Boolean)
 
+    /** 引擎暂停抑制：Hub/录制授权/倒计时期间不因失焦或 Android suspend 暂停游戏。 */
+    external fun nativeSetZerythHubOpen(open: Boolean)
+
     /** 请求引擎重新读取 horizon-touch.json。 */
     external fun nativeRequestTouchReload()
 
@@ -231,7 +234,10 @@ class HorizonActivity : NativeActivity() {
         super.onResume()
         // Zeryth H10b: re-assert the engine pause suppression while a recorder start is in flight.
         try {
-            RustRecorderHost.onHostResume()
+            RustRecorderHost.onHostResume(this)
+            if (RustRecorderHost.isStartInFlight()) {
+                dismissSoftKeyboardForRecorder()
+            }
         } catch (ignored: Throwable) {
         }
         // ZL2 controls overlay, hosted exactly as StarlingActivity does: created
@@ -447,6 +453,23 @@ class HorizonActivity : NativeActivity() {
         imm?.hideSoftInputFromWindow(window.decorView.windowToken, 0)
     }
 
+    /** Hide any soft keyboard/hidden IME anchor before the recorder countdown. */
+    private fun dismissSoftKeyboardForRecorder() {
+        cancelImeShowTask()
+        hideImeKeyboard()
+        softKeyboardWanted = false
+        engineImeFieldActive = false
+        imeAnchor?.let { anchor ->
+            anchor.reset()
+            anchor.clearFocus()
+        }
+        zerythControls?.setImeVisible(false)
+        if (imePanelDropped) {
+            imePanelDropped = false
+            zerythControls?.setImeFieldOpen(false)
+        }
+    }
+
     /** Zeryth H17: engine sync_ime calls this via JNI when a text field gains/loses focus. */
     fun setImeFieldOpen(open: Boolean) {
         runOnUiThread { setImeFieldOpenOnUi(open) }
@@ -454,6 +477,12 @@ class HorizonActivity : NativeActivity() {
 
     private fun setImeFieldOpenOnUi(open: Boolean) {
         Log.i("ZerythControls", "ime field open=$open")
+        if (open && RustRecorderHost.isStartInFlight()) {
+            Log.i("ZerythControls", "ime field open suppressed during recorder start")
+            softKeyboardWanted = false
+            hideImeKeyboard()
+            return
+        }
         engineImeFieldActive = open
         if (open) {
             val anchor = ensureImeAnchor()
@@ -583,6 +612,8 @@ class HorizonActivity : NativeActivity() {
 
     /** Start recording the Horizon window (asks permissions/consent as needed). */
     fun startRustRecorder() {
+        // Never let a lingering hub/IME anchor keyboard cover the countdown.
+        dismissSoftKeyboardForRecorder()
         RustRecorderHost.start(this, recorderPending)
     }
 

@@ -73,11 +73,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import android.content.Context
 import android.os.Build
+import android.view.inputmethod.InputMethodManager
 import android.zeryth.launcher.R
 import android.zeryth.launcher.game.engine.EngineBridgeHost
 import android.zeryth.launcher.game.recorder.GameRecorder
@@ -1646,6 +1650,8 @@ private fun HubRecorderSection(
     }
 
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val view = LocalView.current
     val state = GameRecorder.state.collectAsState().value
     val color = cardColor(false)
     val contentColor = onCardColor()
@@ -1729,7 +1735,13 @@ private fun HubRecorderSection(
                             // Close the hub first (same timing as the Java
                             // menu hide at Start tap); the host then runs
                             // permissions/consent/countdown with its own
-                            // full-screen mask.
+                            // full-screen mask. Drop any focused recorder text
+                            // field and hide the IME first so the keyboard
+                            // cannot linger over the countdown.
+                            focusManager.clearFocus(force = true)
+                            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE)
+                                as? InputMethodManager
+                            imm?.hideSoftInputFromWindow(view.windowToken, 0)
                             onClose()
                             onRecorderStart()
                         },

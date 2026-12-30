@@ -348,6 +348,11 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
 
     override fun setZerythHubOpen(open: Boolean) {
         hubOpen = open
+        try {
+            activity.nativeSetZerythHubOpen(open)
+        } catch (t: Throwable) {
+            failed("setZerythHubOpen", t)
+        }
     }
 
     override fun finishCurrentGame() {

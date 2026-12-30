@@ -522,6 +522,10 @@ pub static ZERYTH_TOUCH_RELOAD: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 pub static ZERYTH_EDITOR: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// Zeryth: launcher hub/recorder start in flight; pause_if_inactive and
+/// Android suspend must not open the pause screen while it holds focus loss.
+pub static ZERYTH_HUB_OPEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Synthetic touches from the overlay (action 0=down, 1=move, 2=up,
 /// 3=cursor move for menus; x/y are fractions of the drawable surface).
@@ -815,6 +819,14 @@ pub fn zeryth_set_playing(playing: bool) {
 
 pub fn zeryth_playing() -> bool {
     ZERYTH_PLAYING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn zeryth_set_hub_open(open: bool) {
+    ZERYTH_HUB_OPEN.store(open, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn zeryth_hub_open() -> bool {
+    ZERYTH_HUB_OPEN.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 pub fn zeryth_set_fps(fps: i32) {
@@ -1755,7 +1767,7 @@ fn register_natives_jni() {
                     let activity = jni::objects::JObject::from_raw(activity_ptr);
                     match env.get_object_class(&activity) {
                         Ok(class) => {
-                            let table: [(&str, &str, *const ()); 14] = [
+                            let table: [(&str, &str, *const ()); 15] = [
                                 (
                                     "nativeSendTouchEvent",
                                     "(IIFF)V",
@@ -1796,6 +1808,12 @@ fn register_natives_jni() {
                                     "nativeZerythCursorShape",
                                     "()I",
                                     Java_android_zeryth_launcher_engine_HorizonActivity_nativeZerythCursorShape
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeSetZerythHubOpen",
+                                    "(Z)V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeSetZerythHubOpen
                                         as *const (),
                                 ),
                                 (
@@ -2022,6 +2040,16 @@ pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativ
     _this: jni::objects::JObject,
 ) -> jni::sys::jint {
     horizon_client::android_main::zeryth_cursor_shape()
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeSetZerythHubOpen(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+    open: jni::sys::jboolean,
+) {
+    horizon_client::android_main::zeryth_set_hub_open(open != 0);
 }
 
 #[allow(unsafe_code)]
@@ -10555,6 +10583,34 @@ replace_once(
     "        });\n"
     "        if effective == self.cursor_icon || !self.keyboard_mouse {\n",
     "zeryth_set_cursor_shape(match effective",
+)
+
+# Zeryth recorder/hub no-pause: HorizonActivity's hub overlay, permission dialog,
+# consent activity and countdown hold hub-open; Android's suspend callback and
+# focus-loss pause must not open the pause screen during that window.
+replace_once(
+    CLIENT / "src" / "game" / "interface" / "pointer_capture.rs",
+    "            && self.settings.file.bool(\"pauseOnLostFocus\")\n"
+    "            && !self.pad_keeps_playing_unfocused()\n",
+    "            && self.settings.file.bool(\"pauseOnLostFocus\")\n"
+    "            && !crate::android_main::zeryth_hub_open()\n"
+    "            && !self.pad_keeps_playing_unfocused()\n",
+    "zeryth_hub_open()",
+)
+replace_once(
+    game_rs,
+    "                WindowEvent::Focused(focused) => {\n"
+    "                    self.focused = focused;\n"
+    "                    self.focus_lost = (!focused).then(Instant::now);\n"
+    "                    if focused {\n"
+    "                        self.regrab_on_refocus();\n",
+    "                WindowEvent::Focused(focused) => {\n"
+    "                    self.focused = focused;\n"
+    "                    self.focus_lost = (!focused).then(Instant::now);\n"
+    "                    if focused {\n"
+    "                        crate::android_main::zeryth_set_hub_open(false);\n"
+    "                        self.regrab_on_refocus();\n",
+    "crate::android_main::zeryth_set_hub_open(false);",
 )
 
 print("patch: done")
