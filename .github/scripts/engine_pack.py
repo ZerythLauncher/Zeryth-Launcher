@@ -8,9 +8,10 @@
                              --build ID --source-offer URL --license NAME
     engine_pack.py manifest --old OLD.json --dist DIR --repo OWNER/REPO --tag TAG --output manifest.json
 
-`pack` zips an engine closure (only its .so files), writes load-order.txt in
-DT_NEEDED dependency order with the entry library last, and writes a JSON
-sidecar with its size, SHA-256, library list and source/license information.
+`pack` zips an engine closure (its .so files, plus Horizon's shared
+horizon-wasm-std.wasm member), writes load-order.txt in DT_NEEDED dependency
+order with the entry library last, and writes a JSON sidecar with its size,
+SHA-256, library list and source/license information.
 `resources` does the same for a prepared Horizon resources tree and records the
 SHA-1 of its asset-index.json. `manifest` merges the sidecars into the manifest
 the launcher downloads; packs never bake into the APK.
@@ -28,6 +29,7 @@ import zipfile
 
 NEEDED = re.compile(r"\(NEEDED\)\s+Shared library: \[(.+?)\]")
 ENTRY = {"starling": "libsunrise_android.so", "horizon": "libhorizon.so"}
+WASM_STD = "horizon-wasm-std.wasm"
 LIBRARY = re.compile(r"[A-Za-z0-9_+.-]+\.so")
 VERSION = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -140,6 +142,11 @@ def pack_engine(kind: str, abi: str, src: pathlib.Path, output: pathlib.Path,
     files: list[tuple[str, pathlib.Path | bytes]] = [
         ("load-order.txt", ("\n".join(order) + "\n").encode("utf-8")),
     ]
+    if kind == "horizon":
+        wasm_std = src / WASM_STD
+        if not wasm_std.is_file():
+            raise SystemExit(f"engine_pack: {WASM_STD} missing from {src}")
+        files.append((WASM_STD, wasm_std))
     files.extend((name, src / name) for name in order)
     deterministic_zip(output, files)
     metadata = {

@@ -63,7 +63,11 @@ object HorizonEngineLauncher {
         Logger.info(TAG, "Launching Horizon engine (spike)")
         runCatching {
             val manifest = EnginePacks.fetchManifest(context)
-            EnginePacks.ensureEnginePack(context, manifest, "horizon", primaryAbi, task)
+            val enginePackDir = EnginePacks.ensureEnginePack(context, manifest, "horizon", primaryAbi, task)
+            val wasmStd = File(enginePackDir, "horizon-wasm-std.wasm")
+            if (!wasmStd.isFile) {
+                throw IllegalStateException("Horizon engine pack is missing horizon-wasm-std.wasm")
+            }
             val resourcesDir = File(File(context.filesDir, "horizon-resources"), vanillaId)
             HorizonDownloads.ensureResources(context, manifest, vanillaId, task)
             HorizonDownloads.ensureAudio(context, resourcesDir, task)
@@ -73,6 +77,10 @@ object HorizonEngineLauncher {
             val privateDir = context.filesDir
             // 私有 home（prompt 建议的 filesDir/horizon_home；resolveEngineHome 无子目录参数）。
             val horizonHome = File(privateDir, "horizon_home").apply { mkdirs() }
+            // Android has no game executable beside horizon-wasm-std.wasm
+            // (current_exe() is app_process); stage the pack's shared std
+            // member into --home, where horizon-mod-wasm reads it.
+            wasmStd.copyTo(File(horizonHome, wasmStd.name), overwrite = true)
 
             // 每行一个 argv token（与 Starling 的 sunrise-args.txt 约定一致）。
             // --home：日志/崩溃报告目录（Horizon 的 Launch API 默认取

@@ -69,14 +69,17 @@ class Packs(unittest.TestCase):
             src = tmp / "src"
             src.mkdir()
             for name, data in {"libhorizon.so": b"entry", "libhz_client.so": b"client",
-                               "libhz_core.so": b"core", "notes.txt": b"skip"}.items():
+                               "libhz_core.so": b"core", "notes.txt": b"skip",
+                               pack.WASM_STD: b"\0asm\x01\0\0\0"}.items():
                 (src / name).write_bytes(data)
             out = tmp / "dist" / "horizon-arm64-v8a.zip"
             pack.pack_engine("horizon", "arm64-v8a", src, out, self.fake_readelf(tmp),
                              "f" * 40, "https://example.invalid/src", "LGPL-3.0-or-later")
             with zipfile.ZipFile(out) as archive:
                 self.assertEqual(archive.namelist(),
-                                 ["load-order.txt", "libhz_core.so", "libhz_client.so", "libhorizon.so"])
+                                 ["load-order.txt", pack.WASM_STD, "libhz_core.so",
+                                  "libhz_client.so", "libhorizon.so"])
+                self.assertEqual(archive.read(pack.WASM_STD), b"\0asm\x01\0\0\0")
                 self.assertEqual(archive.read("load-order.txt").decode(),
                                  "libhz_core.so\nlibhz_client.so\nlibhorizon.so\n")
             sidecar = json.loads(out.with_name(out.name + ".json").read_text())
@@ -90,6 +93,18 @@ class Packs(unittest.TestCase):
             pack.pack_engine("horizon", "arm64-v8a", src, again, self.fake_readelf(tmp),
                              "f" * 40, "https://example.invalid/src", "LGPL-3.0-or-later")
             self.assertEqual(sidecar["sha256"], pack.sha256_file(again))
+
+    def test_horizon_pack_requires_wasm_std(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            src = tmp / "src"
+            src.mkdir()
+            (src / "libhorizon.so").write_bytes(b"entry")
+            out = tmp / "dist" / "horizon-arm64-v8a.zip"
+            with self.assertRaises(SystemExit) as caught:
+                pack.pack_engine("horizon", "arm64-v8a", src, out, self.fake_readelf(tmp),
+                                 "f" * 40, "https://example.invalid/src", "LGPL-3.0-or-later")
+            self.assertIn(pack.WASM_STD, str(caught.exception))
 
     def test_resources_pack_records_asset_index(self):
         with tempfile.TemporaryDirectory() as tmp:

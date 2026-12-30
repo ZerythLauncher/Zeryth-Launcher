@@ -113,7 +113,7 @@ jobs:
         if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@1.99.1
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,wasm32-unknown-unknown
           components: rust-src
 
       - name: Install sccache for Rust builds
@@ -149,6 +149,16 @@ jobs:
           free -h
           echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
 
+      - name: Build shared Horizon wasm standard library
+        if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p horizon-build/wasm-std
+          cd horizon-src
+          RUSTUP_TOOLCHAIN=1.99.1 cargo run --locked -p cargo-horizon-mod -- wasm-std ../horizon-build/wasm-std/horizon-wasm-std.wasm
+          test -s ../horizon-build/wasm-std/horizon-wasm-std.wasm
+          ls -lh ../horizon-build/wasm-std/horizon-wasm-std.wasm
+
       - name: Patch Horizon for Android NativeActivity (Zeryth spike shim)
         if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: python3 .github/scripts/patch_horizon_android.py horizon-src
@@ -180,6 +190,8 @@ jobs:
           python3 -m py_compile .github/scripts/horizon_android_sdk.py
           rm -rf .github/scripts/__pycache__
           python3 .github/scripts/horizon_android_sdk.py build horizon-src horizon-build/arm64-v8a --profile fast --abi arm64-v8a
+          cp horizon-build/wasm-std/horizon-wasm-std.wasm horizon-build/arm64-v8a/horizon-wasm-std.wasm
+          test -s horizon-build/arm64-v8a/horizon-wasm-std.wasm
           sccache --show-stats || true
 
       - name: Horizon build diagnostics (on failure)
@@ -218,6 +230,7 @@ jobs:
           OUT="$PWD/horizon-build/arm64-v8a"
           test -f "$OUT/libhorizon.so" || { echo "::error::missing $OUT/libhorizon.so"; exit 1; }
           test -f "$OUT/libraries.txt" || { echo "::error::missing $OUT/libraries.txt"; exit 1; }
+          test -s "$OUT/horizon-wasm-std.wasm" || { echo "::error::missing $OUT/horizon-wasm-std.wasm"; exit 1; }
           while IFS= read -r name; do
             test -f "$OUT/$name" || { echo "::error::missing $OUT/$name"; exit 1; }
           done < "$OUT/libraries.txt"

@@ -10386,6 +10386,25 @@ replace_once(
     "    let mut cache = module_cache::ModuleCache::new(cache_root);\n",
     "zeryth-cache:wasm",
 )
+# Zeryth H25: Android has no game executable beside the wasm standard library
+# (current_exe() is app_process). HorizonEngineLauncher stages the shared
+# horizon-wasm-std.wasm member from the engine pack into --home; read that
+# copy after the desktop executable-relative path so content mods load instead
+# of refusing with NoStd.
+replace_once(
+    CRATES / "horizon-mod-wasm" / "src" / "lib.rs",
+    "            let std = std::env::current_exe()\n"
+    "                .ok()\n"
+    "                .and_then(|exe| std::fs::read(exe.with_file_name(\"horizon-wasm-std.wasm\")).ok());\n",
+    "            // zeryth-wasm-std: fall back to the --home copy on Android.\n"
+    "            let std = std::env::current_exe()\n"
+    "                .ok()\n"
+    "                .and_then(|exe| std::fs::read(exe.with_file_name(\"horizon-wasm-std.wasm\")).ok())\n"
+    "                .or_else(|| {\n"
+    "                    std::fs::read(launch.context.home.join(\"horizon-wasm-std.wasm\")).ok()\n"
+    "                });\n",
+    "zeryth-wasm-std",
+)
 
 # --- 29. Zeryth H24: load native mod libraries from a private copy ------------
 # Android's shared storage (--game-dir) is mounted noexec, so dlopen() of an installed
