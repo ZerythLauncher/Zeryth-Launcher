@@ -51,7 +51,7 @@ home fallback patch is needed.
 6. H4: horizon-client's android_main.rs keeps the helpers (bootlog, args,
    statics, new_event_loop) and exposes resolve_and_store(app); the cdylib is
    now horizon-game ([lib] name=horizon, crate-type=cdylib) with its own
-   src/android_main.rs: an .init_array constructor sets RUST_MIN_STACK=64MiB
+   src/android_main.rs: an .init_array constructor sets RUST_MIN_STACK=144MiB
    for the glue android_main thread (JNI_OnLoad kept for loadLibrary paths),
    panic hook -> horizon_client::android_main::
    resolve_and_store -> horizon_game::main() (give_menu_look + mod-host
@@ -1582,7 +1582,9 @@ use horizon_client::android_main::{bootlog, resolve_and_store, AndroidApp};
 /// and no metadata config. `std::thread::spawn` honors the documented
 /// `RUST_MIN_STACK` environment variable (Rust std reads it once, on the
 /// first spawned thread), so setting it here gives the glue thread itself a
-/// 64 MiB stack. The constructor runs at dlopen, before android-activity's
+/// 144 MiB stack (horizon-guest-stack needs 136 MiB: 128 MiB guest stack plus
+/// 8 MiB host headroom, with 8 MiB to spare). The constructor runs at dlopen,
+/// before android-activity's
 /// stdio-to-logcat thread spawn (init.rs:33) and the glue android_main spawn
 /// (glue.rs:908).
 ///
@@ -1601,7 +1603,7 @@ extern "C" fn horizon_stack_init() {
     // this cdylib spawns any std::thread (std reads RUST_MIN_STACK lazily on
     // the first spawn).
     unsafe {
-        std::env::set_var("RUST_MIN_STACK", "67108864");
+        std::env::set_var("RUST_MIN_STACK", "150994944");
     }
 }
 
@@ -1624,7 +1626,7 @@ pub extern "system" fn JNI_OnLoad(
     // thread; no thread of this cdylib has spawned yet (the first
     // std::thread::spawn happens later, in NativeActivity.onCreate).
     unsafe {
-        std::env::set_var("RUST_MIN_STACK", "67108864");
+        std::env::set_var("RUST_MIN_STACK", "150994944");
     }
     0x0001_0006 // JNI_VERSION_1_6
 }
@@ -1942,7 +1944,7 @@ pub fn android_main(app: AndroidApp) {
     // stored so the bootlog has its paths).
     register_natives_jni();
     bootlog(&format!(
-        "main thread stack limit: {}; RUST_MIN_STACK={:?}; android_main glue thread stack requested=64MiB",
+        "main thread stack limit: {}; RUST_MIN_STACK={:?}; android_main glue thread stack requested=144MiB",
         main_stack_limit(),
         std::env::var("RUST_MIN_STACK")
     ));
@@ -10404,6 +10406,92 @@ replace_once(
     "                    std::fs::read(launch.context.home.join(\"horizon-wasm-std.wasm\")).ok()\n"
     "                });\n",
     "zeryth-wasm-std",
+)
+
+# --- 28b. Zeryth H26: guest-sized thread stacks on Android -------------------
+# Android is not target_os = "linux", so horizon-guest-stack's inspect_current
+# takes the unsupported-platform arm and refuses every wasm install/call with
+# GuestStackUnavailable. Bionic's pthread_getattr_np/pthread_attr_getstacksize
+# expose the real stack size of a pthread, so add the Android arm and include
+# Android in the refusal helpers' cfgs. The glue android_main thread is raised
+# from 64 MiB to 144 MiB (GUEST_STACK_BYTES + 2*HOST_HEADROOM) so it meets the
+# 136 MiB guest-stack requirement with host headroom to spare.
+guest_stack_rs = CRATES / "horizon-guest-stack" / "src" / "lib.rs"
+replace_once(
+    guest_stack_rs,
+    "#[cfg(any(target_os = \"linux\", target_vendor = \"apple\", windows))]\n"
+    "fn refuse(why: String) -> Result<(), &'static str> {\n",
+    "#[cfg(any(target_os = \"linux\", target_os = \"android\", target_vendor = \"apple\", windows))]\n"
+    "// zeryth-guest-stack:refuse\n"
+    "fn refuse(why: String) -> Result<(), &'static str> {\n",
+    "zeryth-guest-stack:refuse",
+)
+replace_once(
+    guest_stack_rs,
+    "#[cfg(target_os = \"linux\")]\n"
+    "fn unmeasured(why: &str) -> Result<(), &'static str> {\n",
+    "#[cfg(any(target_os = \"linux\", target_os = \"android\"))]\n"
+    "// zeryth-guest-stack:unmeasured\n"
+    "fn unmeasured(why: &str) -> Result<(), &'static str> {\n",
+    "zeryth-guest-stack:unmeasured",
+)
+replace_once(
+    guest_stack_rs,
+    "#[cfg(any(target_os = \"linux\", target_vendor = \"apple\", windows))]\n"
+    "fn too_small(size: usize, measured_by: &str) -> Result<(), &'static str> {\n",
+    "#[cfg(any(target_os = \"linux\", target_os = \"android\", target_vendor = \"apple\", windows))]\n"
+    "// zeryth-guest-stack:too-small\n"
+    "fn too_small(size: usize, measured_by: &str) -> Result<(), &'static str> {\n",
+    "zeryth-guest-stack:too-small",
+)
+replace_once(
+    guest_stack_rs,
+    "    #[cfg(target_vendor = \"apple\")]\n"
+    "    {\n"
+    "        // SAFETY: pthread_self names the live calling thread.\n",
+    "    #[cfg(target_os = \"android\")]\n"
+    "    {\n"
+    "        // zeryth-guest-stack:android-inspect — bionic reports a worker thread's\n"
+    "        // configured stack size; the glue thread and guest workers are sized enough.\n"
+    "        let mut attr = std::mem::MaybeUninit::<libc::pthread_attr_t>::uninit();\n"
+    "        // SAFETY: pthread_self is live and attr is writable; destroy after success.\n"
+    "        unsafe {\n"
+    "            if libc::pthread_getattr_np(libc::pthread_self(), attr.as_mut_ptr()) != 0 {\n"
+    "                return unmeasured(\n"
+    "                    \"cannot inspect the calling thread stack: pthread_getattr_np failed\",\n"
+    "                );\n"
+    "            }\n"
+    "            let mut attr = attr.assume_init();\n"
+    "            let mut size = 0;\n"
+    "            let result = libc::pthread_attr_getstacksize(&attr, &mut size);\n"
+    "            libc::pthread_attr_destroy(&mut attr);\n"
+    "            if result != 0 {\n"
+    "                return unmeasured(\n"
+    "                    \"cannot inspect the calling thread stack: pthread_attr_getstacksize failed\",\n"
+    "                );\n"
+    "            }\n"
+    "            if size < REQUIRED {\n"
+    "                return too_small(size, \"pthread_getattr_np\");\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "    #[cfg(target_vendor = \"apple\")]\n"
+    "    {\n"
+    "        // SAFETY: pthread_self names the live calling thread.\n",
+    "zeryth-guest-stack:android-inspect",
+)
+replace_once(
+    guest_stack_rs,
+    "    #[cfg(not(any(target_os = \"linux\", target_vendor = \"apple\", windows)))]\n"
+    "    return Err(\"GuestStackUnavailable: stack inspection is unsupported on this platform\");\n"
+    "    #[cfg(any(target_os = \"linux\", target_vendor = \"apple\", windows))]\n"
+    "    Ok(())\n",
+    "    // zeryth-guest-stack:android-platform\n"
+    "    #[cfg(not(any(target_os = \"linux\", target_os = \"android\", target_vendor = \"apple\", windows)))]\n"
+    "    return Err(\"GuestStackUnavailable: stack inspection is unsupported on this platform\");\n"
+    "    #[cfg(any(target_os = \"linux\", target_os = \"android\", target_vendor = \"apple\", windows))]\n"
+    "    Ok(())\n",
+    "zeryth-guest-stack:android-platform",
 )
 
 # --- 29. Zeryth H24: load native mod libraries from a private copy ------------
