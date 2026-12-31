@@ -126,6 +126,7 @@ fun RustContentLibraryScreen(
     var horizonInstallFailed by remember { mutableStateOf<Set<String>>(emptySet()) }
     var trustAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var trustCancelAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var installedNotices by remember { mutableStateOf<List<String>>(emptyList()) }
 
     fun submitFailure(e: Throwable) {
         Logger.warning(TAG, "Content library operation failed", e)
@@ -248,8 +249,13 @@ fun RustContentLibraryScreen(
                         part.delete()
                     }
                     if (isHorizon && name.lowercase().endsWith(".hmod")) {
-                        RustContentStore.stageHorizonImportedMod(context, dest)
+                        val staged = RustContentStore.stageHorizonImportedMod(context, dest)
+                        if (staged == null) {
+                            RustContentStore.enableModFile(libraryHome, dest, horizon = true)
+                        }
+                        staged
                     } else {
+                        RustContentStore.enableModFile(libraryHome, dest, horizon = isHorizon)
                         null
                     }
                 }
@@ -445,6 +451,8 @@ fun RustContentLibraryScreen(
                                     RustContentStore.horizonImportedMods(context)
                                 }.getOrDefault(emptyMap())
                             }
+                            installedNotices = installedNotices +
+                                imported.name.ifBlank { imported.id }
                             reloadCounter++
                         }.onFailure {
                             horizonInstallFailed = horizonInstallFailed + sha
@@ -676,6 +684,24 @@ fun RustContentLibraryScreen(
                     }
                 }
             }
+        }
+
+        if (installedNotices.isNotEmpty()) {
+            val notice = installedNotices.first()
+            AlertDialog(
+                onDismissRequest = { installedNotices = installedNotices.drop(1) },
+                title = {
+                    Text(text = stringResource(R.string.rust_mod_lab_installed_title))
+                },
+                text = {
+                    Text(text = stringResource(R.string.rust_mod_lab_installed_message, notice))
+                },
+                confirmButton = {
+                    TextButton(onClick = { installedNotices = installedNotices.drop(1) }) {
+                        Text(text = stringResource(R.string.generic_close))
+                    }
+                }
+            )
         }
 
         val pendingTrust = trustAction

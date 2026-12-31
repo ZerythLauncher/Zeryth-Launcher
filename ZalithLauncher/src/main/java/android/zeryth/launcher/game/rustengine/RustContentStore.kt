@@ -1026,6 +1026,19 @@ object RustContentStore {
         return l.endsWith(".smod") || l.endsWith(".hmod") || l.endsWith(".jar")
     }
 
+    /**
+     * Enables a downloaded mod package in the engine's mod list: Horizon uses
+     * `horizon-mods.txt`, Starling `sunrise-mods.txt`. Content mods are off by default
+     * in both engines, so installs/downloads turn the package on immediately.
+     */
+    fun enableModFile(gameHome: File, file: File, horizon: Boolean) {
+        if (!isModFileName(file.name)) return
+        val id = parseModManifest(file).first.first
+        if (id.isBlank() || !isSafeRelativePath(id)) return
+        if (horizon) writeHorizonModEnabled(gameHome, id, true)
+        else writeModEnabled(gameHome, id, true)
+    }
+
     fun isShaderFileName(name: String): Boolean {
         val l = name.lowercase()
         return l.endsWith(".zip") || l.endsWith(".sshader")
@@ -1363,6 +1376,40 @@ object RustContentStore {
             .putString(key, jobId)
             .putLong("$key.at", System.currentTimeMillis())
             .commit()
+    }
+
+    private fun modLabAutoInstallKey(backendId: String, build: String, abi: String, sha256: String): String =
+        "auto|$backendId|$build|$abi|${sha256.lowercase()}"
+
+    /** Marks a requested build whose compiled mod should be installed automatically when ready. */
+    fun setModLabAutoInstall(
+        context: Context,
+        backendId: String,
+        build: String,
+        abi: String,
+        sha256: String,
+        pending: Boolean
+    ) {
+        val sha = sha256.lowercase()
+        if (!isLowerHex(sha, 64)) return
+        val editor = context.getSharedPreferences(MOD_LAB_PREFS, Context.MODE_PRIVATE).edit()
+        val key = modLabAutoInstallKey(backendId, build, abi, sha)
+        if (pending) editor.putBoolean(key, true) else editor.remove(key)
+        editor.commit()
+    }
+
+    /** Package SHA-256s of requested builds still waiting for automatic install. */
+    fun modLabAutoInstall(context: Context, backendId: String, build: String, abi: String): Set<String> {
+        val prefix = "auto|$backendId|$build|$abi|"
+        val all = context.getSharedPreferences(MOD_LAB_PREFS, Context.MODE_PRIVATE).all
+        val out = mutableSetOf<String>()
+        for ((key, value) in all) {
+            if (key.startsWith(prefix) && value == true) {
+                val sha = key.removePrefix(prefix)
+                if (isLowerHex(sha, 64)) out += sha
+            }
+        }
+        return out
     }
 
     /** Persisted request times for (backend, build, abi): package SHA-256 -> epoch milliseconds. */

@@ -189,6 +189,12 @@ fun RustModStoreContent(
     var labBrokenDetail by remember {
         mutableStateOf<RustContentStore.ModLabStatus.Broken?>(null)
     }
+    // Requested builds install automatically once Ready (and enable the mod),
+    // then show a dialog so the user knows it finished.
+    var labAutoInstallShas by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var labAutoInstalling by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var labAutoInstallFailed by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var labInstalledNotices by remember { mutableStateOf<List<String>>(emptyList()) }
     // Imported native .hmod packages wait in private staging until their Mod Lab build
     // finishes, then install automatically (local source replaces the catalog package).
     var horizonImports by remember {
@@ -390,6 +396,7 @@ fun RustModStoreContent(
                 runCatching {
                     val dest = RustContentStore.destForKind(installHome, modrinthKind, file.fileName)
                     RustContentStore.downloadVerified512(file.url, file.size, file.sha512, dest)
+                    RustContentStore.enableModFile(installHome, dest, horizon = isHorizon)
                     dest
                 }
             }
@@ -408,6 +415,7 @@ fun RustModStoreContent(
                     val file = versions.firstOrNull() ?: error("No files for this project")
                     val dest = RustContentStore.destForKind(installHome, modrinthKind, file.fileName)
                     RustContentStore.downloadVerified512(file.url, file.size, file.sha512, dest)
+                    RustContentStore.enableModFile(installHome, dest, horizon = isHorizon)
                     dest
                 }
             }
@@ -447,8 +455,14 @@ fun RustModStoreContent(
                     }
                     RustContentStore.downloadVerified(url, 0L, "", dest)
                     if (isHorizon && name.lowercase().endsWith(".hmod")) {
-                        RustContentStore.stageHorizonImportedMod(context, dest)
+                        val staged = RustContentStore.stageHorizonImportedMod(context, dest)
+                        if (staged == null) {
+                            // Content/wasm mod stays in horizon-mods; enable it now.
+                            RustContentStore.enableModFile(installHome, dest, horizon = true)
+                        }
+                        staged
                     } else {
+                        RustContentStore.enableModFile(installHome, dest, horizon = isHorizon)
                         null
                     }
                 }
@@ -475,6 +489,12 @@ fun RustModStoreContent(
             }.getOrDefault(emptyMap())
         }
         labJobIds = loadedJobs
+        val loadedAuto = withContext(Dispatchers.IO) {
+            runCatching {
+                RustContentStore.modLabAutoInstall(context, backend.id, labBuild, labAbi)
+            }.getOrDefault(emptySet())
+        }
+        if (loadedAuto.isNotEmpty()) labAutoInstallShas = labAutoInstallShas + loadedAuto
         val loadedTimes = withContext(Dispatchers.IO) {
             runCatching {
                 RustContentStore.modLabJobTimes(context, backend.id, labBuild, labAbi)
@@ -597,11 +617,72 @@ fun RustModStoreContent(
                         labFailedSince = labFailedSince - jobId
                         labJobClock = labJobClock - jobId
                         labJobSeen = labJobSeen + (jobId to System.currentTimeMillis())
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                RustContentStore.setModLabAutoInstall(
+                                    context, backend.id, labBuild, labAbi, key, true
+                                )
+                            }
+                        }
+                        labAutoInstallShas = labAutoInstallShas + key
+                        labAutoInstallFailed = labAutoInstallFailed - key
                     }.onFailure { submitFailure(it) }
                 }
             }
         }
         if (isHorizon) withHorizonTrust(start) else start()
+    }
+
+    fun installReadyLabMod(
+        project: RustContentStore.RegistryProject,
+        file: RustContentStore.RegistryFile,
+        library: RustContentStore.ModLabLibrary,
+        onFinished: (Result<Unit>) -> Unit = {}
+    ) {
+        if (installingId != null) return
+        installingId = project.id + "@" + file.version
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (isHorizon) {
+                        val idx = registry ?: error("Registry not loaded")
+                        if (RustContentStore.isRevoked(idx, file) ||
+                            RustContentStore.isRevoked(idx, project)
+                        ) {
+                            error("This version was taken down by the registry")
+                        }
+                        val packages = RustContentStore.horizonNativeInstallPackages(
+                            context = context,
+                            build = labBuild,
+                            abi = labAbi,
+                            library = library,
+                            registry = idx,
+                            projectId = project.id,
+                            file = file,
+                            index = labIndex
+                        )
+                        RustContentStore.installHorizonNativeModBundle(
+                            context = context,
+                            gameHome = engineHome,
+                            build = labBuild,
+                            library = library,
+                            packages = packages
+                        )
+                    } else {
+                        val idx = registry ?: error("Registry not loaded")
+                        if (RustContentStore.isRevoked(idx, file)) {
+                            error("This version was taken down by the registry")
+                        }
+                        val fileName = file.url.substringAfterLast('/')
+                        val dest = RustContentStore.destForKind(gameHome, project.kind, fileName)
+                        RustContentStore.downloadVerified(file.url, file.size, file.sha256, dest)
+                        RustContentStore.enableModFile(gameHome, dest, horizon = false)
+                    }
+                }
+            }
+            installingId = null
+            onFinished(result)
+        }
     }
 
     fun installProject(
@@ -618,37 +699,7 @@ fun RustModStoreContent(
                 if (status is RustContentStore.ModLabStatus.Ready) {
                     val library = status.library
                     withHorizonTrust {
-                        if (installingId != null) return@withHorizonTrust
-                        installingId = project.id + "@" + file.version
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    val idx = registry ?: error("Registry not loaded")
-                                    if (RustContentStore.isRevoked(idx, file) ||
-                                        RustContentStore.isRevoked(idx, project)
-                                    ) {
-                                        error("This version was taken down by the registry")
-                                    }
-                                    val packages = RustContentStore.horizonNativeInstallPackages(
-                                        context = context,
-                                        build = labBuild,
-                                        abi = labAbi,
-                                        library = library,
-                                        registry = idx,
-                                        projectId = project.id,
-                                        file = file,
-                                        index = labIndex
-                                    )
-                                    RustContentStore.installHorizonNativeModBundle(
-                                        context = context,
-                                        gameHome = engineHome,
-                                        build = labBuild,
-                                        library = library,
-                                        packages = packages
-                                    )
-                                }
-                            }
-                            installingId = null
+                        installReadyLabMod(project, file, library) { result ->
                             result.onSuccess { reloadCounter++ }.onFailure { submitFailure(it) }
                         }
                     }
@@ -680,6 +731,7 @@ fun RustModStoreContent(
                             RustContentStore.destForKind(engineHome, project.kind, fileName)
                         }
                         RustContentStore.downloadVerified(file.url, file.size, file.sha256, dest)
+                        RustContentStore.enableModFile(engineHome, dest, horizon = true)
                         dest
                     }
                 }
@@ -701,6 +753,7 @@ fun RustModStoreContent(
                     val fileName = file.url.substringAfterLast('/')
                     val dest = RustContentStore.destForKind(gameHome, project.kind, fileName)
                     RustContentStore.downloadVerified(file.url, file.size, file.sha256, dest)
+                    RustContentStore.enableModFile(gameHome, dest, horizon = false)
                     dest
                 }
             }
@@ -962,6 +1015,8 @@ fun RustModStoreContent(
                                             RustContentStore.horizonImportedMods(context)
                                         }.getOrDefault(emptyMap())
                                     }
+                                    labInstalledNotices = labInstalledNotices +
+                                        imported.name.ifBlank { imported.id }
                                     reloadCounter++
                                 }.onFailure {
                                     horizonInstallFailed = horizonInstallFailed + sha
@@ -984,6 +1039,74 @@ fun RustModStoreContent(
                                 reloadCounter++
                             }
                         }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        // Catalog native mods requested from this screen are installed and enabled
+        // automatically once their Mod Lab build is Ready, then announced with a dialog.
+        LaunchedEffect(
+            labAutoInstallShas, labIndex, labJobs, labJobIds, labFilesBySha, labAbi, labBuild,
+            installingId, labAutoInstalling, labAutoInstallFailed
+        ) {
+            if (labAutoInstallShas.isEmpty() || installingId != null) return@LaunchedEffect
+            for (sha in labAutoInstallShas) {
+                if (sha in labAutoInstalling || sha in labAutoInstallFailed) continue
+                val entry = labFilesBySha[sha] ?: continue
+                val jobId = labJobIds[sha] ?: continue
+                val (project, file) = entry
+                val status = RustContentStore.resolveModLabStatus(
+                    index = labIndex,
+                    projectId = project.id,
+                    file = file,
+                    abi = labAbi,
+                    jobId = jobId,
+                    jobState = labJobs[jobId]
+                )
+                when (status) {
+                    is RustContentStore.ModLabStatus.Ready -> {
+                        if (isHorizon && !RustContentStore.horizonNativeTrusted(context)) {
+                            return@LaunchedEffect
+                        }
+                        val library = status.library
+                        labAutoInstalling = labAutoInstalling + sha
+                        installReadyLabMod(project, file, library) { result ->
+                            labAutoInstalling = labAutoInstalling - sha
+                            result.onSuccess {
+                                labAutoInstallShas = labAutoInstallShas - sha
+                                labAutoInstallFailed = labAutoInstallFailed - sha
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            RustContentStore.setModLabAutoInstall(
+                                                context, labBackend.id, labBuild, labAbi, sha, false
+                                            )
+                                        }
+                                    }
+                                }
+                                labInstalledNotices = labInstalledNotices + project.name
+                                reloadCounter++
+                            }.onFailure {
+                                labAutoInstallFailed = labAutoInstallFailed + sha
+                                submitFailure(it)
+                            }
+                        }
+                        break
+                    }
+                    is RustContentStore.ModLabStatus.Broken -> {
+                        labAutoInstallShas = labAutoInstallShas - sha
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    RustContentStore.setModLabAutoInstall(
+                                        context, labBackend.id, labBuild, labAbi, sha, false
+                                    )
+                                }
+                            }
+                        }
+                        break
                     }
                     else -> Unit
                 }
@@ -1645,6 +1768,24 @@ fun RustModStoreContent(
                 },
                 confirmButton = {
                     TextButton(onClick = { labBrokenDetail = null }) {
+                        Text(text = stringResource(R.string.generic_close))
+                    }
+                }
+            )
+        }
+
+        if (labInstalledNotices.isNotEmpty()) {
+            val notice = labInstalledNotices.first()
+            AlertDialog(
+                onDismissRequest = { labInstalledNotices = labInstalledNotices.drop(1) },
+                title = {
+                    Text(text = stringResource(R.string.rust_mod_lab_installed_title))
+                },
+                text = {
+                    Text(text = stringResource(R.string.rust_mod_lab_installed_message, notice))
+                },
+                confirmButton = {
+                    TextButton(onClick = { labInstalledNotices = labInstalledNotices.drop(1) }) {
                         Text(text = stringResource(R.string.generic_close))
                     }
                 }
