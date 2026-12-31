@@ -464,7 +464,7 @@ fun RustContentLibraryScreen(
                                 withContext(Dispatchers.IO) {
                                     runCatching {
                                         RustContentStore.cacheInstalledModMetadata(
-                                            libraryHome, project, imported.version
+                                            context, libraryHome, project, imported.version
                                         )
                                     }
                                 }

@@ -96,7 +96,7 @@ private const val TAG = "SunriseModsManager"
 internal const val LAB_TRANSIENT_FAILURE_GRACE_MS = 30_000L
 
 /** Registry icons currently loading: a small bound avoids burst-throttling the catalog host. */
-private val registryIconSemaphore = Semaphore(4)
+private val registryIconSemaphore = Semaphore(6)
 
 /** Icon bytes kept in memory (bounded) for the process so scrolling/back never flashes the placeholder. */
 private val registryIconMemory = object : android.util.LruCache<String, ByteArray>(12 * 1024 * 1024) {
@@ -668,7 +668,7 @@ fun RustModStoreContent(
                             library = library,
                             packages = packages
                         )
-                        RustContentStore.cacheInstalledModMetadata(engineHome, project, file.version)
+                        RustContentStore.cacheInstalledModMetadata(context, engineHome, project, file.version)
                     } else {
                         val idx = registry ?: error("Registry not loaded")
                         if (RustContentStore.isRevoked(idx, file)) {
@@ -678,7 +678,7 @@ fun RustModStoreContent(
                         val dest = RustContentStore.destForKind(gameHome, project.kind, fileName)
                         RustContentStore.downloadVerified(file.url, file.size, file.sha256, dest)
                         RustContentStore.enableModFile(gameHome, dest, horizon = false)
-                        RustContentStore.cacheInstalledModMetadata(gameHome, project, file.version)
+                        RustContentStore.cacheInstalledModMetadata(context, gameHome, project, file.version)
                     }
                 }
             }
@@ -734,7 +734,7 @@ fun RustModStoreContent(
                         }
                         RustContentStore.downloadVerified(file.url, file.size, file.sha256, dest)
                         RustContentStore.enableModFile(engineHome, dest, horizon = true)
-                        RustContentStore.cacheInstalledModMetadata(engineHome, project, file.version)
+                        RustContentStore.cacheInstalledModMetadata(context, engineHome, project, file.version)
                         dest
                     }
                 }
@@ -757,7 +757,7 @@ fun RustModStoreContent(
                     val dest = RustContentStore.destForKind(gameHome, project.kind, fileName)
                     RustContentStore.downloadVerified(file.url, file.size, file.sha256, dest)
                     RustContentStore.enableModFile(gameHome, dest, horizon = false)
-                    RustContentStore.cacheInstalledModMetadata(gameHome, project, file.version)
+                    RustContentStore.cacheInstalledModMetadata(context, gameHome, project, file.version)
                     dest
                 }
             }
@@ -1027,7 +1027,7 @@ fun RustModStoreContent(
                                         withContext(Dispatchers.IO) {
                                             runCatching {
                                                 RustContentStore.cacheInstalledModMetadata(
-                                                    engineHome, project, imported.version
+                                                    context, engineHome, project, imported.version
                                                 )
                                             }
                                         }
@@ -2164,7 +2164,12 @@ private fun rememberRegistryBytes(url: String): ByteArray? {
                 if (attempt > 0) delay(600L * attempt)
                 val result = runCatching {
                     registryIconSemaphore.withPermit {
-                        RustContentStore.fetchBytes(url, 4L * 1024 * 1024)
+                        RustContentStore.fetchBytes(
+                            url,
+                            4L * 1024 * 1024,
+                            connectTimeoutMs = 10_000,
+                            readTimeoutMs = 15_000
+                        )
                     }
                 }
                 val data = result.getOrNull()

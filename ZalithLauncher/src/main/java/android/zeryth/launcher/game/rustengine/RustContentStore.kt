@@ -3,6 +3,10 @@ package android.zeryth.launcher.game.rustengine
 import android.content.Context
 import android.os.Build
 import android.zeryth.launcher.utils.logging.Logger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -223,7 +227,33 @@ object RustContentStore {
         return png || jpeg || gif || webp
     }
 
-    private fun fetchIconBytes(url: String): ByteArray? {
+    private const val ICON_CACHE_DIR = "mod-browser/icons"
+
+    private fun iconCacheFile(context: Context, url: String): File {
+        val key = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return File(File(context.filesDir, ICON_CACHE_DIR).apply { mkdirs() }, "$key.img")
+    }
+
+    /** Image bytes already cached on disk (shared by the catalog and installed metadata). */
+    fun cachedIconBytes(context: Context, url: String): ByteArray? {
+        val file = iconCacheFile(context, url)
+        if (!file.isFile) return null
+        val bytes = runCatching { file.readBytes() }.getOrNull()
+        if (bytes == null || bytes.isEmpty() || !isImageBytes(bytes)) {
+            runCatching { file.delete() }
+            return null
+        }
+        return bytes
+    }
+
+    /**
+     * Fetches an icon once and keeps it in the shared disk cache. Catalog rows and
+     * installed-mod metadata use the same cache, so installing a mod does not
+     * download its icon again.
+     */
+    fun fetchCachedIconBytes(context: Context, url: String, maxBytes: Long = 512L * 1024): ByteArray? {
+        cachedIconBytes(context, url)?.let { return it }
         val bytes = if (url.startsWith("data:image/")) {
             val comma = url.indexOf(',')
             if (comma < 0) return null
@@ -235,21 +265,32 @@ object RustContentStore {
                 runCatching { java.net.URLDecoder.decode(payload, "UTF-8").toByteArray() }.getOrNull()
             }
         } else if (url.startsWith("https://")) {
-            runCatching { fetchBytes(url, 512L * 1024) }.getOrNull()
+            runCatching {
+                fetchBytes(
+                    url,
+                    maxBytes,
+                    connectTimeoutMs = 10_000,
+                    readTimeoutMs = 15_000
+                )
+            }.getOrNull()
         } else {
             null
         }
-        return bytes?.takeIf { it.size in 1..512 * 1024 && isImageBytes(it) }
+        if (bytes == null || bytes.isEmpty() || bytes.size.toLong() > maxBytes || !isImageBytes(bytes)) return null
+        runCatching { writeBytesAtomically(iconCacheFile(context, url), bytes) }
+        return bytes
     }
 
     /** Caches the catalog project's display metadata and icon beside an installed mod. */
     fun cacheInstalledModMetadata(
+        context: Context,
         gameHome: File,
         project: RegistryProject,
         version: String = ""
     ) {
         if (!isSafeRelativePath(project.id)) return
-        val iconBytes = project.icon?.takeIf { it.isNotBlank() }?.let { fetchIconBytes(it) }
+        val iconBytes = project.icon?.takeIf { it.isNotBlank() }
+            ?.let { fetchCachedIconBytes(context, it) }
         val json = JSONObject()
             .put("id", project.id)
             .put("name", project.name)
@@ -321,20 +362,26 @@ object RustContentStore {
      * installs from before metadata caching, or files imported by hand). Returns
      * true when anything was written so the caller can refresh its list.
      */
-    fun enrichInstalledModMetadata(context: Context, gameHome: File, horizon: Boolean): Boolean {
-        val installed = if (horizon) listInstalledHorizonMods(gameHome) else listInstalledMods(gameHome)
-        val missing = installed.filter { loadInstalledModMetadata(gameHome, it.id) == null }
-        if (missing.isEmpty()) return false
-        val registry = (if (horizon) cachedHorizonCatalogRegistry(context) else cachedRegistryIndex(context))
-            ?: return false
-        var changed = false
-        for (mod in missing) {
-            val project = registry.projects.firstOrNull { it.id == mod.id } ?: continue
-            cacheInstalledModMetadata(gameHome, project, mod.version)
-            changed = true
+    suspend fun enrichInstalledModMetadata(context: Context, gameHome: File, horizon: Boolean): Boolean =
+        coroutineScope {
+            val installed = if (horizon) listInstalledHorizonMods(gameHome) else listInstalledMods(gameHome)
+            val missing = installed.filter { loadInstalledModMetadata(gameHome, it.id) == null }
+            if (missing.isEmpty()) return@coroutineScope false
+            val registry = (if (horizon) cachedHorizonCatalogRegistry(context) else cachedRegistryIndex(context))
+                ?: return@coroutineScope false
+            val todo = missing.mapNotNull { mod ->
+                registry.projects.firstOrNull { it.id == mod.id }?.let { mod to it }
+            }
+            if (todo.isEmpty()) return@coroutineScope false
+            for (chunk in todo.chunked(6)) {
+                chunk.map { (mod, project) ->
+                    async(Dispatchers.IO) {
+                        cacheInstalledModMetadata(context, gameHome, project, mod.version)
+                    }
+                }.awaitAll()
+            }
+            true
         }
-        return changed
-    }
 
     // ------------------------------------------------------------- options.txt
 
@@ -758,10 +805,15 @@ object RustContentStore {
         }
     }
 
-    fun fetchBytes(url: String, maxBytes: Long = 16L * 1024 * 1024): ByteArray {
+    fun fetchBytes(
+        url: String,
+        maxBytes: Long = 16L * 1024 * 1024,
+        connectTimeoutMs: Int = 20_000,
+        readTimeoutMs: Int = 60_000
+    ): ByteArray {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20_000
-            readTimeout = 60_000
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "ZerythLauncher")
         }
