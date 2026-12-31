@@ -205,8 +205,8 @@ suspend fun installHorizonCatalogVersion(
     projectId: String,
     versionValue: String,
     engineHomes: List<File>,
-    onMessage: suspend (String) -> Unit = {},
-    expectedSha256: String? = null
+    expectedSha256: String? = null,
+    onMessage: suspend (String) -> Unit = {}
 ) {
     val homes = engineHomes
         .map { it.canonicalFile }

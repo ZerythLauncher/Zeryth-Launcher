@@ -33,7 +33,6 @@ import android.zeryth.launcher.game.download.addon.platform.horizon.horizonPackG
 import android.zeryth.launcher.game.download.addon.platform.horizon.installHorizonModpack
 import android.zeryth.launcher.game.download.game.GameDownloadInfo
 import android.zeryth.launcher.game.download.game.GameInstaller
-import android.zeryth.launcher.game.download.modpack.install.ModPackInfo
 import android.zeryth.launcher.game.download.modpack.platform.AbstractPack
 import android.zeryth.launcher.game.download.modpack.platform.PackParser
 import android.zeryth.launcher.game.download.modpack.platform.PackPlatform
@@ -75,15 +74,7 @@ class HorizonPack(
                 icon = R.drawable.ic_edit_outlined
             ) { task ->
                 task.updateProgress(-1f)
-                targetVersionName = waitForVersionName(
-                    ModPackInfo(
-                        name = manifest.name,
-                        summary = manifest.description,
-                        files = emptyList(),
-                        loaders = emptyList(),
-                        gameVersion = horizonPackGameVersion(manifest)
-                    )
-                )
+                targetVersionName = waitForVersionName(manifest.name)
             }
 
             addTask(
