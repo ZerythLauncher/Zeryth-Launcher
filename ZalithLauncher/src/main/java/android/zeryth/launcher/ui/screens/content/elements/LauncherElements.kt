@@ -71,6 +71,7 @@ import android.zeryth.launcher.game.plugin.natives.NativePluginManager
 import android.zeryth.launcher.game.plugin.renderer.RendererPluginManager
 import android.zeryth.launcher.game.renderer.RendererInterface
 import android.zeryth.launcher.game.renderer.Renderers
+import android.zeryth.launcher.game.rustengine.HorizonModJars
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.utils.isBiggerVer
 import android.zeryth.launcher.game.version.installed.utils.isLowerVer
@@ -150,6 +151,12 @@ sealed interface LaunchGameOperation {
     /** 启动前崩溃医生预检发现问题，等待用户选择修复或继续启动 */
     data class CrashDoctorProblems(
         val findings: List<CrashFinding>,
+        val version: Version
+    ) : LaunchGameOperation
+
+    /** Horizon 模组缺少原始 Java jar，等待用户确认下载 */
+    data class HorizonJarDownloads(
+        val missing: List<HorizonModJars.MissingJar>,
         val version: Version
     ) : LaunchGameOperation
 
@@ -295,6 +302,23 @@ fun LaunchGameOperation(
                     for (id in ids) {
                         controller.disableMod(id)
                     }
+                }
+            )
+        }
+        is LaunchGameOperation.HorizonJarDownloads -> {
+            val rows = operation.missing.joinToString("\n") { jar ->
+                jar.owners.joinToString(", ") + ": " + jar.id + " " + jar.version
+            }
+            SimpleAlertDialog(
+                title = stringResource(R.string.horizon_mod_jar_download_title),
+                text = stringResource(R.string.horizon_mod_jar_download_message, rows),
+                confirmText = stringResource(R.string.horizon_mod_jar_download_confirm),
+                dismissText = stringResource(R.string.generic_cancel),
+                onConfirm = {
+                    launchGameViewModel.confirmHorizonJarDownloads()
+                },
+                onDismiss = {
+                    launchGameViewModel.dismissHorizonJarDownloads()
                 }
             )
         }

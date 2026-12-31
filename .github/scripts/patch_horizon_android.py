@@ -1465,6 +1465,49 @@ replace_once(
     "        crate::android_main::bootlog(&format!(\"entry::start: run_with error: {error}\"));\n",
     "entry::start: run_with error:",
 )
+# Zeryth Android: never call std::process::exit inside android_main. Bionic's
+# exit runs TLS destructors while jni 0.22.5's android-activity attachment
+# guards (the outer permanent attach + its local-frame guard) are still alive,
+# tripping jni-rs's thread_attach_guard_level() == 0 assertion. Returning from
+# entry::start lets android-activity unwind/detach cleanly and finish the
+# activity; the normal non-Android exit is unchanged.
+replace_once(
+    entry_rs,
+    "        std::process::exit(if usage {\n"
+    "            game::exit_code::USAGE\n"
+    "        } else {\n"
+    "            game::exit_code::ERROR\n"
+    "        });\n",
+    "        // Zeryth Android: return from entry::start on error so the JNI\n"
+    "        // attachment guards drop before process teardown.\n"
+    "        #[cfg(target_os = \"android\")]\n"
+    "        {\n"
+    "            horizon_hooks::engine::shutdown();\n"
+    "            logging::flush();\n"
+    "            return;\n"
+    "        }\n"
+    "        #[cfg(not(target_os = \"android\"))]\n"
+    "        std::process::exit(if usage {\n"
+    "            game::exit_code::USAGE\n"
+    "        } else {\n"
+    "            game::exit_code::ERROR\n"
+    "        });\n",
+    "Zeryth Android: return from entry::start on error",
+)
+replace_once(
+    entry_rs,
+    "    if game::exit_code::restart_requested() {\n"
+    "        std::process::exit(game::exit_code::RESTART);\n"
+    "    }\n",
+    "    if game::exit_code::restart_requested() {\n"
+    "        // Zeryth Android: no process exit under the JNI attachment guards.\n"
+    "        #[cfg(target_os = \"android\")]\n"
+    "        return;\n"
+    "        #[cfg(not(target_os = \"android\"))]\n"
+    "        std::process::exit(game::exit_code::RESTART);\n"
+    "    }\n",
+    "Zeryth Android: no process exit on restart",
+)
 replace_once(
     game_rs,
     '    crate::android_main::bootlog("game: missing_resources=None");\n',

@@ -6,6 +6,7 @@ import android.os.Build
 import android.zeryth.launcher.coroutine.Task
 import android.zeryth.launcher.game.account.Account
 import android.zeryth.launcher.utils.logging.Logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -40,9 +41,14 @@ object HorizonEngineLauncher {
 
     private const val ARGS_FILE_NAME = "horizon-args.txt"
 
+    sealed interface LaunchOutcome {
+        data object Launched : LaunchOutcome
+        data object Cancelled : LaunchOutcome
+        data class Failed(val message: String) : LaunchOutcome
+    }
+
     /**
      * Stage files and launch the Horizon engine activity.
-     * @return null on success, otherwise a user-presentable error message.
      */
     suspend fun prepareAndLaunch(
         context: Context,
@@ -51,17 +57,18 @@ object HorizonEngineLauncher {
         versionName: String,
         vanillaId: String,
         account: Account?,
-        task: Task? = null
-    ): String? = withContext(Dispatchers.IO) {
+        task: Task? = null,
+        confirmJarDownloads: suspend (List<HorizonModJars.MissingJar>) -> Boolean = { true }
+    ): LaunchOutcome = withContext(Dispatchers.IO) {
         if (!RustEngineSupport.supports(RustEngineKind.HORIZON, vanillaId)) {
-            return@withContext "Horizon Engine is not available for Minecraft $vanillaId"
+            return@withContext LaunchOutcome.Failed("Horizon Engine is not available for Minecraft $vanillaId")
         }
         val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull()
         if (primaryAbi != "arm64-v8a") {
-            return@withContext "Horizon Engine is only available on arm64-v8a devices (detected: ${primaryAbi ?: "unknown"})"
+            return@withContext LaunchOutcome.Failed("Horizon Engine is only available on arm64-v8a devices (detected: ${primaryAbi ?: "unknown"})")
         }
         Logger.info(TAG, "Launching Horizon engine (spike)")
-        runCatching {
+        val result = runCatching {
             val manifest = EnginePacks.fetchManifest(context)
             val enginePackDir = EnginePacks.ensureEnginePack(context, manifest, "horizon", primaryAbi, task)
             val wasmStd = File(enginePackDir, "horizon-wasm-std.wasm")
@@ -81,6 +88,33 @@ object HorizonEngineLauncher {
             // (current_exe() is app_process); stage the pack's shared std
             // member into --home, where horizon-mod-wasm reads it.
             wasmStd.copyTo(File(horizonHome, wasmStd.name), overwrite = true)
+
+            // Original Java jars ([[jar]] in mod manifests) live under --home/jars.
+            // The engine never downloads them and a missing jar for a native mod
+            // aborts startup, so fetch them before launching.
+            val missingJars = HorizonModJars.findMissing(engineHome, horizonHome)
+            if (missingJars.isNotEmpty()) {
+                if (!confirmJarDownloads(missingJars)) {
+                    return@withContext LaunchOutcome.Cancelled
+                }
+                val failures = HorizonModJars.downloadAll(horizonHome, missingJars, task)
+                val fatal = failures.firstOrNull { it.first.native }
+                if (fatal != null) {
+                    val (jar, error) = fatal
+                    throw IllegalStateException(
+                        "Could not download Java jar ${jar.id} ${jar.version} required by " +
+                            jar.owners.joinToString(", ") + ": " +
+                            (error.message ?: error::class.simpleName)
+                    )
+                }
+                failures.forEach { (jar, error) ->
+                    Logger.warning(
+                        TAG,
+                        "Horizon mod jar ${jar.id} ${jar.version} failed; content-only mods may be refused",
+                        error
+                    )
+                }
+            }
 
             // 每行一个 argv token（与 Starling 的 sunrise-args.txt 约定一致）。
             // --home：日志/崩溃报告目录（Horizon 的 Launch API 默认取
@@ -119,9 +153,16 @@ object HorizonEngineLauncher {
             }
             context.startActivity(intent)
             null
-        }.exceptionOrNull()?.also {
-            Logger.error(TAG, "Failed to launch Horizon engine", it)
-        }?.let { it.message ?: "Failed to launch Horizon Engine" }
+        }
+        val failure = result.exceptionOrNull()
+        if (failure is CancellationException) throw failure
+        if (failure != null) {
+            Logger.error(TAG, "Failed to launch Horizon engine", failure)
+            return@withContext LaunchOutcome.Failed(
+                failure.message ?: "Failed to launch Horizon Engine"
+            )
+        }
+        LaunchOutcome.Launched
     }
 
 }
