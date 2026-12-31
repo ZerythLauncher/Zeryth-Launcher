@@ -96,12 +96,14 @@ fun DownloadSavesScreen(
                         )
                     }
                 },
-                submitError = submitError
+                submitError = submitError,
+                context = context
             )
             downloadDependenciesForVersions(
                 requests = dependencies,
                 versions = versions,
-                submitError = submitError
+                submitError = submitError,
+                context = context
             )
         },
         onDependencyClicked = { platform, projectId, classes ->

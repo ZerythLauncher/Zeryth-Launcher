@@ -31,9 +31,15 @@ fun favoritesModrinth(): MMKV = MMKV.mmkvWithID("FavoriteModrinthProject")
 fun favoritesCurseForge(): MMKV = MMKV.mmkvWithID("FavoriteCurseForgeProject")
 
 /**
+ * Horizon 收藏项目缓存 MMKV，项目ID对应项目数据
+ */
+fun favoritesHorizon(): MMKV = MMKV.mmkvWithID("FavoriteHorizonProject")
+
+/**
  * 按平台获取收藏项目缓存 MMKV
  */
 fun favoritesMMKV(platform: Platform): MMKV = when (platform) {
     Platform.MODRINTH -> favoritesModrinth()
     Platform.CURSEFORGE -> favoritesCurseForge()
+    Platform.HORIZON -> favoritesHorizon()
 }

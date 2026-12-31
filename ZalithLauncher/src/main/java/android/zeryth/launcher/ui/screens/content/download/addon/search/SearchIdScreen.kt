@@ -533,6 +533,7 @@ private fun ContentFilter(
             modifier = Modifier.fillMaxWidth(),
             searchPlatform = searchPlatform,
             onPlatformChange = onPlatformChange,
+            platforms = listOf(Platform.CURSEFORGE, Platform.MODRINTH)
         )
     }
 }

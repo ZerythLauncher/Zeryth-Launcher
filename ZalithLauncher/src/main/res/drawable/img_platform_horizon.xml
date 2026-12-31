@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Horizon mark: two pillars split by a horizon line. Monochrome so the
+     platform badge can tint it with the badge's content color. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="102dp"
+    android:height="102dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,3h2v4h-2zM10,3h2v4h-2zM0,7h16v1h-16z" />
+    <path
+        android:fillAlpha="0.36"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,8h2v4h-2zM10,8h2v4h-2z" />
+</vector>

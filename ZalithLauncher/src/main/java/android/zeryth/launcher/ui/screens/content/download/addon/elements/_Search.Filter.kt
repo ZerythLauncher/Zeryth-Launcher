@@ -120,6 +120,7 @@ fun SearchFilter(
     searchName: String,
     onSearchNameChange: (String) -> Unit = {},
     onSearch: () -> Unit,
+    availablePlatforms: List<Platform> = listOf(Platform.CURSEFORGE, Platform.MODRINTH),
     searchedMcMods: List<AddonProjectInfo>,
     searchedVersions: List<String>,
     gameVersion: String,
@@ -198,6 +199,7 @@ fun SearchFilter(
                     modifier = Modifier.fillMaxWidth(),
                     searchPlatform = searchPlatform,
                     onPlatformChange = onPlatformChange,
+                    platforms = availablePlatforms,
                 )
             }
         }
@@ -584,11 +586,12 @@ fun <E> FilterListLayout(
 fun PlatformListLayout(
     searchPlatform: Platform,
     onPlatformChange: (Platform) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    platforms: List<Platform> = Platform.entries
 ) {
     FilterListLayout(
         modifier = modifier,
-        items = Platform.entries,
+        items = platforms,
         selectionMode = FilterSelectionMode.Single,
         selectedItems = listOfNotNull(searchPlatform),
         onSelectionChange = { new ->

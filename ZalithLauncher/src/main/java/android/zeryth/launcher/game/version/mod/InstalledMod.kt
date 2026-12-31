@@ -22,6 +22,7 @@ import android.os.Parcelable
 import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.CurseForgeFile
+import android.zeryth.launcher.game.download.addon.platform.horizon.HorizonPlatformVersion
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.ModrinthVersion
 import kotlinx.parcelize.Parcelize
 
@@ -57,6 +58,12 @@ fun PlatformVersion.toInstalledMod(): InstalledMod = when (this) {
         projectId = modId.toString(),
         versionId = id.toString(),
         versionName = displayName
+    )
+    is HorizonPlatformVersion -> InstalledMod(
+        platform = Platform.HORIZON,
+        projectId = project.id,
+        versionId = platformId(),
+        versionName = platformVersion()
     )
     else -> error("Unknown version type: $this")
 }

@@ -28,6 +28,7 @@ import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
 import android.zeryth.launcher.game.download.addon.platform.getProjectByVersion
 import android.zeryth.launcher.game.download.addon.platform.getVersionById
 import android.zeryth.launcher.game.download.addon.platform.getVersions
+import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionFolders
 import android.zeryth.launcher.game.version.mod.matchInstalledMods
@@ -60,14 +61,31 @@ internal data class QuickGameTarget(
     val versionName: String,
     val gameDir: File,
     val minecraftVersion: String?,
-    val loaders: List<String>?
+    val loaders: List<String>?,
+    val horizonHome: File? = null
 ) {
     val key: String = "${gameDir.path}\u0000$versionName"
 
-    fun installTo(classes: PlatformClasses): QuickInstallTarget = QuickInstallTarget(
-        game = this,
-        installDir = classes.versionFolder.getDir(gameDir).canonicalFile
-    )
+    fun installTo(
+        classes: PlatformClasses,
+        platform: Platform = Platform.MODRINTH
+    ): QuickInstallTarget {
+        val horizon = horizonHome
+        val installDir = if (platform == Platform.HORIZON && horizon != null) {
+            when (classes) {
+                PlatformClasses.MOD -> File(horizon, RustContentStore.HORIZON_MODS_DIR)
+                PlatformClasses.RESOURCE_PACK -> File(horizon, "resourcepacks")
+                PlatformClasses.SHADERS -> File(horizon, "shaderpacks")
+                else -> classes.versionFolder.getDir(horizon)
+            }
+        } else {
+            classes.versionFolder.getDir(gameDir)
+        }
+        return QuickInstallTarget(
+            game = this,
+            installDir = installDir.canonicalFile
+        )
+    }
 
     companion object {
         fun from(version: Version): QuickGameTarget {
@@ -76,7 +94,8 @@ internal data class QuickGameTarget(
                 versionName = version.getVersionName(),
                 gameDir = version.getGameDir().canonicalFile,
                 minecraftVersion = info?.minecraftVersion,
-                loaders = info?.loaderInfos?.map { it.loader.displayName }
+                loaders = info?.loaderInfos?.map { it.loader.displayName },
+                horizonHome = RustContentStore.horizonEngineHomeFor(version)?.canonicalFile
             )
         }
     }
@@ -370,14 +389,15 @@ internal class QuickDownloadPlanner(
                     initialize = true
                 )
                 val compatibleTargets = targets.filter { target ->
-                    version.isCompatibleWith(
-                        gameVersion = target.minecraftVersion,
-                        targetLoaders = target.loaders,
-                        classes = request.classes,
-                        requireCompatibleModLoader = true
-                    ).also { compatible ->
-                        if (!compatible) reportIncompatible(request, target)
-                    }
+                    val compatible = (request.platform != Platform.HORIZON || target.horizonHome != null) &&
+                        version.isCompatibleWith(
+                            gameVersion = target.minecraftVersion,
+                            targetLoaders = target.loaders,
+                            classes = request.classes,
+                            requireCompatibleModLoader = true
+                        )
+                    if (!compatible) reportIncompatible(request, target)
+                    compatible
                 }
                 if (compatibleTargets.isEmpty()) return emptyList()
                 return listOf(ResolvedVersion(request, version, compatibleTargets))
@@ -388,13 +408,17 @@ internal class QuickDownloadPlanner(
             val allVersions = projectVersions(request)
             val groups = LinkedHashMap<QuickItemKey, ResolvedVersion>()
             targets.forEach { target ->
-                val version = allVersions.firstOrNull { candidate ->
-                    candidate.isCompatibleWith(
-                        gameVersion = target.minecraftVersion,
-                        targetLoaders = target.loaders,
-                        classes = request.classes,
-                        requireCompatibleModLoader = true
-                    )
+                val version = if (request.platform == Platform.HORIZON && target.horizonHome == null) {
+                    null
+                } else {
+                    allVersions.firstOrNull { candidate ->
+                        candidate.isCompatibleWith(
+                            gameVersion = target.minecraftVersion,
+                            targetLoaders = target.loaders,
+                            classes = request.classes,
+                            requireCompatibleModLoader = true
+                        )
+                    }
                 }
                 if (version == null) {
                     reportIncompatible(request, target)
@@ -517,7 +541,7 @@ internal class QuickDownloadPlanner(
                     projectTitle = request.projectTitle,
                     file = resolved.version.toQuickResolvedFile()
                 )
-            }.addTargets(resolved.targets.map { it.installTo(request.classes) })
+            }.addTargets(resolved.targets.map { it.installTo(request.classes, request.platform) })
         }
 
         /** 合并共享安装目录，并检查同项目多版本及不同文件写入同一路径的冲突 */
@@ -664,15 +688,26 @@ private class InstalledModIndex {
         val key = "${platform.name}/${target.gameDir.path}"
         val installed = matches[key] ?: locks.computeIfAbsent(key) { Mutex() }.withLock {
             matches[key] ?: run {
-                val modsDir = VersionFolders.MOD.getDir(target.gameDir)
-                val matched = matchInstalledMods(
-                    fingerprints = scanModFingerprints(modsDir),
-                    platform = platform
-                )
-                Matches(
-                    projects = matched.byProject.keys.toSet(),
-                    versions = matched.byVersion.keys.toSet()
-                ).also { matches[key] = it }
+                val matched = if (platform == Platform.HORIZON) {
+                    val installed = target.horizonHome?.let { home ->
+                        RustContentStore.listInstalledHorizonMods(home)
+                    }.orEmpty()
+                    Matches(
+                        projects = installed.map { it.id }.toSet(),
+                        versions = installed.map { "${it.id}@${it.version}" }.toSet()
+                    )
+                } else {
+                    val modsDir = VersionFolders.MOD.getDir(target.gameDir)
+                    val matched = matchInstalledMods(
+                        fingerprints = scanModFingerprints(modsDir),
+                        platform = platform
+                    )
+                    Matches(
+                        projects = matched.byProject.keys.toSet(),
+                        versions = matched.byVersion.keys.toSet()
+                    )
+                }
+                matched.also { matches[key] = it }
             }
         }
         return if (versionId == null) {

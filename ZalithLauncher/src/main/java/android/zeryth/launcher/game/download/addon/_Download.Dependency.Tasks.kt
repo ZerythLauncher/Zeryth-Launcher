@@ -18,6 +18,7 @@
 
 package android.zeryth.launcher.game.download.addon
 
+import android.content.Context
 import android.zeryth.launcher.R
 import android.zeryth.launcher.coroutine.Task
 import android.zeryth.launcher.coroutine.TaskSystem
@@ -29,6 +30,7 @@ import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
 import android.zeryth.launcher.game.download.addon.platform.getProjectByVersion
 import android.zeryth.launcher.game.download.addon.platform.getVersionById
 import android.zeryth.launcher.game.download.addon.platform.getVersions
+import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionFolders
 import android.zeryth.launcher.game.version.mod.matchInstalledMods
@@ -78,7 +80,8 @@ class DependencyRequest(
 fun downloadDependenciesForVersions(
     requests: List<DependencyRequest>,
     versions: List<Version>,
-    submitError: (ErrorViewModel.ThrowableMessage) -> Unit
+    submitError: (ErrorViewModel.ThrowableMessage) -> Unit,
+    context: Context? = null
 ) {
     if (requests.isEmpty() || versions.isEmpty()) return
 
@@ -105,7 +108,8 @@ fun downloadDependenciesForVersions(
                     projectCache = ConcurrentHashMap<String, PlatformProject>(),
                     budget = AtomicInteger(MAX_DEPENDENCY_PROJECTS),
                     downloadGroups = ConcurrentHashMap<String, DownloadGroup>(),
-                    failures = DependencyFailures()
+                    failures = DependencyFailures(),
+                    context = context
                 )
 
                 coroutineScope {
@@ -135,7 +139,8 @@ private class DependencyContext(
     val budget: AtomicInteger,
     /** 已解析出的下载分组，键为平台版本键 */
     val downloadGroups: ConcurrentHashMap<String, DownloadGroup>,
-    val failures: DependencyFailures
+    val failures: DependencyFailures,
+    val context: Context?
 ) {
     /** 目标游戏版本对应的本地已安装模组项目集合 */
     val installedMemo = ConcurrentHashMap<String, Set<String>>()
@@ -427,7 +432,8 @@ private fun DependencyContext.publishDownloads(
             version = group.version,
             versions = targets,
             folder = group.folder,
-            submitError = submitError
+            submitError = submitError,
+            context = context
         )
     }
 }
@@ -445,11 +451,22 @@ private suspend fun DependencyContext.isInstalled(
 
     val projects = installedMutex.withLock {
         installedMemo[key] ?: resolveOrNull("Failed to check whether the dependency is installed locally: ${request.projectTitle}") {
-            val modsDir = VersionFolders.MOD.getDir(target.getGameDir())
-            matchInstalledMods(
-                fingerprints = scanModFingerprints(modsDir),
-                platform = request.platform
-            ).byProject.keys.toSet()
+            if (request.platform == Platform.HORIZON) {
+                val engineHome = RustContentStore.horizonEngineHomeFor(target)
+                if (engineHome == null) {
+                    emptySet()
+                } else {
+                    RustContentStore.listInstalledHorizonMods(engineHome)
+                        .map { it.id }
+                        .toSet()
+                }
+            } else {
+                val modsDir = VersionFolders.MOD.getDir(target.getGameDir())
+                matchInstalledMods(
+                    fingerprints = scanModFingerprints(modsDir),
+                    platform = request.platform
+                ).byProject.keys.toSet()
+            }
         }?.also { installedMemo[key] = it }
     }
     return projects?.contains(request.projectId) == true

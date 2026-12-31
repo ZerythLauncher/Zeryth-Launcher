@@ -25,6 +25,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
+import android.zeryth.launcher.game.download.addon.platform.horizon.horizonVersionId
+import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionFolders
 import android.zeryth.launcher.game.version.mod.InstalledMod
@@ -34,8 +36,10 @@ import android.zeryth.launcher.game.version.mod.scanModFingerprints
 import android.zeryth.launcher.setting.MiscSettings
 import android.zeryth.launcher.utils.logging.Logger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAG = "DownloadModViewModel"
 
@@ -63,6 +67,9 @@ class DownloadModViewModel : ViewModel() {
 
     /** 最近一次扫描得到的所有本地模组文件指纹 */
     private var scannedFingerprints: List<ModFingerprints> = emptyList()
+
+    /** 最近一次扫描得到的 Horizon 引擎已安装模组 */
+    private var scannedHorizonMods: List<RustContentStore.InstalledRustMod> = emptyList()
 
     /** 本次生命周期内已完成的平台匹配结果，避免切换平台时重复计算 */
     private val matchedResults =
@@ -117,6 +124,18 @@ class DownloadModViewModel : ViewModel() {
                         emptyList()
                     }
                 } ?: emptyList()
+                scannedHorizonMods = version?.let { ver ->
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            RustContentStore.horizonEngineHomeFor(ver)?.let { home ->
+                                RustContentStore.listInstalledHorizonMods(home)
+                            }.orEmpty()
+                        }.onFailure {
+                            if (it is CancellationException) throw it
+                            Logger.warning(TAG, "Failed to scan Horizon installed mods", it)
+                        }.getOrDefault(emptyList())
+                    }
+                } ?: emptyList()
 
                 applyMatches(currentPlatform)
             } finally {
@@ -144,6 +163,25 @@ class DownloadModViewModel : ViewModel() {
 
     private suspend fun applyMatches(platform: Platform) {
         matchedResults[platform]?.let { (byProject, byVersion) ->
+            installedByProject = byProject
+            installedByVersion = byVersion
+            return
+        }
+
+        if (platform == Platform.HORIZON) {
+            val byProject = mutableMapOf<String, InstalledMod>()
+            val byVersion = mutableMapOf<String, InstalledMod>()
+            scannedHorizonMods.forEach { mod ->
+                val installed = InstalledMod(
+                    platform = Platform.HORIZON,
+                    projectId = mod.id,
+                    versionId = horizonVersionId(mod.id, mod.version),
+                    versionName = mod.version
+                )
+                byProject[mod.id] = installed
+                byVersion[installed.versionId] = installed
+            }
+            matchedResults[platform] = byProject to byVersion
             installedByProject = byProject
             installedByVersion = byVersion
             return

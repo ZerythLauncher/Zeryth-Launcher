@@ -77,6 +77,7 @@ import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.platform.PlatformDisplayLabel
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.curseForgeModLoaderFilters
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.horizonModLoaderFilters
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.modrinthModLoaderFilters
 import android.zeryth.launcher.setting.LauncherSettings
 import android.zeryth.launcher.ui.base.BaseScreen
@@ -113,8 +114,12 @@ private enum class FavoriteSortBy {
 /**
  * 收藏过滤器可用的模组加载器，两平台按显示名合并
  */
-private val favoriteModLoaderFilters: List<PlatformDisplayLabel> =
-    (modrinthModLoaderFilters + curseForgeModLoaderFilters).distinctBy { it.getDisplayName() }
+private val favoriteModLoaderFilters: List<PlatformDisplayLabel> = (
+    listOf<PlatformDisplayLabel>() +
+        modrinthModLoaderFilters +
+        curseForgeModLoaderFilters +
+        horizonModLoaderFilters
+    ).distinctBy { it.getDisplayName() }
 
 private class FavoritesScreenViewModel : ViewModel() {
     /** 分类过滤器，null 表示全部 */

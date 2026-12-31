@@ -75,6 +75,8 @@ import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.platform.PlatformDisplayLabel
 import android.zeryth.launcher.game.download.addon.platform.PlatformProject
 import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModLoader
+import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionsManager
 import android.zeryth.launcher.game.version.mod.InstalledMod
@@ -205,6 +207,8 @@ private fun isVersionAdapt(
             //判断模组加载器匹配情况，多加载器组合时任一加载器匹配即可
             val loaderInfos = currentVersion.getVersionInfo()?.loaderInfos.orEmpty()
             when {
+                loader is HorizonModLoader ->
+                    RustContentStore.horizonEngineHomeFor(currentVersion) != null
                 loader == null -> true //资源没有模组加载器信息，直接判定适配
                 loaderInfos.isEmpty() -> false //资源有模组加载器，但当前版本没有模组加载器信息，不适配
                 else -> loaderInfos.any { it.loader.displayName.equals(loader.getDisplayName(), true) }
@@ -487,6 +491,7 @@ fun ProjectUrlsContent(
             painter = when (platform) {
                 Platform.CURSEFORGE -> painterResource(R.drawable.img_platform_curseforge)
                 Platform.MODRINTH -> painterResource(R.drawable.img_platform_modrinth)
+                Platform.HORIZON -> painterResource(R.drawable.img_platform_horizon)
             },
             text = stringResource(R.string.download_addon_project_link)
         )

@@ -25,6 +25,7 @@ import android.zeryth.launcher.game.download.addon.mapExceptionToMessage
 import android.zeryth.launcher.game.download.addon.platform.curseforge.CurseForgeSearcher
 import android.zeryth.launcher.game.download.addon.platform.curseforge.MCIM_CURSEFORGE_API
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.CurseForgeFile
+import android.zeryth.launcher.game.download.addon.platform.horizon.HorizonSearcher
 import android.zeryth.launcher.game.download.addon.platform.modrinth.MCIM_MODRINTH_API
 import android.zeryth.launcher.game.download.addon.platform.modrinth.ModrinthSearcher
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.ModrinthVersion
@@ -58,6 +59,8 @@ private val mirrorCurseForgeSearcher = CurseForgeSearcher(
     api = MCIM_CURSEFORGE_API,
     source = "MCIM CurseForge"
 )
+
+private val horizonSearcher = HorizonSearcher()
 
 /**
  * 对资源平台搜索启用镜像源机制进行操作
@@ -180,6 +183,11 @@ suspend fun searchAddons(
                             platformClasses = platformClasses
                         )
                     }
+                    Platform.HORIZON -> horizonSearcher.searchAddons(
+                        query = query,
+                        searchFilter = searchFilterForQuery,
+                        platformClasses = platformClasses
+                    )
                 }
                 lastResult = r
                 if (r.getAddonPage(platformClasses).data.isNotEmpty()) break
@@ -227,6 +235,10 @@ suspend fun getVersions(
             pageCallback = pageCallback
         )
     }
+    Platform.HORIZON -> horizonSearcher.getVersions(
+        projectID = projectID,
+        pageCallback = pageCallback
+    )
 }
 
 suspend fun <E> getVersions(
@@ -268,6 +280,7 @@ suspend fun <E> getProject(
             ) { searcher ->
                 searcher.getProject(projectID)
             }
+            Platform.HORIZON -> horizonSearcher.getProject(projectID)
         }
     }.fold(
         onSuccess = onSuccess,
@@ -301,6 +314,7 @@ suspend fun getProjectByVersion(
         ) { searcher ->
             searcher.getProject(projectId)
         }
+        Platform.HORIZON -> horizonSearcher.getProject(projectId)
     }
 }
 
@@ -321,6 +335,7 @@ suspend fun getVersionById(
             searcher.getVersion(versionId)
         }
         Platform.CURSEFORGE -> error("CurseForge dependencies do not carry a version id.")
+        Platform.HORIZON -> horizonSearcher.getVersion(versionId)
     }
 }
 

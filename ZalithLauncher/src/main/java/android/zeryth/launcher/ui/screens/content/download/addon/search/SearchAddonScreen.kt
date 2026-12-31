@@ -50,6 +50,8 @@ import android.zeryth.launcher.game.version.mod.InstalledMod
 import android.zeryth.launcher.game.versioninfo.MinecraftVersion
 import android.zeryth.launcher.game.versioninfo.MinecraftVersions
 import android.zeryth.launcher.game.versioninfo.popularVersions
+import android.zeryth.launcher.game.rustengine.RustEngineKind
+import android.zeryth.launcher.game.rustengine.RustEngineSupport
 import android.zeryth.launcher.ui.base.BaseScreen
 import android.zeryth.launcher.ui.components.AnimatedDirection
 import android.zeryth.launcher.ui.components.animated
@@ -126,13 +128,22 @@ private class SearchScreenViewModel(
         refreshVerSuggestions(version)
     }
 
-    private fun refreshVerSuggestions(
+    fun refreshVerSuggestions(
         version: String
     ) {
         currentSearchVersionJob?.cancel()
         currentSearchVersionJob = viewModelScope.launch {
             val allVersions = MinecraftVersions.allVersions.value
-            val result: List<String> = when {
+            val result: List<String> = if (searchPlatform == Platform.HORIZON) {
+                val supported = RustEngineSupport
+                    .versionsFor(RustEngineKind.HORIZON)
+                    .sortedDescending()
+                if (version.isEmpty()) {
+                    supported
+                } else {
+                    supported.filter { it.contains(version, ignoreCase = true) }.take(20)
+                }
+            } else when {
                 version.isEmpty() -> popularVersions
                 allVersions.isEmpty() -> popularVersions.filter { ver ->
                     ver.contains(version)
@@ -268,6 +279,7 @@ fun SearchAddonScreen(
     platformClasses: PlatformClasses,
     initialPlatform: Platform,
     onPlatformChange: (Platform) -> Unit = {},
+    availablePlatforms: List<Platform> = listOf(Platform.CURSEFORGE, Platform.MODRINTH),
     enablePlatform: Boolean = true,
     getCategories: (Platform) -> List<PlatformFilterCode>,
     enableModLoader: Boolean = false,
@@ -374,11 +386,13 @@ fun SearchAddonScreen(
                 searchPlatform = viewModel.searchPlatform,
                 onPlatformChange = {
                     viewModel.searchPlatform = it
+                    viewModel.refreshVerSuggestions(viewModel.searchFilter.gameVersion)
                     viewModel.researchWithFilter(
                         viewModel.searchFilter.copy(categories = emptyList(), modloader = null)
                     )
                     onPlatformChange(it)
                 },
+                availablePlatforms = availablePlatforms,
                 searchName = viewModel.searchFilter.searchName,
                 onSearchNameChange = {
                     viewModel.updateNameFilter(it)

@@ -18,11 +18,15 @@
 
 package android.zeryth.launcher.game.download.addon.quick
 
+import android.content.Context
 import android.zeryth.launcher.R
 import android.zeryth.launcher.coroutine.Task
 import android.zeryth.launcher.coroutine.TaskSystem
 import android.zeryth.launcher.game.download.addon.mapExceptionToMessage
+import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
+import android.zeryth.launcher.game.download.addon.platform.horizon.installHorizonCatalogVersion
+import android.zeryth.launcher.game.download.addon.platform.horizon.parseHorizonVersionId
 import android.zeryth.launcher.game.download.addon.platform.mcim.mapMCIMMirrorUrls
 import android.zeryth.launcher.game.version.download.DEFAULT_DOWNLOAD_THREADS
 import android.zeryth.launcher.game.version.download.DownloadTask
@@ -56,10 +60,25 @@ const val ADDON_CACHE_DIR_NAME = "quick-addon"
 fun downloadQuickForVersions(
     request: QuickDownloadRequest,
     versions: List<Version>,
-    submitError: (ErrorViewModel.ThrowableMessage) -> Unit
+    submitError: (ErrorViewModel.ThrowableMessage) -> Unit,
+    context: Context? = null
 ) {
     require(request.classes != PlatformClasses.MOD_PACK) { "Mod packs do not support quick download." }
     if (versions.isEmpty()) return
+
+    if (request.platform == Platform.HORIZON) {
+        if (context == null) {
+            submitError(
+                ErrorViewModel.ThrowableMessage(
+                    title = androidText(R.string.download_addon_quick_incomplete),
+                    message = androidText("Horizon installation is unavailable in this context.")
+                )
+            )
+            return
+        }
+        downloadQuickHorizonForVersions(context, request, versions, submitError)
+        return
+    }
 
     val operationId = UUID.randomUUID().toString()
     val stagingDir = File(PathManager.DIR_CACHE, "$ADDON_CACHE_DIR_NAME/$operationId")
@@ -169,6 +188,87 @@ fun downloadQuickForVersions(
             },
             onFinally = {
                 cleanupQuickStaging(stagingDir, committer.recoveryRequired)
+            }
+        )
+    )
+}
+
+/**
+ * Horizon quick download: resolve the project/dependencies with the shared
+ * planner, then install each resolved catalog version into the selected
+ * Horizon engine home(s). Native mods go through Mod Lab as usual.
+ */
+private fun downloadQuickHorizonForVersions(
+    context: Context,
+    request: QuickDownloadRequest,
+    versions: List<Version>,
+    submitError: (ErrorViewModel.ThrowableMessage) -> Unit
+) {
+    val operationId = UUID.randomUUID().toString()
+    TaskSystem.submitTask(
+        Task.runTask(
+            id = "$ADDON_CACHE_DIR_NAME/${request.platform.name}/${request.projectId}/$operationId",
+            task = { task ->
+                task.updateProgress(-1f)
+                task.updateMessage(androidText(R.string.download_addon_quick_planning, request.title))
+                val planningIssues = mutableListOf<QuickPlanningIssue>()
+                val planned = planQuickDownload(
+                    request = request,
+                    versions = versions,
+                    onProgress = { project ->
+                        task.updateMessage(androidText(R.string.download_addon_quick_planning, project))
+                    },
+                    onIssue = planningIssues::add
+                )
+                if (planned.isEmpty()) {
+                    task.updateProgress(1f)
+                    task.updateMessage(
+                        androidText(
+                            if (planningIssues.isEmpty()) {
+                                R.string.download_addon_quick_no_files
+                            } else {
+                                R.string.download_addon_quick_all_skipped
+                            }
+                        )
+                    )
+                    submitPlanningIssues(planningIssues, submitError)
+                    return@runTask
+                }
+                for (item in planned) {
+                    val parsed = parseHorizonVersionId(item.key.versionId)
+                        ?: error("Invalid Horizon version id: ${item.key.versionId}")
+                    val homes = item.targets
+                        .mapNotNull { it.game.horizonHome }
+                        .distinctBy { it.path }
+                    if (homes.isEmpty()) continue
+                    task.updateProgress(-1f)
+                    task.updateMessage(
+                        androidText(
+                            R.string.download_addon_install_progress_installing,
+                            item.file.fileName
+                        )
+                    )
+                    installHorizonCatalogVersion(
+                        context = context,
+                        projectId = item.key.projectId,
+                        versionValue = parsed.second,
+                        engineHomes = homes
+                    ) { message ->
+                        task.updateMessage(androidText(message))
+                    }
+                }
+                task.updateProgress(1f)
+                task.updateMessage(androidText(R.string.download_addon_quick_complete))
+                submitPlanningIssues(planningIssues, submitError)
+            },
+            onError = { error ->
+                Logger.warning(TAG, "Quick Horizon download failed for ${request.projectId}.", error)
+                submitError(
+                    ErrorViewModel.ThrowableMessage(
+                        title = androidText(R.string.download_addon_install_failed),
+                        message = mapExceptionToMessage(error)
+                    )
+                )
             }
         )
     )

@@ -3777,6 +3777,10 @@
     <string name="rust_mod_lab_horizon_trust_message">Native mods are Rust code compiled for the Horizon engine and run with the same access as the launcher and game on this device. To compile one, its source package (.hmod) is uploaded to the Zeryth build service (ZerythLauncher/mod-builds) and the compiled library is downloaded back. Only compile mods you trust.</string>
     <string name="rust_mod_lab_horizon_trust_accept">Continue</string>
     <string name="rust_mod_lab_horizon_trust_cancel">Cancel</string>
+    <string name="download_addon_horizon_version_required">Select a Horizon game version to install Horizon addons.</string>
+    <string name="download_addon_horizon_trust_required">Enable Horizon native mods before installing them.</string>
+    <string name="download_addon_horizon_downloading">Downloading Horizon addon: %s</string>
+    <string name="download_addon_horizon_building">Building Horizon mod: %s</string>
     <string name="rust_mod_lab_installed_title">Mod installed</string>
     <string name="rust_mod_lab_installed_message">%1$s was built, installed, and enabled automatically.</string>
     <string name="download_horizon_mod_jar">Downloading %1$s %2$s</string>
