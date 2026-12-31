@@ -2218,6 +2218,24 @@ replace_once(
     "crate::android_main::touch_events",
 )
 
+# 9b2. Disable upstream Android touch (play_touch/menu_touch). It now lives in
+# handle_window_event_as, so routing in-play MCPE touches there let upstream
+# consume them and draw a second, forced-crosshair TouchControls overlay on
+# top of ours. The C1/H7 path in Game::dispatch_window_event owns touches.
+replace_once(
+    wh_rs,
+    "        // Android only: part 11a promises no desktop change, so a\n"
+    "        // desktop touchscreen does not get the play controls.\n"
+    "        #[cfg(target_os = \"android\")]\n"
+    "        if let WindowEvent::Touch(touch) = event {\n",
+    "        // Zeryth: upstream Android touch (play_touch/menu_touch) is disabled;\n"
+    "        // the in-engine MCPE controls and the launcher's ZL2 overlay own\n"
+    "        // touches through the C1/H7 path instead.\n"
+    "        #[cfg(any())]\n"
+    "        if let WindowEvent::Touch(touch) = event {\n",
+    "Zeryth: upstream Android touch (play_touch/menu_touch) is disabled",
+)
+
 # 9c. Missing (no-resources screen) ApplicationHandler.
 replace_once(
     nr_rs,
