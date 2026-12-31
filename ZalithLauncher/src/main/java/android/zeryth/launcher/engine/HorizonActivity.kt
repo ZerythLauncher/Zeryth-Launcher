@@ -38,6 +38,7 @@ import android.zeryth.launcher.game.engine.StarlingBridge
 import android.zeryth.launcher.game.rustengine.EnginePacks
 import android.zeryth.launcher.game.rustengine.HorizonEngineLauncher
 import android.zeryth.launcher.game.rustengine.RustEngineLauncher
+import android.zeryth.launcher.ui.activities.MainActivity
 import android.zeryth.launcher.ui.activities.RustCatalogOverlayActivity
 import android.zeryth.launcher.ui.activities.startEditorActivity
 import io.github.juanluci.starling.ZerythControlsOverlay
@@ -106,6 +107,9 @@ class HorizonActivity : NativeActivity() {
     /** Zeryth H10b: the account username this game was launched with ("Steve" offline). */
     @Volatile
     private var accountName: String = "Steve"
+
+    /** Zeryth: bring the launcher back only once when Horizon finishes. */
+    private var returningToLauncher = false
 
     // --- Zeryth C3: JNI natives for EngineBridge (instance methods) ---------
 
@@ -284,6 +288,26 @@ class HorizonActivity : NativeActivity() {
             return
         }
         super.onBackPressed()
+    }
+
+    /**
+     * Zeryth: Quit Game (the title screen and native finish) and the hub's
+     * Force Kill both finish this activity. GameLaunchFlow finishes
+     * MainActivity right after launching, so bring the Zeryth Launcher back
+     * first (same as Starling's GameActivity.finish), then close Horizon.
+     */
+    override fun finish() {
+        if (!returningToLauncher) {
+            returningToLauncher = true
+            try {
+                val back = Intent(this, MainActivity::class.java)
+                back.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                startActivity(back)
+            } catch (t: Throwable) {
+                Log.w("ZerythControls", "finish: could not return to launcher", t)
+            }
+        }
+        super.finish()
     }
 
     override fun onDestroy() {
