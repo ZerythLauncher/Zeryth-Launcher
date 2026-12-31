@@ -290,24 +290,46 @@ class HorizonActivity : NativeActivity() {
         super.onBackPressed()
     }
 
+    /** Bring Zeryth Launcher forward once when Horizon is closing. */
+    private fun returnToLauncher() {
+        if (returningToLauncher) return
+        returningToLauncher = true
+        try {
+            val back = Intent(this, MainActivity::class.java)
+            back.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            startActivity(back)
+        } catch (t: Throwable) {
+            Log.w("ZerythControls", "finish: could not return to launcher", t)
+        }
+    }
+
     /**
-     * Zeryth: Quit Game (the title screen and native finish) and the hub's
-     * Force Kill both finish this activity. GameLaunchFlow finishes
-     * MainActivity right after launching, so bring the Zeryth Launcher back
-     * first (same as Starling's GameActivity.finish), then close Horizon.
+     * Zeryth: Quit Game (the title screen and native finish) finishes this
+     * activity. GameLaunchFlow finishes MainActivity right after launching,
+     * so bring the Zeryth Launcher back first (same as Starling's
+     * GameActivity.finish), then close Horizon.
      */
     override fun finish() {
-        if (!returningToLauncher) {
-            returningToLauncher = true
+        returnToLauncher()
+        super.finish()
+    }
+
+    /**
+     * Zeryth: the hub's Force Kill. Closing the NativeActivity alone leaves
+     * the Horizon engine/audio thread running in :horizon, so return to the
+     * launcher first and then kill this engine process (MainActivity lives in
+     * the app's main process, not :horizon).
+     */
+    fun forceKillToLauncher() {
+        runOnUiThread {
+            returnToLauncher()
+            if (!isFinishing) finish()
             try {
-                val back = Intent(this, MainActivity::class.java)
-                back.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                startActivity(back)
+                android.os.Process.killProcess(android.os.Process.myPid())
             } catch (t: Throwable) {
-                Log.w("ZerythControls", "finish: could not return to launcher", t)
+                Log.w("ZerythControls", "forceKillToLauncher: killProcess failed", t)
             }
         }
-        super.finish()
     }
 
     override fun onDestroy() {

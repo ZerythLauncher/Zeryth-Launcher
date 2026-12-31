@@ -358,7 +358,7 @@ class HorizonBridge(private val activity: HorizonActivity) : EngineBridge {
     override fun finishCurrentGame() {
         try {
             activity.runOnUiThread {
-                if (!activity.isFinishing) activity.finish()
+                activity.forceKillToLauncher()
             }
         } catch (t: Throwable) {
             failed("finishCurrentGame", t)
