@@ -70,6 +70,7 @@ private data class LibraryEntry(
     val file: File,
     val kind: LibraryKind,
     val label: String,
+    val subtitle: String = "",
     val modId: String? = null,
     val modEnabled: Boolean = false,
     val iconBytes: ByteArray? = null
@@ -267,6 +268,12 @@ fun RustContentLibraryScreen(
     }
 
     LaunchedEffect(isHorizon, libraryHome) {
+        val enriched = withContext(Dispatchers.IO) {
+            runCatching {
+                RustContentStore.enrichInstalledModMetadata(context, libraryHome, isHorizon)
+            }.getOrDefault(false)
+        }
+        if (enriched) reloadCounter++
         if (!isHorizon) return@LaunchedEffect
         val backend = RustContentStore.horizonModLabBackend()
         val build = RustContentStore.HORIZON_ENGINE_BUILD_ID
@@ -451,6 +458,17 @@ fun RustContentLibraryScreen(
                                     RustContentStore.horizonImportedMods(context)
                                 }.getOrDefault(emptyMap())
                             }
+                            val project = RustContentStore.cachedHorizonCatalogRegistry(context)
+                                ?.projects?.firstOrNull { it.id == imported.id }
+                            if (project != null) {
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        RustContentStore.cacheInstalledModMetadata(
+                                            libraryHome, project, imported.version
+                                        )
+                                    }
+                                }
+                            }
                             installedNotices = installedNotices +
                                 imported.name.ifBlank { imported.id }
                             reloadCounter++
@@ -495,14 +513,38 @@ fun RustContentLibraryScreen(
             }
             val list = mutableListOf<LibraryEntry>()
             mods.forEach { mod ->
-                list += LibraryEntry(mod.file, LibraryKind.MOD, mod.name, mod.id, mod.enabled, mod.iconBytes)
+                val meta = mod.metadata
+                val label = meta?.name?.takeIf { it.isNotBlank() } ?: mod.name
+                val summary = meta?.summary?.takeIf { it.isNotBlank() }
+                val detail = buildList {
+                    val version = meta?.version?.takeIf { it.isNotBlank() } ?: mod.version
+                    if (version.isNotBlank()) add("v$version")
+                    val authors = meta?.authors.orEmpty()
+                    if (authors.isNotEmpty()) add(authors.joinToString(", "))
+                    if (mod.id.isNotBlank()) add(mod.id)
+                    if (isHorizon && mod.nativeSource) add("native")
+                }.joinToString(" · ")
+                val subtitle = buildList {
+                    add(summary ?: mod.file.name)
+                    if (detail.isNotBlank()) add(detail)
+                }.joinToString("\n")
+                list += LibraryEntry(
+                    file = mod.file,
+                    kind = LibraryKind.MOD,
+                    label = label,
+                    subtitle = subtitle,
+                    modId = mod.id,
+                    modEnabled = mod.enabled,
+                    iconBytes = mod.iconBytes ?: meta?.iconBytes
+                )
             }
             list
         }
         val filtered = remember(entries, searchQuery, sortBySize) {
             val q = searchQuery.trim().lowercase()
             val base = entries.filter { e ->
-                q.isEmpty() || e.label.lowercase().contains(q) || e.file.name.lowercase().contains(q)
+                q.isEmpty() || e.label.lowercase().contains(q) ||
+                    e.subtitle.lowercase().contains(q) || e.file.name.lowercase().contains(q)
             }
             if (sortBySize) base.sortedByDescending { it.file.length() }
             else base.sortedBy { it.label.lowercase() }
@@ -645,7 +687,7 @@ fun RustContentLibraryScreen(
                                         .fillMaxWidth()
                                         .padding(vertical = 6.dp),
                                     title = entry.label,
-                                    subtitle = entry.file.name,
+                                    subtitle = entry.subtitle,
                                     iconBytes = entry.iconBytes,
                                     trailing = {
                                         if (entry.kind == LibraryKind.MOD && entry.modId != null) {
@@ -764,6 +806,9 @@ fun RustContentLibraryScreen(
                                             RustContentStore.deleteHorizonMod(libraryHome, modId, context)
                                         } else {
                                             target.file.delete()
+                                            if (modId != null) {
+                                                RustContentStore.deleteInstalledModMetadata(libraryHome, modId)
+                                            }
                                         }
                                     }.onFailure { submitFailure(it) }
                                 }

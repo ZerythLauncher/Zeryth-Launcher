@@ -668,6 +668,7 @@ fun RustModStoreContent(
                             library = library,
                             packages = packages
                         )
+                        RustContentStore.cacheInstalledModMetadata(engineHome, project, file.version)
                     } else {
                         val idx = registry ?: error("Registry not loaded")
                         if (RustContentStore.isRevoked(idx, file)) {
@@ -677,6 +678,7 @@ fun RustModStoreContent(
                         val dest = RustContentStore.destForKind(gameHome, project.kind, fileName)
                         RustContentStore.downloadVerified(file.url, file.size, file.sha256, dest)
                         RustContentStore.enableModFile(gameHome, dest, horizon = false)
+                        RustContentStore.cacheInstalledModMetadata(gameHome, project, file.version)
                     }
                 }
             }
@@ -732,6 +734,7 @@ fun RustModStoreContent(
                         }
                         RustContentStore.downloadVerified(file.url, file.size, file.sha256, dest)
                         RustContentStore.enableModFile(engineHome, dest, horizon = true)
+                        RustContentStore.cacheInstalledModMetadata(engineHome, project, file.version)
                         dest
                     }
                 }
@@ -754,6 +757,7 @@ fun RustModStoreContent(
                     val dest = RustContentStore.destForKind(gameHome, project.kind, fileName)
                     RustContentStore.downloadVerified(file.url, file.size, file.sha256, dest)
                     RustContentStore.enableModFile(gameHome, dest, horizon = false)
+                    RustContentStore.cacheInstalledModMetadata(gameHome, project, file.version)
                     dest
                 }
             }
@@ -1014,6 +1018,19 @@ fun RustModStoreContent(
                                         runCatching {
                                             RustContentStore.horizonImportedMods(context)
                                         }.getOrDefault(emptyMap())
+                                    }
+                                    val project = registryNow?.projects?.firstOrNull {
+                                        it.id == imported.id
+                                    } ?: RustContentStore.cachedHorizonCatalogRegistry(context)
+                                        ?.projects?.firstOrNull { it.id == imported.id }
+                                    if (project != null) {
+                                        withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                RustContentStore.cacheInstalledModMetadata(
+                                                    engineHome, project, imported.version
+                                                )
+                                            }
+                                        }
                                     }
                                     labInstalledNotices = labInstalledNotices +
                                         imported.name.ifBlank { imported.id }

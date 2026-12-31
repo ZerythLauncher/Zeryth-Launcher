@@ -61,6 +61,20 @@ object RustContentStore {
         val version: String,
         val nativeSource: Boolean,
         val enabled: Boolean,
+        val iconBytes: ByteArray? = null,
+        val metadata: InstalledModMetadata? = null
+    )
+
+    /** Catalog metadata cached with an installed mod for the Installed viewer. */
+    data class InstalledModMetadata(
+        val id: String,
+        val name: String,
+        val summary: String = "",
+        val description: String = "",
+        val version: String = "",
+        val authors: List<String> = emptyList(),
+        val license: String = "",
+        val source: String = "",
         val iconBytes: ByteArray? = null
     )
 
@@ -168,11 +182,158 @@ object RustContentStore {
                     val native = parsed.second
                     val isNative = nativeSources || native
                     val enabled = states[id] ?: isNative
-                    InstalledRustMod(file, id, name, version, isNative, enabled, readPackIconBytes(file))
+                    val metadata = loadInstalledModMetadata(gameHome, id)
+                    val iconBytes = readPackIconBytes(file) ?: metadata?.iconBytes
+                    InstalledRustMod(file, id, name, version, isNative, enabled, iconBytes, metadata)
                 } ?: emptyList()
         }
         return collect(File(gameHome, MODS_DIR), false) +
             collect(File(gameHome, NATIVE_MODS_DIR), true)
+    }
+
+    private const val MOD_META_DIR = ".zeryth-mod-meta"
+
+    private fun modMetaDir(gameHome: File): File = File(gameHome, MOD_META_DIR)
+
+    private fun modMetaJson(gameHome: File, id: String): File =
+        File(modMetaDir(gameHome), "$id.json")
+
+    private fun modMetaIcon(gameHome: File, id: String): File =
+        File(modMetaDir(gameHome), "$id.png")
+
+    private fun writeBytesAtomically(file: File, bytes: ByteArray) {
+        file.parentFile?.mkdirs()
+        val part = File(file.parentFile, "${file.name}.part")
+        part.writeBytes(bytes)
+        if (!part.renameTo(file)) {
+            part.copyTo(file, overwrite = true)
+            part.delete()
+        }
+    }
+
+    private fun isImageBytes(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        fun at(i: Int): Int = bytes[i].toInt() and 0xff
+        val png = at(0) == 0x89 && at(1) == 0x50 && at(2) == 0x4e && at(3) == 0x47
+        val jpeg = at(0) == 0xff && at(1) == 0xd8
+        val gif = at(0) == 0x47 && at(1) == 0x49 && at(2) == 0x46 && at(3) == 0x38
+        val webp = bytes.size >= 12 &&
+            at(0) == 0x52 && at(1) == 0x49 && at(2) == 0x46 && at(3) == 0x46 &&
+            at(8) == 0x57 && at(9) == 0x45 && at(10) == 0x42 && at(11) == 0x50
+        return png || jpeg || gif || webp
+    }
+
+    private fun fetchIconBytes(url: String): ByteArray? {
+        val bytes = if (url.startsWith("data:image/")) {
+            val comma = url.indexOf(',')
+            if (comma < 0) return null
+            val meta = url.substring(0, comma)
+            val payload = url.substring(comma + 1)
+            if (meta.contains(";base64", ignoreCase = true)) {
+                runCatching { android.util.Base64.decode(payload, android.util.Base64.DEFAULT) }.getOrNull()
+            } else {
+                runCatching { java.net.URLDecoder.decode(payload, "UTF-8").toByteArray() }.getOrNull()
+            }
+        } else if (url.startsWith("https://")) {
+            runCatching { fetchBytes(url, 512L * 1024) }.getOrNull()
+        } else {
+            null
+        }
+        return bytes?.takeIf { it.size in 1..512 * 1024 && isImageBytes(it) }
+    }
+
+    /** Caches the catalog project's display metadata and icon beside an installed mod. */
+    fun cacheInstalledModMetadata(
+        gameHome: File,
+        project: RegistryProject,
+        version: String = ""
+    ) {
+        if (!isSafeRelativePath(project.id)) return
+        val iconBytes = project.icon?.takeIf { it.isNotBlank() }?.let { fetchIconBytes(it) }
+        val json = JSONObject()
+            .put("id", project.id)
+            .put("name", project.name)
+            .put("summary", project.summary)
+            .put("description", project.description)
+            .put("version", version.ifBlank { project.latest?.version ?: "" })
+            .put("authors", JSONArray(project.authors))
+            .put("license", project.license)
+            .put("source", project.source)
+        runCatching {
+            writeBytesAtomically(
+                modMetaJson(gameHome, project.id),
+                json.toString().toByteArray()
+            )
+        }
+        if (iconBytes != null) {
+            runCatching { writeBytesAtomically(modMetaIcon(gameHome, project.id), iconBytes) }
+            // Also make the icon visible to the engine's own Mods screen for
+            // native packages unpacked as directories.
+            val nativeDir = File(File(gameHome, HORIZON_NATIVE_MODS_DIR), project.id)
+            if (nativeDir.isDirectory) {
+                runCatching { writeBytesAtomically(File(nativeDir, "icon.png"), iconBytes) }
+            }
+        }
+    }
+
+    fun loadInstalledModMetadata(gameHome: File, id: String): InstalledModMetadata? {
+        if (!isSafeRelativePath(id)) return null
+        val jsonFile = modMetaJson(gameHome, id)
+        if (!jsonFile.isFile) return null
+        val row = runCatching { JSONObject(jsonFile.readText()) }.getOrNull() ?: return null
+        val authors = mutableListOf<String>()
+        row.optJSONArray("authors")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val author = arr.optString(i)
+                if (author.isNotBlank()) authors += author
+            }
+        }
+        val iconFile = modMetaIcon(gameHome, id)
+        val iconBytes = iconFile.takeIf { it.isFile && it.length() in 1..512 * 1024 }
+            ?.let { runCatching { it.readBytes() }.getOrNull() }
+        return InstalledModMetadata(
+            id = row.optString("id").ifBlank { id },
+            name = row.optString("name").ifBlank { id },
+            summary = row.optString("summary"),
+            description = row.optString("description"),
+            version = row.optString("version"),
+            authors = authors,
+            license = row.optString("license"),
+            source = row.optString("source"),
+            iconBytes = iconBytes
+        )
+    }
+
+    fun deleteInstalledModMetadata(gameHome: File, id: String) {
+        if (!isSafeRelativePath(id)) return
+        runCatching { modMetaJson(gameHome, id).takeIf { it.isFile }?.delete() }
+        runCatching { modMetaIcon(gameHome, id).takeIf { it.isFile }?.delete() }
+    }
+
+    /** Last cached Sunrise registry index (no network), for enriching installed mod metadata. */
+    fun cachedRegistryIndex(context: Context): RegistryIndex? = runCatching {
+        val cache = File(File(context.filesDir, "mod-browser"), "sunrise-index.json")
+        if (cache.isFile) parseRegistryIndex(cache.readBytes()) else null
+    }.getOrNull()
+
+    /**
+     * Caches catalog metadata/icons for installed mods that lack it (existing
+     * installs from before metadata caching, or files imported by hand). Returns
+     * true when anything was written so the caller can refresh its list.
+     */
+    fun enrichInstalledModMetadata(context: Context, gameHome: File, horizon: Boolean): Boolean {
+        val installed = if (horizon) listInstalledHorizonMods(gameHome) else listInstalledMods(gameHome)
+        val missing = installed.filter { loadInstalledModMetadata(gameHome, it.id) == null }
+        if (missing.isEmpty()) return false
+        val registry = if (horizon) cachedHorizonCatalogRegistry(context) else cachedRegistryIndex(context)
+            ?: return false
+        var changed = false
+        for (mod in missing) {
+            val project = registry.projects.firstOrNull { it.id == mod.id } ?: continue
+            cacheInstalledModMetadata(gameHome, project, mod.version)
+            changed = true
+        }
+        return changed
     }
 
     // ------------------------------------------------------------- options.txt
@@ -2520,6 +2681,7 @@ object RustContentStore {
                 ?.forEach { file ->
                     val parsed = parseModManifest(file)
                     val (id, name, version) = parsed.first
+                    val metadata = loadInstalledModMetadata(gameHome, id)
                     content += InstalledRustMod(
                         file = file,
                         id = id,
@@ -2527,7 +2689,8 @@ object RustContentStore {
                         version = version,
                         nativeSource = false,
                         enabled = states[id] == true,
-                        iconBytes = readPackIconBytes(file)
+                        iconBytes = readPackIconBytes(file) ?: metadata?.iconBytes,
+                        metadata = metadata
                     )
                 }
         }
@@ -2544,9 +2707,10 @@ object RustContentStore {
                     val id = horizonTomlField(text, "id")?.takeIf { it.isNotBlank() } ?: dir.name
                     val name = horizonTomlField(text, "name")?.takeIf { it.isNotBlank() } ?: id
                     val version = horizonTomlField(text, "version") ?: ""
+                    val metadata = loadInstalledModMetadata(gameHome, id)
                     val icon = File(dir, "icon.png").takeIf { it.isFile }?.let { file ->
                         runCatching { file.readBytes() }.getOrNull()?.takeIf { it.size in 1..512 * 1024 }
-                    }
+                    } ?: metadata?.iconBytes
                     native += InstalledRustMod(
                         file = dir,
                         id = id,
@@ -2554,7 +2718,8 @@ object RustContentStore {
                         version = version,
                         nativeSource = true,
                         enabled = states[id] != false,
-                        iconBytes = icon
+                        iconBytes = icon,
+                        metadata = metadata
                     )
                 }
         }
@@ -2577,9 +2742,10 @@ object RustContentStore {
                         .getOrNull(2)?.takeIf { it.isNotBlank() } ?: ""
                     val libFile = row.optString("file")
                     val dir = File(nativeDir, id)
+                    val metadata = loadInstalledModMetadata(gameHome, id)
                     val icon = File(dir, "icon.png").takeIf { it.isFile }?.let { file ->
                         runCatching { file.readBytes() }.getOrNull()?.takeIf { it.size in 1..512 * 1024 }
-                    }
+                    } ?: metadata?.iconBytes
                     native += InstalledRustMod(
                         file = dir,
                         id = id,
@@ -2587,7 +2753,8 @@ object RustContentStore {
                         version = version,
                         nativeSource = true,
                         enabled = states[id] != false,
-                        iconBytes = icon
+                        iconBytes = icon,
+                        metadata = metadata
                     )
                 }
             }
@@ -2677,6 +2844,7 @@ object RustContentStore {
                 .filter { it.trim() != "mod.$id:true" && it.trim() != "mod.$id:false" }
             listFile.writeText(if (kept.isEmpty()) "" else kept.joinToString("\n") + "\n")
         }
+        deleteInstalledModMetadata(gameHome, id)
         if (context != null) {
             runCatching {
                 for (imported in horizonImportedMods(context).values.filter { it.id == id }) {
