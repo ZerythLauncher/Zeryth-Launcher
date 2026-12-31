@@ -71,12 +71,12 @@ jobs:
           fi
           patchelf --version
 
-      - name: Checkout Horizon engine source (pinned f9633b47, horizon-rust/horizon)
+      - name: Checkout Horizon engine source (pinned fbf1ec3, horizon-rust/horizon)
         if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: horizon-rust/horizon
-          ref: f9633b47a8d4066fca9b6a19e5ae49fc0c54a391
+          ref: fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6
           path: horizon-src
           persist-credentials: false
 
@@ -131,9 +131,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: horizon-src/target
-          key: horizon-f9633b47-arm64-${{ hashFiles('.github/workflows/build.yml', '.github/scripts/patch_horizon_android.py', '.github/scripts/horizon_android_sdk.py') }}
+          key: horizon-fbf1ec3-arm64-${{ hashFiles('.github/workflows/build.yml', '.github/scripts/patch_horizon_android.py', '.github/scripts/horizon_android_sdk.py') }}
           restore-keys: |
-            horizon-f9633b47-arm64-
+            horizon-fbf1ec3-arm64-
 
       - name: Make room for the Horizon build
         if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
@@ -173,8 +173,8 @@ jobs:
       - name: Stage Horizon (replacement slots, internals, build data)
         if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         env:
-          HORIZON_GAME_BUILD_ID: f9633b47a8d4066fca9b6a19e5ae49fc0c54a391
-        run: python3 .github/scripts/horizon_android_sdk.py stage horizon-src f9633b47a8d4066fca9b6a19e5ae49fc0c54a391
+          HORIZON_GAME_BUILD_ID: fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6
+        run: python3 .github/scripts/horizon_android_sdk.py stage horizon-src fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6
 
       - name: Prepare staged Horizon for the multi-library Android build
         if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
@@ -183,7 +183,7 @@ jobs:
       - name: Build libhorizon.so and its libraries for arm64-v8a (fast)
         if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         env:
-          HORIZON_GAME_BUILD_ID: f9633b47a8d4066fca9b6a19e5ae49fc0c54a391
+          HORIZON_GAME_BUILD_ID: fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6
           HORIZON_SDK_VERBOSE: "1"
         run: |
           set -euo pipefail
@@ -394,8 +394,8 @@ jobs:
           set -euo pipefail
           NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           mkdir -p dist
-          python3 .github/scripts/engine_pack.py pack --kind horizon --abi arm64-v8a --src horizon-build/arm64-v8a --output dist/horizon-arm64-v8a.zip --readelf "$NDK_BIN/llvm-readelf" --patchelf patchelf --build f9633b47a8d4066fca9b6a19e5ae49fc0c54a391 --source-offer "https://github.com/horizon-rust/horizon/tree/f9633b47a8d4066fca9b6a19e5ae49fc0c54a391" --license LGPL-3.0-or-later
-          python3 .github/scripts/engine_pack.py resources --version 26.4.1 --src horizon-prepared/26.4.1 --output dist/horizon-resources-26.4.1.zip --build f9633b47a8d4066fca9b6a19e5ae49fc0c54a391 --source-offer "https://github.com/horizon-rust/horizon/tree/f9633b47a8d4066fca9b6a19e5ae49fc0c54a391" --license LGPL-3.0-or-later
+          python3 .github/scripts/engine_pack.py pack --kind horizon --abi arm64-v8a --src horizon-build/arm64-v8a --output dist/horizon-arm64-v8a.zip --readelf "$NDK_BIN/llvm-readelf" --patchelf patchelf --build fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6 --source-offer "https://github.com/horizon-rust/horizon/tree/fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6" --license LGPL-3.0-or-later
+          python3 .github/scripts/engine_pack.py resources --version 26.4.1 --src horizon-prepared/26.4.1 --output dist/horizon-resources-26.4.1.zip --build fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6 --source-offer "https://github.com/horizon-rust/horizon/tree/fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6" --license LGPL-3.0-or-later
           ls -lh dist
 
       - name: Upload Horizon engine pack and resources

@@ -1125,14 +1125,14 @@ entry_rs = CLIENT / "src" / "entry.rs"
 replace_once(
     entry_rs,
     "        let mut command = std::process::Command::new(std::env::current_exe()?);\n"
-    "        command.args(std::env::args_os().skip(1));\n",
+    "        command.args(args()); // ios: the host's command line\n",
     "        let mut command = std::process::Command::new(std::env::current_exe()?);\n"
     "        // Zeryth Android spike: NativeActivity has no useful argv; tokens\n"
     "        // come from horizon-args.txt via android_main::stored_args().\n"
     "        #[cfg(target_os = \"android\")]\n"
     "        command.args(crate::android_main::stored_args());\n"
     "        #[cfg(not(target_os = \"android\"))]\n"
-    "        command.args(std::env::args_os().skip(1));\n",
+    "        command.args(args()); // ios: the host's command line\n",
     "crate::android_main::stored_args()",
 )
 
@@ -1433,10 +1433,10 @@ ls_rs = CLIENT / "src" / "game" / "runtime" / "loading_screen.rs"
 replace_once(
     ls_rs,
     "pub(super) fn run_event_loop(mut game: Game<'_>) -> Result<()> {\n"
-    "    if game.options.headless {\n",
+    "    if game.options.windowless() {\n",
     "pub(super) fn run_event_loop(mut game: Game<'_>) -> Result<()> {\n"
     '    crate::android_main::bootlog("loading_screen::run_event_loop entered");\n'
-    "    if game.options.headless {\n",
+    "    if game.options.windowless() {\n",
     "loading_screen::run_event_loop entered",
 )
 
@@ -2192,7 +2192,7 @@ wh_rs = CLIENT / "src" / "game" / "runtime" / "window_handler.rs"
 replace_once(
     wh_rs,
     "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
-    "        let key = if self.window.as_ref().is_some_and(|w| w.id() == id)\n",
+    "        // ios: fingers drive the touch controls (game/interface/touch_input.rs).\n",
     "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
     "        if matches!(event, WindowEvent::Touch(_)) {\n"
     "            // Zeryth C1: in play the in-engine MCPE touch controls (when\n"
@@ -2201,14 +2201,20 @@ replace_once(
     "            // -> handle_window_event_inner); menus, loading, prompts and\n"
     "            // the ZL2/ZL1 overlay keep the H7 mouse synthesis.\n"
     "            self.zeryth_overlay_refresh();\n"
-    "            if !self.mcpe_touch_active() {\n"
-    "                for synthetic in crate::android_main::touch_events(&event) {\n"
-    "                    self.window_event(event_loop, id, synthetic);\n"
-    "                }\n"
+    "            if self.mcpe_touch_active() {\n"
+    "                // Zeryth C1: route in-play MCPE touches to our touch_controls\n"
+    "                // path (with tap schemes) instead of upstream play_touch.\n"
+    "                self.handle_window_event(\n"
+    "                    event_loop, id, event, input_trace::InputOrigin::User,\n"
+    "                );\n"
     "                return;\n"
     "            }\n"
+    "            for synthetic in crate::android_main::touch_events(&event) {\n"
+    "                self.window_event(event_loop, id, synthetic);\n"
+    "            }\n"
+    "            return;\n"
     "        }\n"
-    "        let key = if self.window.as_ref().is_some_and(|w| w.id() == id)\n",
+    "        // ios: fingers drive the touch controls (game/interface/touch_input.rs).\n",
     "crate::android_main::touch_events",
 )
 
@@ -2436,14 +2442,17 @@ replace_once(
 hud_rs = CLIENT / "src" / "game" / "interface" / "hud.rs"
 replace_once(
     hud_rs,
-    "        self.draw_pad_over_hud(batch);\n    }\n",
+    "        self.draw_pad_over_hud(batch);\n"
+    "        #[cfg(target_os = \"android\")]\n"
+    "        self.draw_touch_controls(size, batch);\n",
     "        self.draw_pad_over_hud(batch);\n"
     "        // Zeryth C1: in-world MCPE touch controls over the world HUD.\n"
     "        if self.mcpe_touch_active() && !self.ui.hide_gui {\n"
     "            crate::android_main::mcpe_log_draw();\n"
     "            self.touch_controls.draw(batch, &self.gui.atlas);\n"
     "        }\n"
-    "    }\n",
+    "        #[cfg(target_os = \"android\")]\n"
+    "        self.draw_touch_controls(size, batch);\n",
     "crate::android_main::mcpe_log_draw();",
 )
 
@@ -2546,11 +2555,11 @@ replace_once(
 # 10j. poll_pads: poll_state + merge into the pad state; release off play.
 replace_once(
     pad_rs,
-    "        let mut state = hardware.merge(&self.pad.injected);\n"
+    "        let mut state = hardware.merge(&self.pad.injected).merge(&touch_state);\n"
     "        for button in std::mem::take(&mut self.pad.taps) {\n"
     "            self.pad.injected.set(button, false);\n"
     "        }\n",
-    r"""        let mut state = hardware.merge(&self.pad.injected);
+    r"""        let mut state = hardware.merge(&self.pad.injected).merge(&touch_state);
         for button in std::mem::take(&mut self.pad.taps) {
             self.pad.injected.set(button, false);
         }
@@ -2617,7 +2626,9 @@ replace_once(
     "        self.pad.state = state;\n"
     "        self.pad_radial_frame();\n"
     "        self.pad_drop_frame();\n"
-    "        self.pad_output_frame();\n",
+    "        if self.options.agent_session.is_none() {\n"
+    "            self.pad_output_frame();\n"
+    "        }\n",
     r"""        self.pad.state = state;
         // Zeryth C1/C2/H15: touch tokens (custom buttons, offhand swap), a
         // short world tap and the icon buttons go through the physical-input
@@ -2635,7 +2646,9 @@ replace_once(
         self.mcpe_dispatch_button_requests(touch_requests);
         self.pad_radial_frame();
         self.pad_drop_frame();
-        self.pad_output_frame();
+        if self.options.agent_session.is_none() {
+            self.pad_output_frame();
+        }
 """,
     "self.mcpe_dispatch_button_requests(touch_requests);",
 )
@@ -3697,16 +3710,14 @@ replace_once(
 replace_once(
     pad_rs,
     r"""    pub(super) fn poll_pads(&mut self, event_loop: &dyn EventLoopCtl) {
-        self.pad.virtual_input = self.pad.injected != PadState::default();
 """,
     r"""    pub(super) fn poll_pads(&mut self, event_loop: &dyn EventLoopCtl) {
         // Zeryth C3: consume the launcher overlay's JNI queues first (touch
         // reload, tokens, synthetic touches, look drags) so this iteration's
         // pad poll sees their state.
         self.zeryth_drain(event_loop);
-        self.pad.virtual_input = self.pad.injected != PadState::default();
 """,
-    "        self.zeryth_drain(event_loop);\n        self.pad.virtual_input",
+    "Zeryth C3: consume the launcher overlay's JNI queues first",
 )
 replace_once(
     pad_rs,
@@ -5420,8 +5431,8 @@ else:
 touch_rs = CRATES / "horizon-client-render" / "src" / "touch.rs"
 replace_once(
     touch_rs,
-    "pub mod aim;\nmod custom;\nmod draw;\npub mod layout;\n",
-    "pub mod aim;\nmod custom;\nmod draw;\nmod editor;\npub mod layout;\n",
+    "pub mod aim;\nmod custom;\nmod draw;\npub mod holds;\npub mod layout;\n",
+    "pub mod aim;\nmod custom;\nmod draw;\nmod editor;\npub mod holds;\npub mod layout;\n",
     "mod editor;",
 )
 replace_once(
@@ -5638,16 +5649,18 @@ replace_once(
 # 14e. window_handler.rs: H7 menu synthesis must not swallow editor touches.
 replace_once(
     wh_rs,
-    "            self.zeryth_overlay_refresh();\n"
-    "            if !self.mcpe_touch_active() {\n"
-    "                for synthetic in crate::android_main::touch_events(&event) {\n",
-    "            self.zeryth_overlay_refresh();\n"
-    "            // Zeryth C5: the layout editor owns every touch while open (it\n"
+    "            if self.mcpe_touch_active() {\n"
+    "                // Zeryth C1: route in-play MCPE touches to our touch_controls\n"
+    "                // path (with tap schemes) instead of upstream play_touch.\n"
+    "                self.handle_window_event(\n",
+    "            // Zeryth C5: the layout editor owns every touch while open too (it\n"
     "            // may be opened from the pause menu, where mcpe_touch_active()\n"
-    "            // is false), so H7 synthesis must not take them first.\n"
-    "            if !self.mcpe_touch_active() && !self.touch_controls.editor_active() {\n"
-    "                for synthetic in crate::android_main::touch_events(&event) {\n",
-    "if !self.mcpe_touch_active() && !self.touch_controls.editor_active() {",
+    "            // is false).\n"
+    "            if self.mcpe_touch_active() || self.touch_controls.editor_active() {\n"
+    "                // Zeryth C1: route in-play MCPE touches to our touch_controls\n"
+    "                // path (with tap schemes) instead of upstream play_touch.\n"
+    "                self.handle_window_event(\n",
+    "// Zeryth C5: the layout editor owns every touch while open too",
 )
 
 # 14f. pad/mod.rs: editor entry helper, notice drain, hub flag consumption,
@@ -6037,19 +6050,24 @@ replace_once(
 )
 replace_once(
     pad_rs,
-    "        if !self.settings.controller.enabled || self.input_source.is_some() {\n"
+    "        if self.input_source.is_some()\n"
+    "            || (!self.settings.controller.enabled && !self.touch_play_active())\n"
+    "        {\n"
+    "            let _ = self.touch_poll_state();\n"
     "            self.pad_output_off();\n",
     "        // Zeryth H9: the in-engine MCPE touch state rides this same pad merge,\n"
     "        // so the hardware-off return must not skip it while touch controls\n"
     "        // (or the overlay's playing state / the editor) are active.\n"
-    "        let hardware_off = !self.settings.controller.enabled || self.input_source.is_some();\n"
+    "        let hardware_off = self.input_source.is_some()\n"
+    "            || (!self.settings.controller.enabled && !self.touch_play_active());\n"
     "        if hardware_off\n"
     "            && !self.mcpe_touch_active()\n"
     "            && !self.zeryth_marker_playing()\n"
     "            && !self.touch_controls.editor_active()\n"
     "        {\n"
+    "            let _ = self.touch_poll_state();\n"
     "            self.pad_output_off();\n",
-    "let hardware_off = !self.settings.controller.enabled || self.input_source.is_some();",
+    "let hardware_off = self.input_source.is_some()",
 )
 # Zeryth C1 touch-clear fix: the hardware-off early return skips the normal touch branch's
 # `clear()` when out of play. On MCPE controls the Pause button is
@@ -6060,6 +6078,7 @@ replace_once(
 replace_once(
     pad_rs,
     "        {\n"
+    "            let _ = self.touch_poll_state();\n"
     "            self.pad_output_off();\n"
     "            self.pad_cancel_inputs(event_loop);\n"
     "            // The radial menu closed with the pad: its overlay fades out, as for a cancel.\n",
@@ -6072,6 +6091,7 @@ replace_once(
     "            self.touch_controls.clear();\n"
     "            self.zeryth_touch_holding = false;\n"
     "            let touch_keys = self.touch_controls.key_events();\n"
+    "            let _ = self.touch_poll_state();\n"
     "            self.pad_output_off();\n"
     "            self.pad_cancel_inputs(event_loop);\n"
     "            self.mcpe_dispatch_touch_tokens(touch_keys);\n"
@@ -6080,44 +6100,22 @@ replace_once(
 )
 replace_once(
     pad_rs,
-    "        let hardware = match self.pad.feed {\n"
-    "            // A scripted run leaves the person's pad at rest and unread, as the window drops\n"
-    "            // their keys and mouse: a read makes a newly touched pad the active one, which lets\n"
-    "            // go of the run's A held in a menu. A held button lets go as the run starts and is\n"
-    "            // held again after it.\n"
-    "            _ if self.scripted_run() => None,\n"
-    "            Some(state) => Some(state),\n"
-    "            None => Some(self.pad.read()),\n"
-    "        };\n",
-    "        let hardware = if hardware_off {\n"
-    "            None\n"
-    "        } else {\n"
-    "            match self.pad.feed {\n"
-    "                // A scripted run leaves the person's pad at rest and unread, as the window drops\n"
-    "                // their keys and mouse: a read makes a newly touched pad the active one, which lets\n"
-    "                // go of the run's A held in a menu. A held button lets go as the run starts and is\n"
-    "                // held again after it.\n"
-    "                _ if self.scripted_run() => None,\n"
-    "                Some(state) => Some(state),\n"
-    "                None => Some(self.pad.read()),\n"
-    "            }\n"
-    "        };\n",
-    "let hardware = if hardware_off {",
+    "            _ if self.options.agent_session.is_some() || self.scripted_run() => None,\n",
+    "            _ if hardware_off || self.options.agent_session.is_some() || self.scripted_run() => None,\n",
+    "_ if hardware_off || self.options.agent_session.is_some()",
 )
 replace_once(
     pad_rs,
-    "        let settings = &self.settings.controller;\n"
-    "        if !settings.enabled\n"
-    "            || self.pad_in_menu()\n"
-    "            || !self.pad_focused()\n"
-    "            || (self.pad_radial_captures() && self.pad_radial_selects(0))\n",
-    "        let settings = &self.settings.controller;\n"
+    "        if !self.settings.controller.enabled && !self.touch_play_active() {\n"
+    "            return None;\n",
     "        // Zeryth H9: the touch stick drives the player even with controllers off.\n"
-    "        if (!settings.enabled && !self.mcpe_touch_active() && !self.zeryth_marker_playing())\n"
-    "            || self.pad_in_menu()\n"
-    "            || !self.pad_focused()\n"
-    "            || (self.pad_radial_captures() && self.pad_radial_selects(0))\n",
-    "(!settings.enabled && !self.mcpe_touch_active() && !self.zeryth_marker_playing())\n            || self.pad_in_menu()\n            || !self.pad_focused()",
+    "        if !self.settings.controller.enabled\n"
+    "            && !self.touch_play_active()\n"
+    "            && !self.mcpe_touch_active()\n"
+    "            && !self.zeryth_marker_playing()\n"
+    "        {\n"
+    "            return None;\n",
+    "the touch stick drives the player even with controllers off.\n        if !self.settings.controller.enabled",
 )
 replace_once(
     pad_rs,
@@ -6535,10 +6533,10 @@ replace_once(
 draw_rs = CRATES / "horizon-client-render" / "src" / "touch" / "draw.rs"
 replace_once(
     draw_rs,
-    "            Control::Inventory => return \"...\".to_owned(),\n",
-    "            Control::Inventory => return \"...\".to_owned(),\n"
-    "            // Zeryth H10a: the drawer toggle (Starling's \"...\" More button).\n"
-    "            Control::More => return \"...\".to_owned(),\n",
+    "        Control::Inventory => return \"...\".to_owned(),\n",
+    "        Control::Inventory => return \"...\".to_owned(),\n"
+    "        // Zeryth H10a: the drawer toggle (Starling's \"...\" More button).\n"
+    "        Control::More => return \"...\".to_owned(),\n",
     "Control::More => return \"...\".to_owned(),",
 )
 replace_once(
@@ -7408,25 +7406,31 @@ replace_once(
 # 19g. Back button tap in the two Touch handlers before H7 synthesis.
 replace_once(
     wh_rs,
-    "            if !self.mcpe_touch_active() && !self.touch_controls.editor_active() {\n"
-    "                for synthetic in crate::android_main::touch_events(&event) {\n"
-    "                    self.window_event(event_loop, id, synthetic);\n"
-    "                }\n"
+    "            if self.mcpe_touch_active() || self.touch_controls.editor_active() {\n"
+    "                // Zeryth C1: route in-play MCPE touches to our touch_controls\n"
+    "                // path (with tap schemes) instead of upstream play_touch.\n"
+    "                self.handle_window_event(\n"
+    "                    event_loop, id, event, input_trace::InputOrigin::User,\n"
+    "                );\n"
     "                return;\n"
-    "            }\n",
-    "            if !self.mcpe_touch_active() && !self.touch_controls.editor_active() {\n"
-    "                // Zeryth H13: the screen Back button (top-right) consumes its\n"
-    "                // tap as Escape before the H7 synthesis turns it into a click.\n"
-    "                if let WindowEvent::Touch(touch) = &event\n"
-    "                    && self.android_back_button_touch(event_loop, touch)\n"
-    "                {\n"
-    "                    return;\n"
-    "                }\n"
-    "                for synthetic in crate::android_main::touch_events(&event) {\n"
-    "                    self.window_event(event_loop, id, synthetic);\n"
-    "                }\n"
+    "            }\n"
+    "            for synthetic in crate::android_main::touch_events(&event) {\n",
+    "            if self.mcpe_touch_active() || self.touch_controls.editor_active() {\n"
+    "                // Zeryth C1: route in-play MCPE touches to our touch_controls\n"
+    "                // path (with tap schemes) instead of upstream play_touch.\n"
+    "                self.handle_window_event(\n"
+    "                    event_loop, id, event, input_trace::InputOrigin::User,\n"
+    "                );\n"
     "                return;\n"
-    "            }\n",
+    "            }\n"
+    "            // Zeryth H13: the screen Back button (top-right) consumes its\n"
+    "            // tap as Escape before the H7 synthesis turns it into a click.\n"
+    "            if let WindowEvent::Touch(touch) = &event\n"
+    "                && self.android_back_button_touch(event_loop, touch)\n"
+    "            {\n"
+    "                return;\n"
+    "            }\n"
+    "            for synthetic in crate::android_main::touch_events(&event) {\n",
     "Zeryth H13: the screen Back button (top-right) consumes its",
 )
 replace_once(
@@ -10409,7 +10413,7 @@ replace_once(
 )
 
 # --- 28b. Zeryth H26: guest-sized thread stacks on Android -------------------
-# Android is not target_os = "linux", so horizon-guest-stack's inspect_current
+# Android is not target_os = "linux", so horizon-guest-stack's inspect()
 # takes the unsupported-platform arm and refuses every wasm install/call with
 # GuestStackUnavailable. Bionic's pthread_getattr_np/pthread_attr_getstacksize
 # expose the real stack size of a pthread, so add the Android arm and include
@@ -10419,29 +10423,53 @@ replace_once(
 guest_stack_rs = CRATES / "horizon-guest-stack" / "src" / "lib.rs"
 replace_once(
     guest_stack_rs,
-    "#[cfg(any(target_os = \"linux\", target_vendor = \"apple\", windows))]\n"
-    "fn refuse(why: String) -> Result<(), &'static str> {\n",
-    "#[cfg(any(target_os = \"linux\", target_os = \"android\", target_vendor = \"apple\", windows))]\n"
+    "#[cfg(any(\n"
+    "    target_os = \"linux\",\n"
+    "    target_os = \"freebsd\",\n"
+    "    target_vendor = \"apple\",\n"
+    "    windows\n"
+    "))]\n"
+    "fn refuse(why: String) -> Measured {\n",
+    "#[cfg(any(\n"
+    "    target_os = \"linux\",\n"
+    "    target_os = \"android\",\n"
+    "    target_os = \"freebsd\",\n"
+    "    target_vendor = \"apple\",\n"
+    "    windows\n"
+    "))]\n"
     "// zeryth-guest-stack:refuse\n"
-    "fn refuse(why: String) -> Result<(), &'static str> {\n",
+    "fn refuse(why: String) -> Measured {\n",
     "zeryth-guest-stack:refuse",
 )
 replace_once(
     guest_stack_rs,
+    "/// A refusal where nothing could be measured: the reason, and the requirement.\n"
     "#[cfg(target_os = \"linux\")]\n"
-    "fn unmeasured(why: &str) -> Result<(), &'static str> {\n",
+    "fn unmeasured(why: &str) -> Measured {\n",
+    "/// A refusal where nothing could be measured: the reason, and the requirement.\n"
     "#[cfg(any(target_os = \"linux\", target_os = \"android\"))]\n"
     "// zeryth-guest-stack:unmeasured\n"
-    "fn unmeasured(why: &str) -> Result<(), &'static str> {\n",
+    "fn unmeasured(why: &str) -> Measured {\n",
     "zeryth-guest-stack:unmeasured",
 )
 replace_once(
     guest_stack_rs,
-    "#[cfg(any(target_os = \"linux\", target_vendor = \"apple\", windows))]\n"
-    "fn too_small(size: usize, measured_by: &str) -> Result<(), &'static str> {\n",
-    "#[cfg(any(target_os = \"linux\", target_os = \"android\", target_vendor = \"apple\", windows))]\n"
+    "#[cfg(any(\n"
+    "    target_os = \"linux\",\n"
+    "    target_os = \"freebsd\",\n"
+    "    target_vendor = \"apple\",\n"
+    "    windows\n"
+    "))]\n"
+    "fn too_small(size: usize, measured_by: &str) -> Measured {\n",
+    "#[cfg(any(\n"
+    "    target_os = \"linux\",\n"
+    "    target_os = \"android\",\n"
+    "    target_os = \"freebsd\",\n"
+    "    target_vendor = \"apple\",\n"
+    "    windows\n"
+    "))]\n"
     "// zeryth-guest-stack:too-small\n"
-    "fn too_small(size: usize, measured_by: &str) -> Result<(), &'static str> {\n",
+    "fn too_small(size: usize, measured_by: &str) -> Measured {\n",
     "zeryth-guest-stack:too-small",
 )
 replace_once(
@@ -10482,15 +10510,43 @@ replace_once(
 )
 replace_once(
     guest_stack_rs,
-    "    #[cfg(not(any(target_os = \"linux\", target_vendor = \"apple\", windows)))]\n"
-    "    return Err(\"GuestStackUnavailable: stack inspection is unsupported on this platform\");\n"
-    "    #[cfg(any(target_os = \"linux\", target_vendor = \"apple\", windows))]\n"
-    "    Ok(())\n",
+    "    #[cfg(not(any(\n"
+    "        target_os = \"linux\",\n"
+    "        target_os = \"freebsd\",\n"
+    "        target_vendor = \"apple\",\n"
+    "        windows\n"
+    "    )))]\n"
+    "    return Err((\n"
+    "        usize::MAX,\n"
+    "        \"GuestStackUnavailable: stack inspection is unsupported on this platform\",\n"
+    "    ));\n"
+    "    #[cfg(any(\n"
+    "        target_os = \"linux\",\n"
+    "        target_os = \"freebsd\",\n"
+    "        target_vendor = \"apple\",\n"
+    "        windows\n"
+    "    ))]\n"
+    "    Ok(enough_from)\n",
     "    // zeryth-guest-stack:android-platform\n"
-    "    #[cfg(not(any(target_os = \"linux\", target_os = \"android\", target_vendor = \"apple\", windows)))]\n"
-    "    return Err(\"GuestStackUnavailable: stack inspection is unsupported on this platform\");\n"
-    "    #[cfg(any(target_os = \"linux\", target_os = \"android\", target_vendor = \"apple\", windows))]\n"
-    "    Ok(())\n",
+    "    #[cfg(not(any(\n"
+    "        target_os = \"linux\",\n"
+    "        target_os = \"android\",\n"
+    "        target_os = \"freebsd\",\n"
+    "        target_vendor = \"apple\",\n"
+    "        windows\n"
+    "    )))]\n"
+    "    return Err((\n"
+    "        usize::MAX,\n"
+    "        \"GuestStackUnavailable: stack inspection is unsupported on this platform\",\n"
+    "    ));\n"
+    "    #[cfg(any(\n"
+    "        target_os = \"linux\",\n"
+    "        target_os = \"android\",\n"
+    "        target_os = \"freebsd\",\n"
+    "        target_vendor = \"apple\",\n"
+    "        windows\n"
+    "    ))]\n"
+    "    Ok(enough_from)\n",
     "zeryth-guest-stack:android-platform",
 )
 
@@ -10706,7 +10762,7 @@ replace_once(
     "        } else {\n"
     "            Cursor::Arrow\n"
     "        };\n"
-    "        if effective == self.cursor_icon || !self.keyboard_mouse {\n",
+    "        if !self.keyboard_mouse || effective == self.cursor_icon {\n",
     "        let effective = if self.settings.allow_cursor_changes && !self.key_focus_driving() {\n"
     "            wanted\n"
     "        } else {\n"
@@ -10724,7 +10780,7 @@ replace_once(
     "            Cursor::ResizeAll => 6,\n"
     "            Cursor::NotAllowed => 7,\n"
     "        });\n"
-    "        if effective == self.cursor_icon || !self.keyboard_mouse {\n",
+    "        if !self.keyboard_mouse || effective == self.cursor_icon {\n",
     "zeryth_set_cursor_shape(match effective",
 )
 
