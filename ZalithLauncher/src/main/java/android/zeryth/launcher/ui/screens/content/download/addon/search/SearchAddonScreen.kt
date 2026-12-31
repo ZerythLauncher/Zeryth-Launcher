@@ -427,7 +427,7 @@ fun SearchAddonScreen(
                         viewModel.searchFilter.copy(categories = categories)
                     )
                 },
-                enableModLoader = enableModLoader,
+                enableModLoader = enableModLoader && modloaders.isNotEmpty(),
                 modloaders = modloaders,
                 modloader = viewModel.searchFilter.modloader,
                 onModLoaderChange = {

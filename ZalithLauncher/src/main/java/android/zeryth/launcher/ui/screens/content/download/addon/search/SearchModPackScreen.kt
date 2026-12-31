@@ -18,6 +18,7 @@
 
 package android.zeryth.launcher.ui.screens.content.download.addon.search
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -49,9 +50,11 @@ import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.CurseForgeModpackCategory
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.curseForgeModLoaderFilters
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModpackCategory
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.ModrinthFeatures
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.ModrinthModpackCategory
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.modrinthModLoaderFilters
+import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.setting.MiscSettings
 import android.zeryth.launcher.ui.components.MarqueeText
 import android.zeryth.launcher.ui.components.SimpleAlertDialog
@@ -96,30 +99,60 @@ fun SearchModPackScreen(
     val initialPlatform = remember {
         MiscSettings.searchModpackPlatform.getValue()
     }
+    var selectedPlatform by remember { mutableStateOf(initialPlatform) }
+    var pendingHorizonImport by remember { mutableStateOf<Uri?>(null) }
 
     val context = LocalContext.current
     val modpackViewModel = rememberModpackViewModel()
+
+    fun startImport(uri: Uri) {
+        viewModel.import(
+            context = context,
+            uri = uri,
+            platform = selectedPlatform,
+            onStart = {
+                eventViewModel.sendKeepScreen(true)
+            },
+            onStop = {
+                eventViewModel.sendKeepScreen(false)
+            }
+        )
+    }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
         uri?.let { uri ->
-            viewModel.import(
-                context = context,
-                uri = uri,
-                onStart = {
-                    eventViewModel.sendKeepScreen(true)
-                },
-                onStop = {
-                    eventViewModel.sendKeepScreen(false)
-                }
-            )
+            if (selectedPlatform == Platform.HORIZON &&
+                !RustContentStore.horizonNativeTrusted(context)
+            ) {
+                pendingHorizonImport = uri
+            } else {
+                startImport(uri)
+            }
         }
+    }
+
+    pendingHorizonImport?.let { uri ->
+        SimpleAlertDialog(
+            title = stringResource(R.string.rust_mod_lab_horizon_trust_title),
+            text = stringResource(R.string.rust_mod_lab_horizon_trust_message),
+            confirmText = stringResource(R.string.rust_mod_lab_horizon_trust_accept),
+            onDismiss = {
+                pendingHorizonImport = null
+            },
+            onConfirm = {
+                RustContentStore.setHorizonNativeTrusted(context, true)
+                pendingHorizonImport = null
+                startImport(uri)
+            }
+        )
     }
 
     SelectUriOperation(
         operation = modpackViewModel.selectOperation,
         onChanged = { modpackViewModel.selectOperation = it },
+        isHorizon = selectedPlatform == Platform.HORIZON,
         selectedUri = {
             //允许导入任意文件，在导入整合包的流程中会对文件进行判断
             filePicker.launch("*/*")
@@ -135,13 +168,15 @@ fun SearchModPackScreen(
         platformClasses = PlatformClasses.MOD_PACK,
         initialPlatform = initialPlatform,
         onPlatformChange = {
+            selectedPlatform = it
             MiscSettings.searchModpackPlatform.save(it)
         },
+        availablePlatforms = listOf(Platform.CURSEFORGE, Platform.MODRINTH, Platform.HORIZON),
         getCategories = { platform ->
             when (platform) {
                 Platform.CURSEFORGE -> CurseForgeModpackCategory.entries
                 Platform.MODRINTH -> ModrinthModpackCategory.entries
-                Platform.HORIZON -> emptyList()
+                Platform.HORIZON -> HorizonModpackCategory.entries
             }
         },
         enableModLoader = true,
@@ -161,7 +196,9 @@ fun SearchModPackScreen(
                 Platform.CURSEFORGE -> {
                     CurseForgeModpackCategory.entries.find { it.describe() == string }
                 }
-                Platform.HORIZON -> null
+                Platform.HORIZON -> {
+                    HorizonModpackCategory.entries.find { it.value == string }
+                }
             }
         },
         swapToDownload = swapToDownload,
@@ -201,6 +238,7 @@ fun SearchModPackScreen(
 private fun SelectUriOperation(
     operation: SelectUriOperation,
     onChanged: (SelectUriOperation) -> Unit,
+    isHorizon: Boolean,
     selectedUri: () -> Unit
 ) {
     when (operation) {
@@ -210,7 +248,15 @@ private fun SelectUriOperation(
             SimpleAlertDialog(
                 title = stringResource(R.string.generic_tip),
                 text = {
-                    Text(text = stringResource(R.string.import_modpack_tip))
+                    Text(
+                        text = stringResource(
+                            if (isHorizon) {
+                                R.string.import_modpack_tip_horizon
+                            } else {
+                                R.string.import_modpack_tip
+                            }
+                        )
+                    )
 
                     Spacer(Modifier.height(8.dp))
                     AllSupportPackDisplay(modifier = Modifier.fillMaxWidth())

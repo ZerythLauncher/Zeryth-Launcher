@@ -143,3 +143,24 @@ enum class HorizonResourcePackCategory(
 
 fun String.toHorizonResourcePackCategory(): HorizonResourcePackCategory? =
     HorizonResourcePackCategory.entries.firstOrNull { it.value.equals(this, ignoreCase = true) }
+
+/**
+ * Horizon modpack categories from the registry's `modpack` projects.
+ */
+enum class HorizonModpackCategory(
+    val value: String,
+    private val textRes: Int
+) : PlatformFilterCode {
+    ADVENTURE("adventure", R.string.download_addon_category_adventure),
+    MULTIPLAYER("multiplayer", R.string.download_addon_category_multiplayer),
+    TECHNOLOGY("technology", R.string.download_addon_category_technology),
+    KITCHEN_SINK("kitchen-sink", R.string.download_addon_category_kitchen_sink),
+    LIGHTWEIGHT("lightweight", R.string.download_addon_category_lightweight);
+
+    override fun getDisplayName(): Int = textRes
+
+    override fun index(): Int = this.ordinal
+}
+
+fun String.toHorizonModpackCategory(): HorizonModpackCategory? =
+    HorizonModpackCategory.entries.firstOrNull { it.value.equals(this, ignoreCase = true) }

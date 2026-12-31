@@ -205,7 +205,8 @@ suspend fun installHorizonCatalogVersion(
     projectId: String,
     versionValue: String,
     engineHomes: List<File>,
-    onMessage: suspend (String) -> Unit = {}
+    onMessage: suspend (String) -> Unit = {},
+    expectedSha256: String? = null
 ) {
     val homes = engineHomes
         .map { it.canonicalFile }
@@ -218,8 +219,11 @@ suspend fun installHorizonCatalogVersion(
     val project = catalog.project(projectId)
         ?: throw NotFoundException("Horizon project not found: $projectId")
     val supported = catalog.supportedVersions(project)
-    val version = supported.firstOrNull { it.version == versionValue }
-        ?: throw NotFoundException("Horizon version not found: $projectId@$versionValue")
+    val version = supported.firstOrNull { candidate ->
+        candidate.version == versionValue &&
+            (expectedSha256.isNullOrBlank() ||
+                candidate.file.sha256.equals(expectedSha256, ignoreCase = true))
+    } ?: throw NotFoundException("Horizon version not found: $projectId@$versionValue")
     val registryProject = project.toRegistryProject(supported)
 
     when (project.kind) {

@@ -25,6 +25,7 @@ import android.zeryth.launcher.game.download.addon.platform.PlatformSearchFilter
 import android.zeryth.launcher.game.download.addon.platform.PlatformSortField
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModLoader
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModpackCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonResourcePackCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonShadersCategory
 import io.ktor.server.plugins.NotFoundException
@@ -57,6 +58,7 @@ class HorizonSearcher : AbstractPlatformSearcher(
                 is HorizonModCategory -> category.value
                 is HorizonShadersCategory -> category.value
                 is HorizonResourcePackCategory -> category.value
+                is HorizonModpackCategory -> category.value
                 else -> null
             }?.lowercase()
         }

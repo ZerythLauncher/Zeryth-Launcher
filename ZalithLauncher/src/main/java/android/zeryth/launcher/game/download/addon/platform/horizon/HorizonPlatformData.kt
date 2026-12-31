@@ -31,9 +31,11 @@ import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
 import android.zeryth.launcher.game.download.addon.platform.UnsupportedClassesException
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModLoader
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModpackCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonResourcePackCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonShadersCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.toHorizonModCategory
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.toHorizonModpackCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.toHorizonResourcePackCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.toHorizonShadersCategory
 import android.zeryth.launcher.ui.screens.content.download.addon.elements.AddonPage
@@ -94,6 +96,10 @@ private fun HorizonProject.displayCategories(classes: PlatformClasses): List<Pla
             .sortedBy { it.index() }
         PlatformClasses.RESOURCE_PACK -> categories
             .mapNotNull { it.toHorizonResourcePackCategory() }
+            .distinct()
+            .sortedBy { it.index() }
+        PlatformClasses.MOD_PACK -> categories
+            .mapNotNull { it.toHorizonModpackCategory() }
             .distinct()
             .sortedBy { it.index() }
         else -> return null
@@ -226,6 +232,7 @@ class HorizonPlatformVersion(
         releaseTypeOf(catalogVersion.version)
 
     override fun platformDependencies(): List<PlatformVersion.PlatformDependency> {
+        if (project.kind == "modpack") return emptyList()
         val out = mutableListOf<PlatformVersion.PlatformDependency>()
         fun add(dep: HorizonDependency, exactAlways: Boolean) {
             if (dep.id.isBlank()) return

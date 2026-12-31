@@ -41,6 +41,12 @@ enum class PackPlatform(val identifier: String) {
             return painterResource(R.drawable.img_platform_modrinth)
         }
     },
+    Horizon(Platform.HORIZON.displayName) {
+        @Composable
+        override fun getIcon(): Painter {
+            return painterResource(R.drawable.img_platform_horizon)
+        }
+    },
     MultiMC("MultiMC") {
         @Composable
         override fun getIcon(): Painter {

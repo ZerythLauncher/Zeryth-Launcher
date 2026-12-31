@@ -22,13 +22,16 @@ import android.content.Context
 import android.net.Uri
 import android.zeryth.launcher.R
 import android.zeryth.launcher.context.copyLocalFile
+import android.zeryth.launcher.context.getFileName
 import android.zeryth.launcher.coroutine.TaskFlowExecutor
 import android.zeryth.launcher.coroutine.TaskLogOutput
 import android.zeryth.launcher.coroutine.TitledTask
 import android.zeryth.launcher.coroutine.addTask
 import android.zeryth.launcher.coroutine.buildPhase
+import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.modpack.platform.ALL_PACK_PARSER
 import android.zeryth.launcher.game.download.modpack.platform.AbstractPack
+import android.zeryth.launcher.game.download.modpack.platform.horizon.HorizonPackParser
 import android.zeryth.launcher.game.path.GamePathManager
 import android.zeryth.launcher.game.version.installed.VersionFolders
 import android.zeryth.launcher.game.version.installed.VersionsManager
@@ -63,6 +66,7 @@ class ModpackImporter(
     private val context: Context,
     private val uri: Uri,
     private val scope: CoroutineScope,
+    private val platform: Platform? = null,
     private val waitForVersionName: suspend (String) -> String,
     private val waitForConfirmMobileData: suspend () -> Boolean,
 ) {
@@ -152,6 +156,14 @@ class ModpackImporter(
                     icon = R.drawable.ic_unarchive_outlined
                 ) { task ->
                     task.updateProgress(-1f)
+                    if (platform == Platform.HORIZON) {
+                        val name = context.getFileName(uri).orEmpty()
+                        if (!name.lowercase().endsWith(".hpack")) {
+                            throw PackNotSupportedException(
+                                reason = UnsupportedPackReason.UnsupportedFormat
+                            )
+                        }
+                    }
                     context.copyLocalFile(uri, installerFile)
                     //尝试解压压缩包
                     try {
@@ -195,8 +207,14 @@ class ModpackImporter(
                     task.updateProgress(-1f)
 
                     modpack = run {
+                        //Horizon 平台只接受 .hpack；其他平台沿用原有 Java 整合包解析器
+                        val parsers = if (platform == Platform.HORIZON) {
+                            listOf(HorizonPackParser)
+                        } else {
+                            ALL_PACK_PARSER
+                        }
                         //尝试所有整合包格式 进行解析
-                        for (parser in ALL_PACK_PARSER) {
+                        for (parser in parsers) {
                             ensureActive()
 
                             val result = runCatching {

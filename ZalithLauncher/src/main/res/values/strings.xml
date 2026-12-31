@@ -834,6 +834,7 @@
     <string name="import_modpack">Import Modpack</string>
     <!-- Text in the dialog shown before importing a local modpack, above the list of supported formats -->
     <string name="import_modpack_tip">You can import local modpack files. The launcher currently supports these formats:</string>
+    <string name="import_modpack_tip_horizon">Horizon modpacks must be Horizon registry modpack files (.hpack).</string>
     <!-- Step title in the modpack import progress dialog, while the archive is being unpacked -->
     <string name="import_modpack_task_unpack">Import and unpack file</string>
     <!-- Step title in the modpack import progress dialog, while the modpack manifest is being parsed -->
