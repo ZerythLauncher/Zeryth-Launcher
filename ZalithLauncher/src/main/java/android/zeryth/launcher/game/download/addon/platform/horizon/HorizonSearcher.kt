@@ -32,15 +32,6 @@ import io.ktor.server.plugins.NotFoundException
 import java.io.File
 import java.security.MessageDigest
 
-private fun HorizonProject.matchesPlatformClasses(classes: PlatformClasses): Boolean = when (classes) {
-    PlatformClasses.MOD -> kind == "mod" || kind == "native-mod"
-    PlatformClasses.MOD_PACK -> kind == "modpack"
-    PlatformClasses.RESOURCE_PACK -> kind == "resourcepack"
-    // Horizon's Shader Pack tab (?kind=shader) lists the `.hshader` shader projects.
-    PlatformClasses.SHADERS -> kind == "shader"
-    PlatformClasses.SAVES -> false
-}
-
 class HorizonSearcher : AbstractPlatformSearcher(
     platform = Platform.HORIZON,
     source = "Official Horizon"
@@ -74,8 +65,7 @@ class HorizonSearcher : AbstractPlatformSearcher(
         )
 
         val candidates = mutableListOf<Candidate>()
-        for (project in catalog.projects) {
-            if (!project.matchesPlatformClasses(platformClasses)) continue
+        for (project in catalog.projectsFor(platformClasses)) {
             if (catalog.isRevoked(project)) continue
             val supportedVersions = catalog.supportedVersions(project)
             if (supportedVersions.isEmpty()) continue

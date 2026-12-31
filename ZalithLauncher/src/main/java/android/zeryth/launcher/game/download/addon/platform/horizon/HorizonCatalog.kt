@@ -18,38 +18,85 @@
 
 package android.zeryth.launcher.game.download.addon.platform.horizon
 
+import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.path.PathManager
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.InputStreamReader
 
 data class HorizonCatalog(
     val projects: List<HorizonProject>,
     val revokedShas: Set<String>,
     val revokedIds: Set<String>
 ) {
-    fun project(id: String): HorizonProject? = projects.firstOrNull { it.id == id }
+    private val projectsById: Map<String, HorizonProject> = projects.associateBy { it.id }
+
+    private val projectsByKind: Map<String, List<HorizonProject>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        projects.groupBy { project -> project.kind }
+    }
+
+    private val projectsByClasses: Map<PlatformClasses, List<HorizonProject>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        mapOf(
+            PlatformClasses.MOD to
+                (projectsByKind["mod"].orEmpty() + projectsByKind["native-mod"].orEmpty()),
+            PlatformClasses.MOD_PACK to projectsByKind["modpack"].orEmpty(),
+            PlatformClasses.RESOURCE_PACK to projectsByKind["resourcepack"].orEmpty(),
+            PlatformClasses.SHADERS to projectsByKind["shader"].orEmpty(),
+            PlatformClasses.SAVES to emptyList<HorizonProject>()
+        )
+    }
+
+    private val usableVersionsById: Map<String, List<HorizonVersion>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        projects.associate { project ->
+            project.id to if (isRevoked(project)) {
+                emptyList()
+            } else {
+                project.versions.filter { version -> !isRevoked(version) }
+            }
+        }
+    }
+
+    /** Distinct game versions present in the catalog, newest first. */
+    val gameVersions: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        projects.asSequence()
+            .flatMap { project -> project.versions.asSequence() }
+            .map { version -> version.game }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedDescending()
+            .toList()
+    }
+
+    fun project(id: String): HorizonProject? = projectsById[id]
+
+    /** Projects shown for a Download screen category (pre-indexed by kind). */
+    fun projectsFor(classes: PlatformClasses): List<HorizonProject> =
+        projectsByClasses[classes].orEmpty()
 
     fun isRevoked(project: HorizonProject): Boolean = project.id in revokedIds
 
     fun isRevoked(version: HorizonVersion): Boolean =
-        version.file.sha256.lowercase() in revokedShas
+        version.file.sha256 in revokedShas
 
     /**
      * Usable catalog versions (the registry index lists all reviews for Horizon;
      * the chosen engine build resolves them at install time). Revoked entries are
      * excluded so they cannot be searched, opened, or installed.
      */
-    fun supportedVersions(project: HorizonProject): List<HorizonVersion> {
-        if (isRevoked(project)) return emptyList()
-        return project.versions.filter { version -> !isRevoked(version) }
-    }
+    fun supportedVersions(project: HorizonProject): List<HorizonVersion> =
+        usableVersionsById[project.id].orEmpty()
 }
 
 data class HorizonProject(
@@ -101,13 +148,19 @@ data class HorizonDependency(
     val sha256: String
 )
 
-data class HorizonSnapshot(
+class HorizonSnapshot(
     val catalog: HorizonCatalog,
-    val registry: RustContentStore.RegistryIndex
-)
+    val rawBytes: ByteArray
+) {
+    /** Parsed only when a native install or modpack needs the legacy registry shape. */
+    val registry: RustContentStore.RegistryIndex by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        RustContentStore.parseHorizonCatalog(rawBytes)
+    }
+}
 
 private const val HORIZON_CATALOG_BASE = "https://horizon-rust.github.io/horizon-mods/"
 private const val HORIZON_CATALOG_CACHE_TTL_MS = 60_000L
+private const val HORIZON_CATALOG_RETRY_MS = 15_000L
 
 private fun horizonAbsolutize(path: String): String {
     val trimmed = path.trim()
@@ -124,125 +177,376 @@ private fun horizonAbsolutize(path: String): String {
 private fun isLowerHex(text: String, length: Int): Boolean =
     text.length == length && text.all { it in '0'..'9' || it in 'a'..'f' }
 
-private fun JSONObject.stringArray(key: String): List<String> {
-    val arr = optJSONArray(key) ?: return emptyList()
-    return (0 until arr.length()).mapNotNull { index ->
-        arr.optString(index).takeIf { it.isNotBlank() }
+private fun JsonReader.skipNullable() {
+    if (peek() == JsonToken.NULL) nextNull() else skipValue()
+}
+
+private fun JsonReader.nextStringOrNull(): String? =
+    if (peek() == JsonToken.NULL) {
+        nextNull()
+        null
+    } else {
+        nextString()
+    }
+
+private fun JsonReader.nextLongOrNull(): Long? = when (peek()) {
+    JsonToken.NULL -> {
+        nextNull()
+        null
+    }
+    JsonToken.NUMBER -> nextLong()
+    JsonToken.STRING -> nextString().toLongOrNull()
+    else -> {
+        skipValue()
+        null
     }
 }
 
-private fun parseHorizonDependencies(array: JSONArray?): List<HorizonDependency> {
-    if (array == null) return emptyList()
-    return (0 until array.length()).mapNotNull { index ->
-        val obj = array.optJSONObject(index) ?: return@mapNotNull null
-        val id = obj.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        HorizonDependency(
-            id = id,
-            version = obj.optString("version"),
-            sha256 = obj.optString("sha256").lowercase()
-        )
+private fun JsonReader.nextBooleanOrNull(): Boolean? = when (peek()) {
+    JsonToken.NULL -> {
+        nextNull()
+        null
     }
+    JsonToken.BOOLEAN -> nextBoolean()
+    JsonToken.STRING -> nextString().toBooleanStrictOrNull()
+    else -> {
+        skipValue()
+        null
+    }
+}
+
+private fun JsonReader.parseStringArray(): List<String> {
+    if (peek() == JsonToken.NULL) {
+        nextNull()
+        return emptyList()
+    }
+    val out = mutableListOf<String>()
+    beginArray()
+    while (hasNext()) {
+        if (peek() == JsonToken.NULL) {
+            nextNull()
+        } else {
+            val value = nextString()
+            if (value.isNotBlank()) out += value
+        }
+    }
+    endArray()
+    return out
+}
+
+private fun JsonReader.parseDependencies(): List<HorizonDependency> {
+    if (peek() == JsonToken.NULL) {
+        nextNull()
+        return emptyList()
+    }
+    val out = mutableListOf<HorizonDependency>()
+    beginArray()
+    while (hasNext()) {
+        if (peek() == JsonToken.NULL) {
+            nextNull()
+            continue
+        }
+        beginObject()
+        var id = ""
+        var version = ""
+        var sha256 = ""
+        while (hasNext()) {
+            when (nextName()) {
+                "id" -> id = nextStringOrNull().orEmpty()
+                "version" -> version = nextStringOrNull().orEmpty()
+                "sha256" -> sha256 = nextStringOrNull().orEmpty().lowercase()
+                else -> skipValue()
+            }
+        }
+        endObject()
+        if (id.isNotBlank()) {
+            out += HorizonDependency(id, version, sha256)
+        }
+    }
+    endArray()
+    return out
+}
+
+private fun JsonReader.parseFile(): HorizonFile {
+    beginObject()
+    var name = ""
+    var url = ""
+    var size = 0L
+    var sha256 = ""
+    while (hasNext()) {
+        when (nextName()) {
+            "name" -> name = nextStringOrNull().orEmpty()
+            "url" -> url = nextStringOrNull().orEmpty()
+            "size" -> size = nextLongOrNull() ?: 0L
+            "sha256" -> sha256 = nextStringOrNull().orEmpty().lowercase()
+            else -> skipValue()
+        }
+    }
+    endObject()
+    if (name.isBlank()) name = url.substringAfterLast('/')
+    return HorizonFile(name, url, size, sha256)
+}
+
+private fun JsonReader.parseVersion(): HorizonVersion? {
+    beginObject()
+    var versionValue = ""
+    var published = ""
+    var api = ""
+    var game = ""
+    var side: String? = null
+    var hasWasm = false
+    var wasmSdk: String? = null
+    var fileAsset: HorizonFile? = null
+    var dependencyList = emptyList<HorizonDependency>()
+    var requireList = emptyList<HorizonDependency>()
+    while (hasNext()) {
+        when (nextName()) {
+            "version" -> versionValue = nextStringOrNull().orEmpty()
+            "published" -> published = nextStringOrNull().orEmpty()
+            "changelog" -> skipNullable()
+            "api" -> api = nextStringOrNull().orEmpty()
+            "game" -> game = nextStringOrNull().orEmpty()
+            "side" -> side = nextStringOrNull()?.takeIf { it.isNotBlank() }
+            "wasm" -> {
+                if (peek() == JsonToken.NULL) {
+                    nextNull()
+                } else {
+                    hasWasm = true
+                    if (peek() == JsonToken.BEGIN_OBJECT) {
+                        beginObject()
+                        while (hasNext()) {
+                            when (nextName()) {
+                                "sdk" -> wasmSdk = nextStringOrNull()?.takeIf { it.isNotBlank() }
+                                else -> skipValue()
+                            }
+                        }
+                        endObject()
+                    } else {
+                        skipValue()
+                    }
+                }
+            }
+            "file" -> {
+                if (peek() == JsonToken.NULL) nextNull() else fileAsset = parseFile()
+            }
+            "dependencies" -> dependencyList = parseDependencies()
+            "requires" -> requireList = parseDependencies()
+            else -> skipValue()
+        }
+    }
+    endObject()
+    if (versionValue.isBlank()) return null
+    val f = fileAsset ?: return null
+    if (!f.url.startsWith("https://") || !isLowerHex(f.sha256, 64) || f.size <= 0L || f.name.isBlank()) {
+        return null
+    }
+    return HorizonVersion(
+        version = versionValue,
+        published = published,
+        changelog = "",
+        api = api,
+        game = game,
+        side = side,
+        hasWasm = hasWasm,
+        wasmSdk = wasmSdk,
+        file = f,
+        dependencies = dependencyList,
+        requires = requireList
+    )
+}
+
+private fun JsonReader.parseScreenshots(): List<String> {
+    if (peek() == JsonToken.NULL) {
+        nextNull()
+        return emptyList()
+    }
+    val out = mutableListOf<String>()
+    beginArray()
+    while (hasNext()) {
+        val path = when (peek()) {
+            JsonToken.NULL -> {
+                nextNull()
+                ""
+            }
+            JsonToken.BEGIN_OBJECT -> {
+                beginObject()
+                var pathValue = ""
+                var urlValue = ""
+                while (hasNext()) {
+                    when (nextName()) {
+                        "path" -> pathValue = nextStringOrNull().orEmpty()
+                        "url" -> urlValue = nextStringOrNull().orEmpty()
+                        else -> skipValue()
+                    }
+                }
+                endObject()
+                pathValue.ifBlank { urlValue }
+            }
+            else -> nextString()
+        }
+        if (path.isBlank()) continue
+        val resolved = horizonAbsolutize(path)
+        if (resolved.isNotBlank()) out += resolved
+    }
+    endArray()
+    return out
+}
+
+private fun JsonReader.parseProject(seenIds: MutableSet<String>): HorizonProject? {
+    beginObject()
+    var id = ""
+    var kind = ""
+    var name = ""
+    var summary = ""
+    var description = ""
+    var authors = emptyList<String>()
+    var owners = emptyList<String>()
+    var license = ""
+    var source = ""
+    var icon: String? = null
+    var categories = emptyList<String>()
+    var tags = emptyList<String>()
+    var downloads = 0L
+    var stars: Long? = null
+    var screenshotList = emptyList<String>()
+    var versions = emptyList<HorizonVersion>()
+    while (hasNext()) {
+        when (nextName()) {
+            "id" -> id = nextStringOrNull().orEmpty()
+            "kind" -> kind = nextStringOrNull().orEmpty()
+            "name" -> name = nextStringOrNull().orEmpty()
+            "summary" -> summary = nextStringOrNull().orEmpty()
+            "description" -> skipNullable()
+            "authors" -> authors = parseStringArray()
+            "owners" -> owners = parseStringArray()
+            "license" -> license = nextStringOrNull().orEmpty()
+            "source" -> source = nextStringOrNull().orEmpty()
+            "icon" -> icon = nextStringOrNull()?.takeIf { it.isNotBlank() }
+            "categories" -> categories = parseStringArray()
+            "tags" -> tags = parseStringArray()
+            "downloads" -> downloads = nextLongOrNull() ?: 0L
+            "stars" -> stars = nextLongOrNull()
+            "screenshots" -> screenshotList = parseScreenshots()
+            "versions" -> {
+                if (peek() == JsonToken.NULL) {
+                    nextNull()
+                } else {
+                    val list = mutableListOf<HorizonVersion>()
+                    beginArray()
+                    while (hasNext()) {
+                        if (peek() == JsonToken.NULL) nextNull() else parseVersion()?.let(list::add)
+                    }
+                    endArray()
+                    versions = list
+                }
+            }
+            else -> skipValue()
+        }
+    }
+    endObject()
+    if (id.isBlank() || !seenIds.add(id)) return null
+    val resolvedSource = source.takeIf { it.startsWith("https://") } ?: ""
+    val resolvedIcon = icon?.let(::horizonAbsolutize)?.takeIf { it.isNotBlank() }
+    return HorizonProject(
+        id = id,
+        kind = kind,
+        name = name.ifBlank { id },
+        summary = summary,
+        description = description,
+        authors = authors,
+        owners = owners,
+        license = license,
+        source = resolvedSource,
+        icon = resolvedIcon,
+        categories = categories,
+        tags = tags,
+        downloads = downloads,
+        stars = stars,
+        screenshots = screenshotList,
+        versions = versions
+    )
+}
+
+private fun JsonReader.parseRevoked(outShas: MutableSet<String>, outIds: MutableSet<String>) {
+    if (peek() == JsonToken.NULL) {
+        nextNull()
+        return
+    }
+    beginArray()
+    while (hasNext()) {
+        if (peek() == JsonToken.NULL) {
+            nextNull()
+            continue
+        }
+        beginObject()
+        var sha256 = ""
+        var id = ""
+        while (hasNext()) {
+            when (nextName()) {
+                "sha256" -> sha256 = nextStringOrNull().orEmpty()
+                "id" -> id = nextStringOrNull().orEmpty()
+                else -> skipValue()
+            }
+        }
+        endObject()
+        if (sha256.isNotBlank()) {
+            outShas += sha256.lowercase()
+        } else if (id.isNotBlank()) {
+            outIds += id
+        }
+    }
+    endArray()
 }
 
 object HorizonCatalogParser {
     fun parse(bytes: ByteArray): HorizonCatalog {
-        val json = JSONObject(bytes.decodeToString())
+        val reader = JsonReader(InputStreamReader(ByteArrayInputStream(bytes), Charsets.UTF_8))
+        reader.isLenient = true
         val projects = mutableListOf<HorizonProject>()
         val seenIds = mutableSetOf<String>()
-        val projectArray = json.optJSONArray("projects") ?: JSONArray()
-        for (i in 0 until projectArray.length()) {
-            val p = projectArray.optJSONObject(i) ?: continue
-            val id = p.optString("id").takeIf { it.isNotBlank() } ?: continue
-            if (!seenIds.add(id)) continue
-            val versions = mutableListOf<HorizonVersion>()
-            val versionArray = p.optJSONArray("versions") ?: JSONArray()
-            for (j in 0 until versionArray.length()) {
-                val v = versionArray.optJSONObject(j) ?: continue
-                val f = v.optJSONObject("file") ?: continue
-                val url = f.optString("url")
-                val sha = f.optString("sha256").lowercase()
-                val size = f.optLong("size", 0L)
-                if (!url.startsWith("https://") || !isLowerHex(sha, 64) || size <= 0L) continue
-                val fileName = f.optString("name").takeIf { it.isNotBlank() }
-                    ?: url.substringAfterLast('/').takeIf { it.isNotBlank() }
-                    ?: continue
-                val versionValue = v.optString("version").takeIf { it.isNotBlank() } ?: continue
-                val wasm = v.optJSONObject("wasm")
-                versions += HorizonVersion(
-                    version = versionValue,
-                    published = v.optString("published"),
-                    changelog = v.optString("changelog"),
-                    api = v.optString("api"),
-                    game = v.optString("game"),
-                    side = v.optString("side").takeIf { it.isNotBlank() },
-                    hasWasm = v.has("wasm") && !v.isNull("wasm"),
-                    wasmSdk = wasm?.optString("sdk")?.takeIf { it.isNotBlank() },
-                    file = HorizonFile(fileName, url, size, sha),
-                    dependencies = parseHorizonDependencies(v.optJSONArray("dependencies")),
-                    requires = parseHorizonDependencies(v.optJSONArray("requires"))
-                )
-            }
-            val screenshots = mutableListOf<String>()
-            p.optJSONArray("screenshots")?.let { shots ->
-                for (k in 0 until shots.length()) {
-                    val obj = shots.optJSONObject(k)
-                    val path = if (obj != null) {
-                        obj.optString("path").ifBlank { obj.optString("url") }
-                    } else {
-                        shots.optString(k)
-                    }
-                    if (path.isBlank()) continue
-                    val resolved = horizonAbsolutize(path)
-                    if (resolved.isNotBlank()) screenshots += resolved
-                }
-            }
-            val icon = p.optString("icon")
-                .takeIf { it.isNotBlank() }
-                ?.let(::horizonAbsolutize)
-                ?.takeIf { it.isNotBlank() }
-            val source = p.optString("source").takeIf { it.startsWith("https://") } ?: ""
-            val stars = if (p.has("stars") && !p.isNull("stars")) p.optLong("stars") else null
-            projects += HorizonProject(
-                id = id,
-                kind = p.optString("kind"),
-                name = p.optString("name").ifBlank { id },
-                summary = p.optString("summary"),
-                description = p.optString("description"),
-                authors = p.stringArray("authors"),
-                owners = p.stringArray("owners"),
-                license = p.optString("license"),
-                source = source,
-                icon = icon,
-                categories = p.stringArray("categories"),
-                tags = p.stringArray("tags"),
-                downloads = p.optLong("downloads", 0L),
-                stars = stars,
-                screenshots = screenshots,
-                versions = versions
-            )
-        }
         val revokedShas = mutableSetOf<String>()
         val revokedIds = mutableSetOf<String>()
-        val revoked = json.optJSONArray("revoked") ?: JSONArray()
-        for (i in 0 until revoked.length()) {
-            val r = revoked.optJSONObject(i) ?: continue
-            val sha = r.optString("sha256").takeIf { it.isNotBlank() }
-            if (sha != null) {
-                revokedShas += sha.lowercase()
-            } else {
-                r.optString("id").takeIf { it.isNotBlank() }?.let { revokedIds += it }
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "projects" -> {
+                    if (reader.peek() == JsonToken.NULL) {
+                        reader.nextNull()
+                    } else {
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            if (reader.peek() == JsonToken.NULL) {
+                                reader.nextNull()
+                            } else {
+                                reader.parseProject(seenIds)?.let(projects::add)
+                            }
+                        }
+                        reader.endArray()
+                    }
+                }
+                "revoked" -> reader.parseRevoked(revokedShas, revokedIds)
+                else -> reader.skipValue()
             }
         }
+        reader.endObject()
         return HorizonCatalog(projects, revokedShas, revokedIds)
     }
 }
 
 object HorizonCatalogRepository {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     @Volatile
     private var snapshot: HorizonSnapshot? = null
 
     @Volatile
     private var fetchedAt: Long = 0L
+
+    @Volatile
+    private var diskChecked: Boolean = false
+
+    @Volatile
+    private var refreshJob: Job? = null
 
     private val mutex = Mutex()
 
@@ -250,11 +554,8 @@ object HorizonCatalogRepository {
         RustContentStore.horizonCatalogCacheFile(PathManager.DIR_FILES_PRIVATE)
     }.getOrNull()
 
-    private fun parseSnapshot(bytes: ByteArray): HorizonSnapshot {
-        val catalog = HorizonCatalogParser.parse(bytes)
-        val registry = RustContentStore.parseHorizonCatalog(bytes)
-        return HorizonSnapshot(catalog, registry)
-    }
+    private fun parseSnapshot(bytes: ByteArray): HorizonSnapshot =
+        HorizonSnapshot(HorizonCatalogParser.parse(bytes), bytes)
 
     private fun writeCache(bytes: ByteArray) {
         val cache = cacheFile() ?: return
@@ -269,47 +570,116 @@ object HorizonCatalogRepository {
         }
     }
 
-    private fun readCache(): HorizonSnapshot? {
+    private fun readDiskCache(): ByteArray? {
         val cache = cacheFile()?.takeIf { it.isFile } ?: return null
-        return runCatching { parseSnapshot(cache.readBytes()) }.getOrNull()
+        return runCatching { cache.readBytes() }.getOrNull()
+    }
+
+    @Synchronized
+    private fun loadDiskSnapshotIfNeeded(): HorizonSnapshot? {
+        snapshot?.let { return it }
+        if (diskChecked) return null
+        diskChecked = true
+        val bytes = readDiskCache() ?: return null
+        val parsed = runCatching { parseSnapshot(bytes) }.getOrNull() ?: return null
+        snapshot = parsed
+        fetchedAt = 0L
+        return parsed
+    }
+
+    private fun isStale(): Boolean =
+        System.currentTimeMillis() - fetchedAt >= HORIZON_CATALOG_CACHE_TTL_MS
+
+    /**
+     * Stale-while-revalidate: disk/memory data is returned immediately and a
+     * single background refresh updates it for the next screen/search.
+     */
+    @Synchronized
+    private fun triggerBackgroundRefresh() {
+        if (refreshJob?.isActive == true) return
+        refreshJob = scope.launch {
+            try {
+                mutex.withLock {
+                    if (!isStale()) return@withLock
+                    try {
+                        val bytes = RustContentStore.fetchBytes(
+                            RustContentStore.HORIZON_CATALOG_URL,
+                            32L * 1024 * 1024
+                        )
+                        val current = snapshot
+                        if (current != null && bytes.contentEquals(current.rawBytes)) {
+                            fetchedAt = System.currentTimeMillis()
+                        } else {
+                            val parsed = parseSnapshot(bytes)
+                            writeCache(bytes)
+                            snapshot = parsed
+                            fetchedAt = System.currentTimeMillis()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Don't hammer the network for every search while offline.
+                        fetchedAt = System.currentTimeMillis() -
+                            HORIZON_CATALOG_CACHE_TTL_MS + HORIZON_CATALOG_RETRY_MS
+                    }
+                }
+            } finally {
+                refreshJob = null
+            }
+        }
+    }
+
+    /** Warm the cached catalog in the background before Horizon is selected. */
+    fun preload() {
+        if (snapshot == null) {
+            scope.launch { loadDiskSnapshotIfNeeded() }
+        } else if (isStale()) {
+            triggerBackgroundRefresh()
+        }
     }
 
     suspend fun snapshot(force: Boolean = false): HorizonSnapshot = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
-        val current = snapshot
-        if (!force && current != null && now - fetchedAt < HORIZON_CATALOG_CACHE_TTL_MS) {
+        val current = loadDiskSnapshotIfNeeded()
+        if (current != null) {
+            if (force) {
+                return@withContext mutex.withLock {
+                    val existing = snapshot ?: current
+                    try {
+                        val bytes = RustContentStore.fetchBytes(
+                            RustContentStore.HORIZON_CATALOG_URL,
+                            32L * 1024 * 1024
+                        )
+                        if (bytes.contentEquals(existing.rawBytes)) {
+                            fetchedAt = System.currentTimeMillis()
+                            existing
+                        } else {
+                            val parsed = parseSnapshot(bytes)
+                            writeCache(bytes)
+                            snapshot = parsed
+                            fetchedAt = System.currentTimeMillis()
+                            parsed
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        existing
+                    }
+                }
+            }
+            if (isStale()) triggerBackgroundRefresh()
             return@withContext current
         }
         mutex.withLock {
-            val lockedCurrent = snapshot
-            if (!force && lockedCurrent != null &&
-                System.currentTimeMillis() - fetchedAt < HORIZON_CATALOG_CACHE_TTL_MS
-            ) {
-                return@withLock lockedCurrent
-            }
-            try {
-                val bytes = RustContentStore.fetchBytes(
-                    RustContentStore.HORIZON_CATALOG_URL,
-                    32L * 1024 * 1024
-                )
-                val parsed = parseSnapshot(bytes)
-                writeCache(bytes)
-                snapshot = parsed
-                fetchedAt = System.currentTimeMillis()
-                parsed
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                snapshot?.let { return@withLock it }
-                val cached = readCache()
-                if (cached != null) {
-                    snapshot = cached
-                    fetchedAt = 0L
-                    cached
-                } else {
-                    throw e
-                }
-            }
+            snapshot?.let { return@withLock it }
+            val bytes = RustContentStore.fetchBytes(
+                RustContentStore.HORIZON_CATALOG_URL,
+                32L * 1024 * 1024
+            )
+            val parsed = parseSnapshot(bytes)
+            writeCache(bytes)
+            snapshot = parsed
+            fetchedAt = System.currentTimeMillis()
+            parsed
         }
     }
 

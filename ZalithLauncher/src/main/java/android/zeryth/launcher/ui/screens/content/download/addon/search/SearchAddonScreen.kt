@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -137,11 +138,7 @@ private class SearchScreenViewModel(
             val allVersions = MinecraftVersions.allVersions.value
             val result: List<String> = if (searchPlatform == Platform.HORIZON) {
                 val catalogVersions = runCatching {
-                    HorizonCatalogRepository.catalog().projects
-                        .flatMap { project -> project.versions }
-                        .map { it.game }
-                        .filter { it.isNotBlank() }
-                        .distinct()
+                    HorizonCatalogRepository.catalog().gameVersions
                 }.getOrDefault(emptyList())
                 val supported = (RustEngineSupport.versionsFor(RustEngineKind.HORIZON) + catalogVersions)
                     .distinct()
@@ -303,6 +300,10 @@ fun SearchAddonScreen(
         initialPlatform = initialPlatform,
         platformClasses = platformClasses
     )
+
+    LaunchedEffect(Unit) {
+        HorizonCatalogRepository.preload()
+    }
 
     //跟随平台自动变更的内容
     val categories = remember(viewModel.searchPlatform) {
