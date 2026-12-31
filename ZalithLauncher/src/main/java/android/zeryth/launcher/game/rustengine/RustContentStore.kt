@@ -325,7 +325,7 @@ object RustContentStore {
         val installed = if (horizon) listInstalledHorizonMods(gameHome) else listInstalledMods(gameHome)
         val missing = installed.filter { loadInstalledModMetadata(gameHome, it.id) == null }
         if (missing.isEmpty()) return false
-        val registry = if (horizon) cachedHorizonCatalogRegistry(context) else cachedRegistryIndex(context)
+        val registry = (if (horizon) cachedHorizonCatalogRegistry(context) else cachedRegistryIndex(context))
             ?: return false
         var changed = false
         for (mod in missing) {
