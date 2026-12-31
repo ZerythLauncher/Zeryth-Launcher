@@ -85,3 +85,35 @@ enum class HorizonModCategory(
 
 fun String.toHorizonModCategory(): HorizonModCategory? =
     HorizonModCategory.entries.firstOrNull { it.value.equals(this, ignoreCase = true) }
+
+/**
+ * Horizon shader-pack categories from the registry's `shader` projects.
+ */
+enum class HorizonShadersCategory(
+    val value: String,
+    private val textRes: Int
+) : PlatformFilterCode {
+    ATMOSPHERE("atmosphere", R.string.download_addon_category_atmosphere),
+    SHADOWS("shadows", R.string.download_addon_category_shadows),
+    SEMI_REALISTIC("semi-realistic", R.string.download_addon_category_semi_realistic),
+    VANILLA("vanilla-like", R.string.download_addon_category_vanilla),
+    REFLECTIONS("reflections", R.string.download_addon_category_reflections),
+    COLORED_LIGHTING("colored-lighting", R.string.download_addon_category_colored_lighting),
+    HIGH("high", R.string.download_addon_category_configuration_high),
+    MEDIUM("medium", R.string.download_addon_category_configuration_medium),
+    LOW("low", R.string.download_addon_category_configuration_low),
+    PATH_TRACING("path-tracing", R.string.download_addon_category_path_tracing),
+    PBR("pbr", R.string.download_addon_category_pbr),
+    BLOOM("bloom", R.string.download_addon_category_bloom),
+    FOLIAGE("foliage", R.string.download_addon_category_foliage),
+    FANTASY("fantasy", R.string.download_addon_category_fantasy),
+    REALISTIC("realistic", R.string.download_addon_category_photo_realistic),
+    POTATO("potato", R.string.download_addon_category_configuration_potato);
+
+    override fun getDisplayName(): Int = textRes
+
+    override fun index(): Int = this.ordinal
+}
+
+fun String.toHorizonShadersCategory(): HorizonShadersCategory? =
+    HorizonShadersCategory.entries.firstOrNull { it.value.equals(this, ignoreCase = true) }

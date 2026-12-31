@@ -133,7 +133,7 @@ fun QuickDownloadOperation(
             val context = LocalContext.current
             var needsTrust by remember(operation) {
                 mutableStateOf(
-                    operation.request.platform == Platform.HORIZON &&
+                    operation.request.requiresHorizonNativeTrust &&
                         !RustContentStore.horizonNativeTrusted(context)
                 )
             }

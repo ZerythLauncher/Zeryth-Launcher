@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.platform.PlatformSearchData
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonShadersCategory
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.CurseForgeShadersCategory
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.ModrinthFeatures
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.ModrinthShadersCategory
@@ -53,11 +54,12 @@ fun SearchShadersScreen(
         onPlatformChange = {
             MiscSettings.searchShadersPlatform.save(it)
         },
+        availablePlatforms = listOf(Platform.CURSEFORGE, Platform.MODRINTH, Platform.HORIZON),
         getCategories = { platform ->
             when (platform) {
                 Platform.CURSEFORGE -> CurseForgeShadersCategory.entries
                 Platform.MODRINTH -> ModrinthShadersCategory.entries
-                Platform.HORIZON -> emptyList()
+                Platform.HORIZON -> HorizonShadersCategory.entries
             }
         },
         mapCategories = { platform, string ->
@@ -69,7 +71,9 @@ fun SearchShadersScreen(
                 Platform.CURSEFORGE -> {
                     CurseForgeShadersCategory.entries.find { it.describe() == string }
                 }
-                Platform.HORIZON -> null
+                Platform.HORIZON -> {
+                    HorizonShadersCategory.entries.find { it.value == string }
+                }
             }
         },
         swapToDownload = swapToDownload,

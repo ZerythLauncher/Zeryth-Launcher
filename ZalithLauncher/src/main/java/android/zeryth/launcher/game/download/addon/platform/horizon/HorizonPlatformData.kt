@@ -31,7 +31,9 @@ import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
 import android.zeryth.launcher.game.download.addon.platform.UnsupportedClassesException
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModLoader
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonShadersCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.toHorizonModCategory
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.toHorizonShadersCategory
 import android.zeryth.launcher.ui.screens.content.download.addon.elements.AddonPage
 import android.zeryth.launcher.utils.string.parseInstantOrNull
 import java.time.Instant
@@ -79,23 +81,29 @@ private fun HorizonProject.displayAuthors(): List<String>? =
     (authors.ifEmpty { owners }).takeIf { it.isNotEmpty() }
 
 private fun HorizonProject.displayCategories(classes: PlatformClasses): List<PlatformFilterCode>? {
-    if (classes != PlatformClasses.MOD) return null
-    return categories.asSequence()
-        .mapNotNull { it.toHorizonModCategory() }
-        .distinctBy { it.ordinal }
-        .sortedBy { it.index() }
-        .take(4)
-        .toList()
-        .takeIf { it.isNotEmpty() }
+    val codes: List<PlatformFilterCode> = when (classes) {
+        PlatformClasses.MOD -> categories
+            .mapNotNull { it.toHorizonModCategory() }
+            .distinct()
+            .sortedBy { it.index() }
+        PlatformClasses.SHADERS -> categories
+            .mapNotNull { it.toHorizonShadersCategory() }
+            .distinct()
+            .sortedBy { it.index() }
+        else -> return null
+    }
+    return codes.take(4).takeIf { it.isNotEmpty() }
 }
 
-private fun HorizonProject.versionLoaders(versions: List<HorizonVersion>): List<PlatformDisplayLabel>? =
-    versions.asSequence()
+private fun HorizonProject.versionLoaders(versions: List<HorizonVersion>): List<PlatformDisplayLabel>? {
+    if (kind != "mod" && kind != "native-mod") return null
+    return versions.asSequence()
         .map { it.loader(kind) }
         .distinctBy { it.ordinal }
         .sortedBy { it.index() }
         .toList()
         .takeIf { it.isNotEmpty() }
+}
 
 data class HorizonProjectSearchData(
     val project: HorizonProject,
@@ -202,7 +210,11 @@ class HorizonPlatformVersion(
         catalogVersion.game.takeIf { it.isNotBlank() }?.let { arrayOf(it) } ?: emptyArray()
 
     override fun platformLoaders(): List<PlatformDisplayLabel> =
-        listOf(catalogVersion.loader(project.kind))
+        if (project.classesOrNull() == PlatformClasses.MOD) {
+            listOf(catalogVersion.loader(project.kind))
+        } else {
+            emptyList()
+        }
 
     override fun platformReleaseType(): PlatformReleaseType =
         releaseTypeOf(catalogVersion.version)
