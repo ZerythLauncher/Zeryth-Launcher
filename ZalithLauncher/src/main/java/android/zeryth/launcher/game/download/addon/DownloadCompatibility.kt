@@ -80,13 +80,14 @@ fun PlatformVersion.isCompatibleWith(
 ): Boolean {
     val strictModLoader = classes == PlatformClasses.MOD && requireCompatibleModLoader
     if (gameVersion == null || targetLoaders == null) return !strictModLoader
+
+    // Horizon 只有一个引擎；目录条目的 game 标注是打包时的构建记录，引擎会在
+    // 安装/编译时按当前固定构建处理，且模组类型（Native/WASM/Content）由引擎内部
+    // 处理，不会像 Java 版加载器那样要求本地版本声明同名的模组加载器。
+    if (platform() == Platform.HORIZON) return true
     if (gameVersion !in platformGameVersion()) return false
 
     if (classes != PlatformClasses.MOD) return true
-
-    // Horizon 只有一个引擎；模组类型（Native/WASM/Content）由引擎内部处理，
-    // 不会像 Java 版加载器那样要求本地版本声明同名的模组加载器。
-    if (platform() == Platform.HORIZON) return true
 
     // 仅保留目标平台认识的本地加载器
     val recognizedTargetLoaders = recognizedPlatformLoaders(platform(), targetLoaders)

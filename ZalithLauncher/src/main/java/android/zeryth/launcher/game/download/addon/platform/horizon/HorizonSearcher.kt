@@ -25,6 +25,8 @@ import android.zeryth.launcher.game.download.addon.platform.PlatformSearchFilter
 import android.zeryth.launcher.game.download.addon.platform.PlatformSortField
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModLoader
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonResourcePackCategory
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonShadersCategory
 import io.ktor.server.plugins.NotFoundException
 import java.io.File
 import java.security.MessageDigest
@@ -50,7 +52,14 @@ class HorizonSearcher : AbstractPlatformSearcher(
         val catalog = HorizonCatalogRepository.catalog()
         val gameFilter = searchFilter.gameVersion.trim()
         val loaderFilter = searchFilter.modloader as? HorizonModLoader
-        val categoryFilters = searchFilter.categories.mapNotNull { it as? HorizonModCategory }
+        val categoryFilters = searchFilter.categories.mapNotNull { category ->
+            when (category) {
+                is HorizonModCategory -> category.value
+                is HorizonShadersCategory -> category.value
+                is HorizonResourcePackCategory -> category.value
+                else -> null
+            }?.lowercase()
+        }
         val trimmedQuery = query.trim()
         val queryLower = trimmedQuery.lowercase()
         val queryTokens = queryLower.split(Regex("\\s+"))
@@ -77,7 +86,7 @@ class HorizonSearcher : AbstractPlatformSearcher(
             ) continue
             if (categoryFilters.isNotEmpty()) {
                 val projectCategories = project.categories.map { it.lowercase() }.toSet()
-                if (!categoryFilters.all { it.value.lowercase() in projectCategories }) continue
+                if (!categoryFilters.all { it in projectCategories }) continue
             }
 
             var score = 0

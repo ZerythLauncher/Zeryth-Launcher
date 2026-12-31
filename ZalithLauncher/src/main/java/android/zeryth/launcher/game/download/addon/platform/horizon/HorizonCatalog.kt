@@ -19,8 +19,6 @@
 package android.zeryth.launcher.game.download.addon.platform.horizon
 
 import android.zeryth.launcher.game.rustengine.RustContentStore
-import android.zeryth.launcher.game.rustengine.RustEngineKind
-import android.zeryth.launcher.game.rustengine.RustEngineSupport
 import android.zeryth.launcher.path.PathManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -44,16 +42,13 @@ data class HorizonCatalog(
         version.file.sha256.lowercase() in revokedShas
 
     /**
-     * Versions that can actually be used by the Horizon engine bundled in this
-     * launcher. The engine is pinned to a single game build (26.4.1 today), so
-     * versions targeting other builds are kept out of the download screen.
+     * Usable catalog versions (the registry index lists all reviews for Horizon;
+     * the chosen engine build resolves them at install time). Revoked entries are
+     * excluded so they cannot be searched, opened, or installed.
      */
     fun supportedVersions(project: HorizonProject): List<HorizonVersion> {
         if (isRevoked(project)) return emptyList()
-        val supportedGames = RustEngineSupport.versionsFor(RustEngineKind.HORIZON)
-        return project.versions.filter { version ->
-            version.game in supportedGames && !isRevoked(version)
-        }
+        return project.versions.filter { version -> !isRevoked(version) }
     }
 }
 

@@ -41,6 +41,7 @@ import android.zeryth.launcher.game.download.addon.platform.PlatformFilterCode
 import android.zeryth.launcher.game.download.addon.platform.PlatformSearchFilter
 import android.zeryth.launcher.game.download.addon.platform.PlatformSearchData
 import android.zeryth.launcher.game.download.addon.platform.PlatformSearchResult
+import android.zeryth.launcher.game.download.addon.platform.horizon.HorizonCatalogRepository
 import android.zeryth.launcher.game.download.addon.platform.navigatePage
 import android.zeryth.launcher.game.download.addon.platform.nextPage
 import android.zeryth.launcher.game.download.addon.platform.previousPage
@@ -135,8 +136,15 @@ private class SearchScreenViewModel(
         currentSearchVersionJob = viewModelScope.launch {
             val allVersions = MinecraftVersions.allVersions.value
             val result: List<String> = if (searchPlatform == Platform.HORIZON) {
-                val supported = RustEngineSupport
-                    .versionsFor(RustEngineKind.HORIZON)
+                val catalogVersions = runCatching {
+                    HorizonCatalogRepository.catalog().projects
+                        .flatMap { project -> project.versions }
+                        .map { it.game }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                }.getOrDefault(emptyList())
+                val supported = (RustEngineSupport.versionsFor(RustEngineKind.HORIZON) + catalogVersions)
+                    .distinct()
                     .sortedDescending()
                 if (version.isEmpty()) {
                     supported

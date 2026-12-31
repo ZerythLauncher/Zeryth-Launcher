@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.platform.PlatformSearchData
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonResourcePackCategory
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.CurseForgeResourcePackCategory
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.ModrinthFeatures
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.ModrinthResourcePackCategory
@@ -53,11 +54,12 @@ fun SearchResourcePackScreen(
         onPlatformChange = {
             MiscSettings.searchResourcePackPlatform.save(it)
         },
+        availablePlatforms = listOf(Platform.CURSEFORGE, Platform.MODRINTH, Platform.HORIZON),
         getCategories = { platform ->
             when (platform) {
                 Platform.CURSEFORGE -> CurseForgeResourcePackCategory.entries
                 Platform.MODRINTH -> ModrinthResourcePackCategory.entries
-                Platform.HORIZON -> emptyList()
+                Platform.HORIZON -> HorizonResourcePackCategory.entries
             }
         },
         mapCategories = { platform, string ->
@@ -69,7 +71,9 @@ fun SearchResourcePackScreen(
                 Platform.CURSEFORGE -> {
                     CurseForgeResourcePackCategory.entries.find { it.describe() == string }
                 }
-                Platform.HORIZON -> null
+                Platform.HORIZON -> {
+                    HorizonResourcePackCategory.entries.find { it.value == string }
+                }
             }
         },
         swapToDownload = swapToDownload,

@@ -756,6 +756,8 @@
     <string name="download_addon_category_miscellaneous">Miscellaneous</string>
     <!-- Resource pack resolution filter in the download search, here 16x16 pixel textures -->
     <string name="download_addon_category_16x">16x16 Pixels</string>
+    <string name="download_addon_category_themed">Themed</string>
+    <string name="download_addon_category_simplistic">Simplistic</string>
     <!-- Resource pack resolution filter in the download search, here 32x32 pixel textures -->
     <string name="download_addon_category_32x">32x32 Pixels</string>
     <!-- Resource pack resolution filter in the download search, here 64x64 pixel textures -->

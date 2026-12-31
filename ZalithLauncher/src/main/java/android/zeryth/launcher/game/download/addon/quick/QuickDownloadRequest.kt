@@ -128,11 +128,9 @@ internal sealed interface QuickCompatibilitySummary {
             localLoaders: List<String>
         ): QuickCompatibility {
             if (gameVersions.isEmpty()) return QuickCompatibility.UNKNOWN
-            return if (gameVersion in gameVersions) {
-                QuickCompatibility.COMPATIBLE
-            } else {
-                QuickCompatibility.INCOMPATIBLE
-            }
+            // Horizon 引擎按当前固定构建装载目录条目；本地非 Horizon 版本
+            // 已由 QuickDownloadRequest.compatibilityWith 判为不兼容。
+            return QuickCompatibility.COMPATIBLE
         }
     }
 

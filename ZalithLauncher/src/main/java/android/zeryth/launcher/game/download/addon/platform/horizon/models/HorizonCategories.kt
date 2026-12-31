@@ -117,3 +117,29 @@ enum class HorizonShadersCategory(
 
 fun String.toHorizonShadersCategory(): HorizonShadersCategory? =
     HorizonShadersCategory.entries.firstOrNull { it.value.equals(this, ignoreCase = true) }
+
+/**
+ * Horizon resource-pack categories from the registry's `resourcepack` projects.
+ */
+enum class HorizonResourcePackCategory(
+    val value: String,
+    private val textRes: Int
+) : PlatformFilterCode {
+    PIXELS_16X("16x", R.string.download_addon_category_16x),
+    DECORATION("decoration", R.string.download_addon_category_decoration),
+    BLOCKS("blocks", R.string.download_addon_features_blocks),
+    THEMED("themed", R.string.download_addon_category_themed),
+    VANILLA("vanilla-like", R.string.download_addon_category_vanilla),
+    GUI("gui", R.string.download_addon_features_gui),
+    SIMPLISTIC("simplistic", R.string.download_addon_category_simplistic),
+    FONTS("fonts", R.string.download_addon_features_fonts),
+    AUDIO("audio", R.string.download_addon_features_audio),
+    ENTITIES("entities", R.string.download_addon_features_entities);
+
+    override fun getDisplayName(): Int = textRes
+
+    override fun index(): Int = this.ordinal
+}
+
+fun String.toHorizonResourcePackCategory(): HorizonResourcePackCategory? =
+    HorizonResourcePackCategory.entries.firstOrNull { it.value.equals(this, ignoreCase = true) }

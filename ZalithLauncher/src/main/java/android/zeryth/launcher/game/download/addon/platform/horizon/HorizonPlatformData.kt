@@ -31,8 +31,10 @@ import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
 import android.zeryth.launcher.game.download.addon.platform.UnsupportedClassesException
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModLoader
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonResourcePackCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonShadersCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.toHorizonModCategory
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.toHorizonResourcePackCategory
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.toHorizonShadersCategory
 import android.zeryth.launcher.ui.screens.content.download.addon.elements.AddonPage
 import android.zeryth.launcher.utils.string.parseInstantOrNull
@@ -88,6 +90,10 @@ private fun HorizonProject.displayCategories(classes: PlatformClasses): List<Pla
             .sortedBy { it.index() }
         PlatformClasses.SHADERS -> categories
             .mapNotNull { it.toHorizonShadersCategory() }
+            .distinct()
+            .sortedBy { it.index() }
+        PlatformClasses.RESOURCE_PACK -> categories
+            .mapNotNull { it.toHorizonResourcePackCategory() }
             .distinct()
             .sortedBy { it.index() }
         else -> return null
