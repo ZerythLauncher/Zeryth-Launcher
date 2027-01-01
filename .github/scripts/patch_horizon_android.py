@@ -147,11 +147,13 @@ home fallback patch is needed.
    expressions/results.
 """
 import pathlib
+import shutil
 import sys
 
 ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "horizon-src")
 CRATES = ROOT / "crates"
 CLIENT = CRATES / "horizon-client"
+UI = CRATES / "horizon-client-ui"
 
 
 def read(path: pathlib.Path) -> str:
@@ -172,6 +174,63 @@ def replace_once(path: pathlib.Path, old: str, new: str, marker: str) -> None:
         )
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
     print(f"patch: {path.relative_to(ROOT)}: patched ({marker!r})")
+
+
+# --- 1b. Re-home the touch module (upstream moved it render -> ui; move it back).
+# At the pinned fbf1ec3 (launcher 0.2.156) the touch controls lived in
+# horizon-client-render and every Zeryth patch targets that crate. At 766fbfb
+# (launcher 0.2.179) upstream moved the module to horizon-client-ui (the files
+# are byte-identical; only the crate home changed). Restore the render location
+# so the C1/C2/C5/H9+ patches keep their anchors, then re-point the few
+# upstream references. Idempotent: a second run finds the module already home.
+def _touch_moved() -> bool:
+    return (CRATES / "horizon-client-render" / "src" / "touch.rs").is_file()
+
+
+if not _touch_moved():
+    src_touch = UI / "src" / "touch"
+    if not (UI / "src" / "touch.rs").is_file() or not src_touch.is_dir():
+        raise SystemExit("patch: missing crates/horizon-client-ui/src/touch (pin drift?)")
+    shutil.move(
+        str(UI / "src" / "touch.rs"),
+        str(CRATES / "horizon-client-render" / "src" / "touch.rs"),
+    )
+    shutil.move(str(src_touch), str(CRATES / "horizon-client-render" / "src" / "touch"))
+    print("patch: moved horizon-client-ui/src/touch -> horizon-client-render/src/touch")
+    for candidate in sorted(CRATES.rglob("*.rs")):
+        try:
+            text0 = candidate.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "horizon_client_ui::touch" in text0:
+            candidate.write_text(
+                text0.replace("horizon_client_ui::touch", "horizon_client_render::touch"),
+                encoding="utf-8",
+            )
+    print("patch: re-pointed horizon_client_ui::touch -> horizon_client_render::touch")
+    # render lib.rs: declare the module (alphabetical; touch sits between trims and ui).
+    replace_once(
+        CRATES / "horizon-client-render" / "src" / "lib.rs",
+        "pub mod trims;\npub mod ui;\n",
+        "pub mod trims;\npub mod touch;\npub mod ui;\n",
+        "pub mod touch;",
+    )
+    # ui lib.rs: drop the moved module and keep `crate::touch` resolving for the
+    # C2 options page via the render re-export list.
+    replace_once(
+        UI / "src" / "lib.rs",
+        "    split_map, text, ui, widgets, window,\n",
+        "    split_map, text, touch, ui, widgets, window,\n",
+        "    split_map, text, touch, ui, widgets, window,",
+    )
+    ui_lib_text = (UI / "src" / "lib.rs").read_text(encoding="utf-8")
+    if "pub mod touch;\n" in ui_lib_text:
+        (UI / "src" / "lib.rs").write_text(
+            ui_lib_text.replace("pub mod touch;\n", ""), encoding="utf-8"
+        )
+        print("patch: crates/horizon-client-ui/src/lib.rs: removed pub mod touch")
+else:
+    print("patch: touch already in horizon-client-render")
 
 
 # --- 2. android_main.rs ----------------------------------------------------
@@ -1231,8 +1290,12 @@ replace_once(
 
 # --- game.rs: missing_resources branch --------------------------------------
 game_rs = CLIENT / "src" / "game.rs"
+game_init_rs = CLIENT / "src" / "game" / "loop_split" / "game_init.rs"
+game_window_events_rs = CLIENT / "src" / "game" / "loop_split" / "game_window_events.rs"
+game_render_scene_rs = CLIENT / "src" / "game" / "loop_split" / "game_render_scene.rs"
+game_raycast_rs = CLIENT / "src" / "game" / "loop_split" / "game_raycast.rs"
 replace_once(
-    game_rs,
+    game_init_rs,
     '''    if let Some(error) = missing_resources(&vanilla_root, horizon_hooks::engine::get_the_game()) {
         // The game build started by hand (the release's zip), not by the
         // launcher: a window says where to get it. Scripts and servers get
@@ -1506,17 +1569,17 @@ replace_once(
     "        #[cfg(not(target_os = \"android\"))]\n"
     "        std::process::exit(game::exit_code::RESTART);\n"
     "    }\n",
-    "Zeryth Android: no process exit on restart",
+    "Zeryth Android: no process exit under the JNI attachment guards",
 )
 replace_once(
-    game_rs,
+    game_init_rs,
     '    crate::android_main::bootlog("game: missing_resources=None");\n',
     '    crate::android_main::bootlog("game: missing_resources=None");\n'
     '    crate::android_main::bootlog("game: post-check start (settings, mods, registration)");\n',
     "game: post-check start (settings, mods, registration)",
 )
 replace_once(
-    game_rs,
+    game_init_rs,
     "    if !synchronous_startup(&options) {\n"
     "        return run_loading(options, early_settings, vanilla_root, None, started);\n"
     "    }\n",
@@ -2196,7 +2259,14 @@ replace_once(
     ls_rs,
     "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
     "        match self {\n"
-    "            App::Loading(loading) => loading.window_event(event_loop, id, event),\n"
+    "            App::Loading(loading) => {\n"
+    "                let _resize = if matches!(event, WindowEvent::Resized(_)) {\n"
+    "                    startup::quiet_step(\"loading.resize\")\n"
+    "                } else {\n"
+    "                    None\n"
+    "                };\n"
+    "                loading.window_event(event_loop, id, event);\n"
+    "            }\n"
     "            App::Ready(game) => game.window_event(event_loop, id, event),\n"
     "        }\n"
     "    }\n",
@@ -2222,7 +2292,14 @@ replace_once(
     "            }\n"
     "        }\n"
     "        match self {\n"
-    "            App::Loading(loading) => loading.window_event(event_loop, id, event),\n"
+    "            App::Loading(loading) => {\n"
+    "                let _resize = if matches!(event, WindowEvent::Resized(_)) {\n"
+    "                    startup::quiet_step(\"loading.resize\")\n"
+    "                } else {\n"
+    "                    None\n"
+    "                };\n"
+    "                loading.window_event(event_loop, id, event);\n"
+    "            }\n"
     "            App::Ready(game) => game.window_event(event_loop, id, event),\n"
     "        }\n"
     "    }\n",
@@ -2230,13 +2307,25 @@ replace_once(
 )
 
 # 9b. Game's ApplicationHandler (window_handler.rs; used by paths that call it
-# directly, e.g. split/repro handlers that bypass loading_screen::App).
+# directly, e.g. split/repro handlers that bypass loading_screen::App). The
+# touch interception lives at the top of `window_input`, before the ios block
+# and the handle_window_event routing (play_touch/menu_touch).
 wh_rs = CLIENT / "src" / "game" / "runtime" / "window_handler.rs"
 replace_once(
     wh_rs,
-    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "    pub(super) fn window_input(\n"
+    "        &mut self,\n"
+    "        event_loop: &ActiveEventLoop,\n"
+    "        id: WindowId,\n"
+    "        event: WindowEvent,\n"
+    "    ) {\n"
     "        // ios: fingers drive the touch controls (game/interface/touch_input.rs).\n",
-    "    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {\n"
+    "    pub(super) fn window_input(\n"
+    "        &mut self,\n"
+    "        event_loop: &ActiveEventLoop,\n"
+    "        id: WindowId,\n"
+    "        event: WindowEvent,\n"
+    "    ) {\n"
     "        if matches!(event, WindowEvent::Touch(_)) {\n"
     "            // Zeryth C1: in play the in-engine MCPE touch controls (when\n"
     "            // active: Android, no zeryth-controls.json marker) consume\n"
@@ -2253,7 +2342,7 @@ replace_once(
     "                return;\n"
     "            }\n"
     "            for synthetic in crate::android_main::touch_events(&event) {\n"
-    "                self.window_event(event_loop, id, synthetic);\n"
+    "                self.window_input(event_loop, id, synthetic);\n"
     "            }\n"
     "            return;\n"
     "        }\n"
@@ -2329,17 +2418,13 @@ replace_once(
 # (the viewport aspect follows the first Resized/touch; TouchControls defaults
 # 16:9 until then) and stat the marker once at startup.
 replace_once(
-    game_rs,
+    game_init_rs,
     "            // A missing or unreadable file gives the defaults; mod buttons are\n"
     "            // merged at read time, never persisted.\n"
-    "            touch_settings: horizon_client_render::touch::Settings::load(\n"
-    "                &Self::touch_settings_path(),\n"
-    "            ),\n",
+    "            touch_settings: horizon_client_render::touch::Settings::load(&Self::touch_settings_path()),\n",
     "            // A missing or unreadable file gives the defaults; mod buttons are\n"
     "            // merged at read time, never persisted.\n"
-    "            touch_settings: horizon_client_render::touch::Settings::load(\n"
-    "                &Self::touch_settings_path(),\n"
-    "            ),\n"
+    "            touch_settings: horizon_client_render::touch::Settings::load(&Self::touch_settings_path()),\n"
     "            touch_controls: {\n"
     "                let mut controls = horizon_client_render::touch::TouchControls::default();\n"
     "                controls.settings = horizon_client_render::touch::Settings::load(\n"
@@ -2354,7 +2439,7 @@ replace_once(
 
 # 10d. Game's Touch handling: feed TouchControls while MCPE owns play.
 replace_once(
-    game_rs,
+    game_window_events_rs,
     "        if matches!(event, WindowEvent::Touch(_)) && !self.scripted_run() {\n"
     "            self.last_input = Instant::now();\n"
     "        }\n",
@@ -2465,7 +2550,7 @@ replace_once(
 
 # 10e. Resized: keep the touch controls' aspect in sync with the surface.
 replace_once(
-    game_rs,
+    game_window_events_rs,
     "                WindowEvent::Resized(size) => {\n"
     "                    if let Some(r) = &mut self.renderer {\n"
     "                        r.resize(size.width, size.height);\n"
@@ -2523,13 +2608,13 @@ replace_once(
     ht_rs,
     "    pub(in crate::game) fn hud_reusable(&self) -> bool {\n"
     "        use mod_api::{__private::listened, HookId};\n"
-    "        self.screen == Screen::Playing\n",
+    "        (self.screen == Screen::Playing || self.chat_reusable())\n",
     "    pub(in crate::game) fn hud_reusable(&self) -> bool {\n"
     "        use mod_api::{__private::listened, HookId};\n"
     "        // Zeryth C1: the MCPE touch controls are redrawn every frame.\n"
     "        !self.mcpe_touch_active()\n"
-    "            && self.screen == Screen::Playing\n",
-    "!self.mcpe_touch_active()\n            && self.screen == Screen::Playing",
+    "            && (self.screen == Screen::Playing || self.chat_reusable())\n",
+    "!self.mcpe_touch_active()\n            && (self.screen == Screen::Playing || self.chat_reusable())",
 )
 
 # 10i. pad/mod.rs: marker refresh + mcpe_touch_active + token/tap dispatch.
@@ -2732,7 +2817,9 @@ replace_once(
 # "Touch Controls..."), hotbar tap, icon buttons, tap-scheme aiming and the
 # Starling touch-look sensitivity ratio.
 settings_rs = CRATES / "horizon-client-render" / "src" / "settings.rs"
-opt_rs = CRATES / "horizon-client-render" / "src" / "options_ui.rs"
+opt_rs = CRATES / "horizon-client-ui" / "src" / "options_ui.rs"
+opt_opt_rs = CRATES / "horizon-client-ui" / "src" / "options_ui" / "opt.rs"
+rows_rs = CRATES / "horizon-client-ui" / "src" / "options_ui" / "rows.rs"
 options_rs = CLIENT / "src" / "game" / "interface" / "options.rs"
 play_keys_rs = CLIENT / "src" / "game" / "interface" / "play_keys.rs"
 hand_rs = CLIENT / "src" / "game" / "items" / "hand.rs"
@@ -2741,10 +2828,10 @@ remote_input_rs = CLIENT / "src" / "game" / "network" / "remote" / "input.rs"
 # 11a. render Settings: the touch layout lives in Settings for the options UI.
 replace_once(
     settings_rs,
-    r"""    pub packs_override_leaves: Option<bool>,
+    r"""    pub leaf_culling_support: Option<crate::resource_source::LeafCullingSupport>,
 }
 """,
-    r"""    pub packs_override_leaves: Option<bool>,
+    r"""    pub leaf_culling_support: Option<crate::resource_source::LeafCullingSupport>,
     /// The touch controls layout (`horizon-touch.json`), edited by the Touch
     /// Controls options page (Zeryth C2; loaded/saved by the game, not options.txt).
     pub touch: crate::touch::Settings,
@@ -2755,14 +2842,14 @@ replace_once(
 replace_once(
     settings_rs,
     r"""            running_pack: None,
-            packs_override_leaves: None,
+            leaf_culling_support: None,
         }
     }
 }
 fn put_f(f: &mut OptionsFile, key: &str, v: f32) {
 """,
     r"""            running_pack: None,
-            packs_override_leaves: None,
+            leaf_culling_support: None,
             touch: Default::default(),
         }
     }
@@ -2773,17 +2860,17 @@ fn put_f(f: &mut OptionsFile, key: &str, v: f32) {
 )
 replace_once(
     settings_rs,
-    r"""            packs_override_leaves: None,
+    r"""            leaf_culling_support: None,
             auto_jump: f.bool("autoJump"),
 """,
-    r"""            packs_override_leaves: None,
+    r"""            leaf_culling_support: None,
             touch: Default::default(),
             auto_jump: f.bool("autoJump"),
 """,
     "            touch: Default::default(),\n            auto_jump: f.bool(\"autoJump\"),",
 )
 replace_once(
-    settings_rs,
+    opt_opt_rs,
     r"""    /// `Options.maxAnisotropyBit`.
     MaxAnisotropy,
 }
@@ -2841,7 +2928,7 @@ replace_once(
     '            Page::Touch => "Touch Controls",',
 )
 replace_once(
-    opt_rs,
+    rows_rs,
     r"""            Page::Controls => {
                 let mut rows = vec![Row::Buttons(
                     button(
@@ -2896,7 +2983,7 @@ replace_once(
     'Text::literal("Touch Controls...")',
 )
 replace_once(
-    opt_rs,
+    rows_rs,
     r"""            Page::Mouse => pairs(MOUSE_OPTIONS),
 """,
     r"""            Page::Touch => {
@@ -2937,7 +3024,7 @@ replace_once(
     "            Page::Touch => {",
 )
 replace_once(
-    opt_rs,
+    opt_opt_rs,
     r"""            Opt::MusicToast => "options.musicToast",
             Opt::Page(page, row) => pages::slider_caption(page, row),
 """,
@@ -2968,7 +3055,7 @@ replace_once(
     '            Opt::TouchMode => "Control scheme",',
 )
 replace_once(
-    opt_rs,
+    opt_opt_rs,
     r"""            Opt::Page(page, row) => pages::slider_kind(page, row),
             _ => Kind::Cycle,
         }
@@ -2992,7 +3079,7 @@ replace_once(
     "            Opt::TouchSensitivity => unit(s.touch.sensitivity, 0.1, 3.0),",
 )
 replace_once(
-    opt_rs,
+    opt_opt_rs,
     r"""        let c = self.caption();
         match self {
             Opt::ChatDelay => chat_delay_label(s),
@@ -3064,7 +3151,7 @@ replace_once(
     "        let touch_value = match self {",
 )
 replace_once(
-    opt_rs,
+    opt_opt_rs,
     r"""            Opt::Page(page, row) => pages::slide(page, row, v),
             _ => {}
         }
@@ -3086,7 +3173,7 @@ replace_once(
     "            Opt::TouchSensitivity => s.touch.sensitivity = 0.1 + v * 2.9,",
 )
 replace_once(
-    opt_rs,
+    opt_opt_rs,
     r"""            Opt::PadRadialMode | Opt::PadRadialStick => self.radial_step(s, back),
             _ => {}
         }
@@ -3250,7 +3337,7 @@ replace_once(
     "    touch_settings_dirty: bool,",
 )
 replace_once(
-    game_rs,
+    game_init_rs,
     r"""            zeryth_overlay: crate::android_main::zeryth_controls_present(&Self::game_dir()),
 """,
     r"""            zeryth_overlay: crate::android_main::zeryth_controls_present(&Self::game_dir()),
@@ -3380,7 +3467,7 @@ replace_once(
     "    zeryth_jni_touch: std::cell::Cell<bool>,",
 )
 replace_once(
-    game_rs,
+    game_init_rs,
     r"""            touch_settings_dirty: false,
 """,
     r"""            touch_settings_dirty: false,
@@ -3389,7 +3476,7 @@ replace_once(
     "            zeryth_jni_touch: Default::default(),",
 )
 replace_once(
-    game_rs,
+    game_window_events_rs,
     r"""            if self.mcpe_touch_active() {
                 let size = self
                     .window
@@ -3449,22 +3536,22 @@ _look_new = (
     "                    self.mcpe_apply_look(delta, width, height);\n"
     "                }\n"
 )
-replace_once(game_rs, _look_old, _look_new, "self.mcpe_apply_look(delta, width, height);")
+replace_once(game_window_events_rs, _look_old, _look_new, "self.mcpe_apply_look(delta, width, height);")
 replace_once(
-    game_rs,
-    r"""                        if self.fps_at.elapsed() >= Duration::from_secs(1) {
-                            self.fps = self.fps_frames as f32 / self.fps_at.elapsed().as_secs_f32();
-                            self.fps_frames = 0;
-                            self.fps_at = Instant::now();
-                        }
+    game_window_events_rs,
+    r"""            if self.fps_at.elapsed() >= Duration::from_secs(1) {
+                self.fps = self.fps_frames as f32 / self.fps_at.elapsed().as_secs_f32();
+                self.fps_frames = 0;
+                self.fps_at = Instant::now();
+            }
 """,
-    r"""                        if self.fps_at.elapsed() >= Duration::from_secs(1) {
-                            self.fps = self.fps_frames as f32 / self.fps_at.elapsed().as_secs_f32();
-                            self.fps_frames = 0;
-                            self.fps_at = Instant::now();
-                            // Zeryth C3: nativeGetZerythFps reads the rolling FPS.
-                            crate::android_main::zeryth_set_fps(self.fps.round() as i32);
-                        }
+    r"""            if self.fps_at.elapsed() >= Duration::from_secs(1) {
+                self.fps = self.fps_frames as f32 / self.fps_at.elapsed().as_secs_f32();
+                self.fps_frames = 0;
+                self.fps_at = Instant::now();
+                // Zeryth C3: nativeGetZerythFps reads the rolling FPS.
+                crate::android_main::zeryth_set_fps(self.fps.round() as i32);
+            }
 """,
     "crate::android_main::zeryth_set_fps(self.fps.round() as i32);",
 )
@@ -3951,7 +4038,7 @@ replace_once(
 # suppression static mirrors Game.zeryth_overlay from the first frame). Log
 # only when the overlay is active at launch.
 replace_once(
-    game_rs,
+    game_init_rs,
     "            zeryth_overlay: crate::android_main::zeryth_controls_present(&Self::game_dir()),\n",
     "            // Zeryth C4: the render suppression gate mirrors the marker\n"
     "            // from the first frame; refresh keeps it in sync after that.\n"
@@ -5597,7 +5684,7 @@ replace_once(
 # 14c. game.rs: touch settings path for the editor's save/presets; editor touch
 # routing in the Touch arm; editor keyboard handling (Back/key capture/text).
 replace_once(
-    game_rs,
+    game_init_rs,
     "            touch_controls: {\n"
     "                let mut controls = horizon_client_render::touch::TouchControls::default();\n"
     "                controls.settings = horizon_client_render::touch::Settings::load(\n"
@@ -5617,7 +5704,7 @@ replace_once(
     "controls.settings_path = Some(Self::touch_settings_path());",
 )
 replace_once(
-    game_rs,
+    game_window_events_rs,
     "            if self.zeryth_jni_touch.replace(false) || self.mcpe_touch_active() {\n"
     "                let size = self\n",
     "            // Zeryth C5: while the MCPE touch layout editor is open it owns\n"
@@ -5647,7 +5734,7 @@ replace_once(
     "self.touch_controls.update(touch.id, point, started, ended);",
 )
 replace_once(
-    game_rs,
+    game_window_events_rs,
     "        // Fullscreen is a window shortcut, before screens consume keyboard input.\n",
     "        // Zeryth C5: the MCPE layout editor owns the keyboard while open\n"
     "        // (Starling's mobile_back_key): Back/Escape backs out of a sub-dialog\n"
@@ -5900,7 +5987,7 @@ replace_once(
     "    zeryth_mcpe_active: bool,",
 )
 replace_once(
-    game_rs,
+    game_init_rs,
     "            zeryth_jni_touch: Default::default(),\n",
     "            zeryth_jni_touch: Default::default(),\n"
     "            zeryth_mcpe_active: false,\n"
@@ -5908,7 +5995,7 @@ replace_once(
     "            zeryth_mcpe_active: false,",
 )
 replace_once(
-    game_rs,
+    game_window_events_rs,
     "                // Read when the finger lands (touch.rs snapshots it in land()):\n"
     "                // whether a hold on the world uses the held item.\n"
     "                self.touch_controls.hold_uses_item = self\n"
@@ -6357,9 +6444,9 @@ replace_once(
 # rows while the overlay is active (Starling's hub disables engine controls
 # there; the engine's own page has no such gate in Starling, so this notes the
 # state instead of editing a layout that is not playing).
-opt_rs = CRATES / "horizon-client-render" / "src" / "options_ui.rs"
+opt_rs = CRATES / "horizon-client-ui" / "src" / "options_ui.rs"
 replace_once(
-    opt_rs,
+    rows_rs,
     "            Page::Touch => {\n"
     "                let mut rows = vec![Row::Header(\"Movement & Look Sensitivity\")];\n"
     "                rows.push(Row::Big(Opt::TouchMode));\n",
@@ -7124,7 +7211,7 @@ replace_once(
     "zeryth_fps_frames: u64,",
 )
 replace_once(
-    game_rs,
+    game_init_rs,
     "            fps_frames: 0,\n"
     "            fps_at: now,\n",
     "            fps_frames: 0,\n"
@@ -7144,7 +7231,7 @@ replace_once(
     "zeryth_route_bits: u8,",
 )
 replace_once(
-    game_rs,
+    game_init_rs,
     "            zeryth_mcpe_active: false,\n"
     "            zeryth_touch_holding: false,\n",
     "            zeryth_mcpe_active: false,\n"
@@ -7239,8 +7326,8 @@ replace_once(
     "            self.touch_controls.close_drawer();\n"
     "            // Zeryth H15: overlay touches never queue MCPE clicks, so any\n"
     "            // tap click still queued is dropped with its point.\n"
-    "            self.attack_clicks.clear();\n"
-    "            self.use_clicks.clear();\n"
+    "            self.hand_input.attack.clear();\n"
+    "            self.hand_input.use_item.clear();\n"
     "            if let Some(remote) = self.remote.as_mut() {\n"
     "                drop(remote.input.take_queued());\n"
     "            }\n"
@@ -7454,7 +7541,7 @@ replace_once(
 
 # 19f. game.rs: hide the block outline in the tap schemes without an aim.
 replace_once(
-    game_rs,
+    game_render_scene_rs,
     "        let draw_outline =\n"
     "            block_outline_drawn(self.ui.hide_gui, entity_targeted, can_build, panorama);\n",
     "        // Zeryth H13: Starling's touch_hides_outline — in the tap schemes the\n"
@@ -7993,8 +8080,8 @@ replace_once(
     "            self.touch_controls.clear();\n"
     "            // Zeryth H15: a mode switch drops queued tap clicks with their\n"
     "            // points, like every other release on the change.\n"
-    "            self.attack_clicks.clear();\n"
-    "            self.use_clicks.clear();\n"
+    "            self.hand_input.attack.clear();\n"
+    "            self.hand_input.use_item.clear();\n"
     "            if let Some(remote) = self.remote.as_mut() {\n"
     "                drop(remote.input.take_queued());\n"
     "            }\n"
@@ -8016,7 +8103,7 @@ replace_once(
     "zeryth_tap_bits: u8,",
 )
 replace_once(
-    game_rs,
+    game_init_rs,
     "            zeryth_route_bits: 0,\n",
     "            zeryth_route_bits: 0,\n"
     "            zeryth_tap_bits: 0,\n",
@@ -8513,22 +8600,22 @@ replace_once(
 )
 replace_once(
     hand_rs,
-    "            let attack_clicks = self.attack_clicks.take_tick();\n"
-    "            let use_clicks = self.use_clicks.take_tick();\n"
+    "            let attack_clicks = self.hand_input.attack.take_tick();\n"
+    "            let use_clicks = self.hand_input.use_item.take_tick();\n"
     "            let mut world = GameHands {\n"
     "                game: self,\n"
     "                error: None,\n"
     "            };\n"
     "            clicks.tick(&mut world, attack_clicks, 0, down, false);\n",
     "            // Zeryth H15: each queued click carries the point its tap aimed at.\n"
-    "            let attack_points = self.attack_clicks.take_tick_points();\n"
-    "            let use_points = self.use_clicks.take_tick_points();\n"
+    "            let attack_points = self.hand_input.attack.take_tick_points();\n"
+    "            let use_points = self.hand_input.use_item.take_tick_points();\n"
     "            let mut world = GameHands {\n"
     "                game: self,\n"
     "                error: None,\n"
     "            };\n"
     "            clicks.tick_points(&mut world, &attack_points, &[], down, false);\n",
-    "let attack_points = self.attack_clicks.take_tick_points();",
+    "let attack_points = self.hand_input.attack.take_tick_points();",
 )
 replace_once(
     hand_rs,
@@ -8597,7 +8684,7 @@ replace_once(
     "    tap_aim: std::cell::Cell<Option<[f32; 2]>>,\n    /// Zeryth H15: the surface point for the next queued click",
 )
 replace_once(
-    game_rs,
+    game_init_rs,
     "            zeryth_jni_touch: Default::default(),\n",
     "            zeryth_jni_touch: Default::default(),\n"
     "            tap_aim: Default::default(),\n"
@@ -8605,9 +8692,11 @@ replace_once(
     "            tap_aim: Default::default(),\n            tap_click_point: Default::default(),",
 )
 replace_once(
-    game_rs,
-    "    fn aim(&self) -> Option<([f64; 3], [f64; 3])> {\n"
-    "        // Minecraft.pick: from the camera entity's eyes along its view\n",
+    game_raycast_rs,
+    "    pub(super) fn aim(&self) -> Option<([f64; 3], [f64; 3])> {\n"
+    "        let (eye, dir) = self.view_aim()?;\n"
+    "        Some((eye, self.crosshair_direction(eye).unwrap_or(dir)))\n"
+    "    }\n",
     "    /// Zeryth H15: run one click action with `point` as its aim surface point\n"
     "    /// (`None`: the ordinary camera aim), restoring the previous point after\n"
     "    /// it returns, early returns included.\n"
@@ -8637,7 +8726,7 @@ replace_once(
     "        }\n"
     "        self.touch_controls.aim\n"
     "    }\n"
-    "    fn aim(&self) -> Option<([f64; 3], [f64; 3])> {\n"
+    "    pub(super) fn aim(&self) -> Option<([f64; 3], [f64; 3])> {\n"
     "        // Zeryth H15: a touch click aims through its own surface point\n"
     "        // (`screen_direction`) for the one action that consumes it; a\n"
     "        // long-press hold aims at the held finger's point. Crosshair, split\n"
@@ -8669,35 +8758,11 @@ replace_once(
     "            );\n"
     "            return Some((origin, dir));\n"
     "        }\n"
-    "        // Minecraft.pick: from the camera entity's eyes along its view\n",
+    "        let (eye, dir) = self.view_aim()?;\n"
+    "        Some((eye, self.crosshair_direction(eye).unwrap_or(dir)))\n"
+    "    }\n",
     "    pub(in crate::game) fn with_tap_aim<R>(",
 )
-replace_once(
-    game_rs,
-    "        if let Some(hit) = self.tick_hit.get() {\n"
-    "            return hit;\n"
-    "        }\n",
-    "        // Zeryth H15: a tap's click re-picks along its own point; the tick's\n"
-    "        // cached crosshair hit covers only ordinary clicks.\n"
-    "        if let Some(hit) = self\n"
-    "            .tick_hit\n"
-    "            .get()\n"
-    "            .filter(|_| self.tap_aim.get().is_none())\n"
-    "        {\n"
-    "            return hit;\n"
-    "        }\n",
-    ".tick_hit\n            .get()\n            .filter(|_| self.tap_aim.get().is_none())",
-)
-replace_once(
-    game_rs,
-    "        if let Some(hit) = self.tick_mob {\n"
-    "            // The tick's pick was cached before its clicks ran: a mob one of them discarded\n",
-    "        // Zeryth H15: a tap's click re-picks mobs along its own point.\n"
-    "        if let Some(hit) = self.tick_mob.filter(|_| self.tap_aim.get().is_none()) {\n"
-    "            // The tick's pick was cached before its clicks ran: a mob one of them discarded\n",
-    "self.tick_mob.filter(|_| self.tap_aim.get().is_none())",
-)
-
 # 21i. native_mapping_presses.rs: the click the tap's press queues carries the
 # point left by mcpe_dispatch_tap.
 replace_once(
@@ -8723,19 +8788,19 @@ replace_once(
 )
 replace_once(
     native_presses_rs,
-    "            MouseButton::Left => self.attack_clicks.press(),\n",
-    "            MouseButton::Left => self.attack_clicks.press_at(tap_point),\n",
-    "MouseButton::Left => self.attack_clicks.press_at(tap_point),",
+    "            MouseButton::Left => self.hand_input.attack.press(),\n",
+    "            MouseButton::Left => self.hand_input.attack.press_at(tap_point),\n",
+    "MouseButton::Left => self.hand_input.attack.press_at(tap_point),",
 )
 replace_once(
     native_presses_rs,
     "                if self.using.is_none() {\n"
-    "                    self.use_clicks.press();\n"
+    "                    self.hand_input.use_item.press();\n"
     "                }\n",
     "                if self.using.is_none() {\n"
-    "                    self.use_clicks.press_at(tap_point);\n"
+    "                    self.hand_input.use_item.press_at(tap_point);\n"
     "                }\n",
-    "self.use_clicks.press_at(tap_point);",
+    "self.hand_input.use_item.press_at(tap_point);",
 )
 
 # 21j. pad/mod.rs: the tap passes its own point into the press, and the
@@ -10387,7 +10452,7 @@ replace_once(
     "fn zeryth_set_cache_dir(",
 )
 replace_once(
-    game_rs,
+    game_init_rs,
     "    if options.prepare_caches {\n"
     "        let cache_dir = std::env::current_dir()?.join(\".horizon-cache\");\n",
     "    if options.prepare_caches {\n"
@@ -10399,7 +10464,7 @@ replace_once(
     "zeryth-cache:prepare",
 )
 replace_once(
-    game_rs,
+    game_init_rs,
     "    let cache_dir = std::env::current_dir()?.join(\".horizon-cache\");\n"
     "    horizon_client::lan::recipe_snapshot::set_cache_dir(cache_dir.clone());\n"
     "    horizon_client::hud::decode_cache::set_cache_dir(&cache_dir);\n",
@@ -10620,7 +10685,6 @@ replace_once(
 module_cache_rs = CRATES / "horizon-mod-wasm" / "src" / "module_cache.rs"
 replace_once(
     module_cache_rs,
-    "        #[cfg(unix)]\n"
     "        let child = if cfg!(test) {\n"
     "            None\n"
     "        } else {\n"
@@ -10628,9 +10692,7 @@ replace_once(
     "                production_command as fn(&Path, &str) -> std::process::Command,\n"
     "                self.budget.limit,\n"
     "            ))\n"
-    "        };\n"
-    "        #[cfg(not(unix))]\n"
-    "        let child = None;\n",
+    "        };\n",
     "        // zeryth-wasm-cache:android — Android has no standalone game executable\n"
     "        // to spawn (current_exe() is app_process), so compile and cache in-process.\n"
     "        #[cfg(all(unix, not(target_os = \"android\")))]\n"
@@ -10857,18 +10919,18 @@ replace_once(
     "zeryth_hub_open()",
 )
 replace_once(
-    game_rs,
-    "                WindowEvent::Focused(focused) => {\n"
-    "                    self.focused = focused;\n"
-    "                    self.focus_lost = (!focused).then(Instant::now);\n"
-    "                    if focused {\n"
-    "                        self.regrab_on_refocus();\n",
-    "                WindowEvent::Focused(focused) => {\n"
-    "                    self.focused = focused;\n"
-    "                    self.focus_lost = (!focused).then(Instant::now);\n"
-    "                    if focused {\n"
-    "                        crate::android_main::zeryth_set_hub_open(false);\n"
-    "                        self.regrab_on_refocus();\n",
+    game_window_events_rs,
+    "    pub(super) fn update_window_focus(&mut self, focused: bool) {\n"
+    "        self.focused = focused;\n"
+    "        self.focus_lost = (!focused).then(Instant::now);\n"
+    "        if focused {\n"
+    "            self.regrab_on_refocus();\n",
+    "    pub(super) fn update_window_focus(&mut self, focused: bool) {\n"
+    "        self.focused = focused;\n"
+    "        self.focus_lost = (!focused).then(Instant::now);\n"
+    "        if focused {\n"
+    "            crate::android_main::zeryth_set_hub_open(false);\n"
+    "            self.regrab_on_refocus();\n",
     "crate::android_main::zeryth_set_hub_open(false);",
 )
 

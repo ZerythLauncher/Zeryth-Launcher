@@ -47,7 +47,7 @@ object RustContentStore {
 
     // Horizon engine build and on-device layout (see the Horizon native-mod
     // helpers at the end of this file).
-    const val HORIZON_ENGINE_BUILD_ID = "fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6"
+    const val HORIZON_ENGINE_BUILD_ID = "766fbfb08e1ba9ccee5f9847661ff71e85dd708a"
     const val HORIZON_CATALOG_URL = "https://horizon-rust.github.io/horizon-mods/index.json"
     const val HORIZON_MODS_DIR = "horizon-mods"
     const val HORIZON_NATIVE_MODS_DIR = "horizon-native-mods"

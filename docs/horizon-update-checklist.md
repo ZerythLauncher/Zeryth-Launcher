@@ -4,7 +4,7 @@ How to move Zeryth's embedded Horizon engine to a new Horizon release without
 breaking our Android patches, native-mod builds, Mod Lab integration, touch
 controls, overlays, or the on-demand engine packs.
 
-Current pin: **Horizon commit `fbf1ec3bd1fa6b7749fb4e9c66f58f94a2e6c5b6`** (Dec 29),
+Current pin: **Horizon commit `766fbfb08e1ba9ccee5f9847661ff71e85dd708a`** (Jan 1),
 release label **`0.2.179`**, Minecraft **26.4.1**, rustc **1.99.1**, NDK
 **28.2.13676358**. The label must always match the release represented by the
 pinned commit; do not list old versions in the download cards.
@@ -51,7 +51,7 @@ every pin bump must be checked against them.
 | Engine Android patches | `.github/scripts/patch_horizon_android.py` (anchored, idempotent; fails loudly on pin drift) |
 | Horizon SDK / native mod builder | `.github/scripts/horizon_android_sdk.py` (`stage`, `prepare`, `build`, `mods`) |
 | Prepared resources | Horizon prepare steps in `build.yml`: Mojang version `26.4.1`, client/server SHA-1 pins, resource cache keys, `horizon-prepared/26.4.1` |
-| Engine-libs / target caches | `horizon-engine-26.4.1-<hash>` and `horizon-fbf1ec3-arm64-<hash>` in `build.yml` (update short commit prefix on bump) |
+| Engine-libs / target caches | `horizon-engine-26.4.1-<hash>` and `horizon-766fbfb-arm64-<hash>` in `build.yml` (update short commit prefix on bump) |
 | Mod-builds Horizon base | `ZerythLauncher/mod-builds` workflow `horizon-store-base.yml`, `scripts/horizon_store_base.sh` (copies our patch/SDK scripts from the launcher ref), cache `horizon-store9-<build>-arm64-v8a-fast`, `horizon-store/builds.json` |
 | Mod-builds Horizon index | `horizon-mods-<build>/index.json` release produced by `horizon-store-base.yml`/`horizon-catalog.yml`/`horizon-mod.yml`; worker `/h2/...` uses the same `<build>` |
 
@@ -116,7 +116,7 @@ Update every occurrence together:
   - The step name/label that mentions the old short commit.
   - `HORIZON_GAME_BUILD_ID` in both stage and build steps.
   - `engine_pack.py pack` and `resources` `--build` and `--source-offer`.
-  - `horizon-fbf1ec3-arm64-` target-cache key/restore prefix -> new short
+  - `horizon-766fbfb-arm64-` target-cache key/restore prefix -> new short
     commit. (The engine-output cache key hashes the workflow and scripts, so it
     invalidates automatically when the workflow changes; bump the prefix too if
     the Minecraft version changes.)
