@@ -365,7 +365,12 @@ private fun NavigationUI(
                         backToMainScreen = backToMainScreen,
                         version = version,
                         eventViewModel = eventViewModel,
-                        submitError = submitError
+                        submitError = submitError,
+                        swapToDownload = {
+                            backScreenViewModel.navigateToDownload(
+                                targetScreen = backScreenViewModel.downloadModScreen
+                            )
+                        }
                     )
                 }
                 entry<NormalNavKey.Versions.RustSettings> {
