@@ -6,6 +6,7 @@ import android.os.Build
 import android.zeryth.launcher.coroutine.Task
 import android.zeryth.launcher.game.account.Account
 import android.zeryth.launcher.utils.logging.Logger
+import android.zeryth.launcher.utils.network.getSystemDnsServerAddresses
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -88,6 +89,10 @@ object HorizonEngineLauncher {
             // (current_exe() is app_process); stage the pack's shared std
             // member into --home, where horizon-mod-wasm reads it.
             wasmStd.copyTo(File(horizonHome, wasmStd.name), overwrite = true)
+            // Android has no /etc/resolv.conf; write the active network's DNS servers
+            // (plus public fallbacks) where the engine's SRV resolver reads them, so
+            // servers behind `_minecraft._tcp` SRV records resolve and connect.
+            writeResolvConf(horizonHome)
 
             // Original Java jars ([[jar]] in mod manifests) live under --home/jars.
             // The engine never downloads them and a missing jar for a native mod
@@ -163,6 +168,39 @@ object HorizonEngineLauncher {
             )
         }
         LaunchOutcome.Launched
+    }
+
+    /**
+     * Writes `<home>/resolv.conf` for the Horizon engine's SRV resolver. Android has no
+     * /etc/resolv.conf; the engine reads this file (HORIZON_RESOLV_CONF) on Android.
+     * Mirrors the Java launcher's resolv.conf: the active network's DNS servers plus
+     * public fallbacks, keeping link-local addresses out.
+     */
+    private fun writeResolvConf(home: File) {
+        runCatching {
+            val servers = LinkedHashSet<String>()
+            getSystemDnsServerAddresses()
+                ?.filterNot {
+                    it.startsWith("fe80:", ignoreCase = true) ||
+                        it.startsWith("fec0:", ignoreCase = true) ||
+                        it.startsWith("169.254.")
+                }
+                ?.let { servers.addAll(it) }
+            if (java.util.Locale.getDefault().displayName != java.util.Locale.CHINA.displayName) {
+                servers.add("1.1.1.1")
+                servers.add("1.0.0.1")
+            } else {
+                servers.add("223.5.5.5")
+                servers.add("119.29.29.29")
+            }
+            val text = servers.joinToString(separator = "\n") { "nameserver $it" } + "\n"
+            val file = File(home, "resolv.conf")
+            if (!file.exists() || file.readText() != text) {
+                file.writeText(text)
+            }
+        }.onFailure {
+            Logger.warning(TAG, "Failed to write Horizon resolv.conf", it)
+        }
     }
 
 }

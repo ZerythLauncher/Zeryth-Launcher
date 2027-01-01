@@ -10935,4 +10935,76 @@ replace_once(
     "crate::android_main::zeryth_set_hub_open(false);",
 )
 
+# --- 30. Zeryth H28: SRV resolution on Android (no /etc/resolv.conf) ----------
+# Horizon's Minecraft SRV lookup (ServerNameResolver) reads the name servers from
+# /etc/resolv.conf, which Android does not have; the query gets no servers and
+# returns None, so a server behind a `_minecraft._tcp` SRV record (e.g.
+# play.starsarchive.xyz -> jupiter.cheesehosting.net:49105) falls back to
+# host:25565 and fails with connect.failed (both in the server list ping and on
+# join). The launcher writes the active network's DNS servers to
+# <--home>/resolv.conf; horizon-game points HORIZON_RESOLV_CONF at it and the
+# resolver reads that file on Android.
+dns_rs = CRATES / "horizon-protocol" / "src" / "resolver" / "dns.rs"
+replace_once(
+    dns_rs,
+    "/// JNDI reads them from resolv.conf on Unix and from the network adapters on\n"
+    "/// Windows, where it leaves out the scoped IPv6 ones.\n"
+    "#[cfg(unix)]\n"
+    "pub(super) fn system_name_servers() -> Vec<SocketAddr> {\n"
+    "    std::fs::read_to_string(\"/etc/resolv.conf\")\n"
+    "        .map_or_else(|_| Vec::new(), |conf| name_servers(&conf))\n"
+    "}\n",
+    "/// JNDI reads them from resolv.conf on Unix and from the network adapters on\n"
+    "/// Windows, where it leaves out the scoped IPv6 ones.\n"
+    "#[cfg(unix)]\n"
+    "pub(super) fn system_name_servers() -> Vec<SocketAddr> {\n"
+    "    // Zeryth Android: Android has no /etc/resolv.conf; the launcher writes the\n"
+    "    // active network's name servers to <--home>/resolv.conf and horizon-game\n"
+    "    // points HORIZON_RESOLV_CONF at it before the engine starts.\n"
+    "    #[cfg(target_os = \"android\")]\n"
+    "    if let Some(conf) = std::env::var_os(\"HORIZON_RESOLV_CONF\")\n"
+    "        .and_then(|path| std::fs::read_to_string(path).ok())\n"
+    "    {\n"
+    "        return name_servers(&conf);\n"
+    "    }\n"
+    "    std::fs::read_to_string(\"/etc/resolv.conf\")\n"
+    "        .map_or_else(|_| Vec::new(), |conf| name_servers(&conf))\n"
+    "}\n",
+    "HORIZON_RESOLV_CONF",
+)
+replace_once(
+    game_lib_rs,
+    "        zeryth_set_cache_dir(&startup.launch().context.home.join(\".horizon-cache\"));\n",
+    "        zeryth_set_cache_dir(&startup.launch().context.home.join(\".horizon-cache\"));\n"
+    "        zeryth_set_resolv_conf(&startup.launch().context.home.join(\"resolv.conf\"));\n",
+    "zeryth_set_resolv_conf(&startup.launch()",
+)
+replace_once(
+    game_lib_rs,
+    "fn zeryth_set_cache_dir(cache_dir: &std::path::Path) {\n"
+    "    // SAFETY: called once at startup beside zeryth_set_native_root, before workers read it.\n"
+    "    unsafe {\n"
+    "        std::env::set_var(\"HORIZON_CACHE_DIR\", cache_dir);\n"
+    "    }\n"
+    "}\n",
+    "fn zeryth_set_cache_dir(cache_dir: &std::path::Path) {\n"
+    "    // SAFETY: called once at startup beside zeryth_set_native_root, before workers read it.\n"
+    "    unsafe {\n"
+    "        std::env::set_var(\"HORIZON_CACHE_DIR\", cache_dir);\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "/// Zeryth Android: the SRV resolver's name servers (Android has no /etc/resolv.conf).\n"
+    "/// The launcher writes the active network's servers to <--home>/resolv.conf.\n"
+    "#[cfg(target_os = \"android\")]\n"
+    "#[allow(unsafe_code)]\n"
+    "fn zeryth_set_resolv_conf(path: &std::path::Path) {\n"
+    "    // SAFETY: called once at startup beside zeryth_set_native_root, before workers read it.\n"
+    "    unsafe {\n"
+    "        std::env::set_var(\"HORIZON_RESOLV_CONF\", path);\n"
+    "    }\n"
+    "}\n",
+    "fn zeryth_set_resolv_conf(",
+)
+
 print("patch: done")
