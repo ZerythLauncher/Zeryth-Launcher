@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.entryProvider
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.installed.Version
@@ -368,7 +369,14 @@ private fun NavigationUI(
                         submitError = submitError,
                         swapToDownload = {
                             backScreenViewModel.navigateToDownload(
-                                targetScreen = backScreenViewModel.downloadModScreen
+                                targetScreen = backScreenViewModel.downloadModScreen,
+                                lockModPlatform = if (
+                                    RustContentStore.horizonEngineHomeFor(version) != null
+                                ) {
+                                    Platform.HORIZON
+                                } else {
+                                    null
+                                }
                             )
                         }
                     )

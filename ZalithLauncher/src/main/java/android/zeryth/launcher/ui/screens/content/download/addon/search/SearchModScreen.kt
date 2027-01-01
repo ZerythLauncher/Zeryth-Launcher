@@ -42,6 +42,7 @@ fun SearchModScreen(
     downloadModScreenKey: TitledNavKey,
     downloadModScreenCurrentKey: TitledNavKey?,
     onPlatformChange: (Platform) -> Unit = {},
+    lockedPlatform: Platform? = null,
     installedInfo: ((Platform, projectId: String) -> InstalledMod?)? = null,
     swapToDownload: (Platform, projectId: String, iconUrl: String?) -> Unit = { _, _, _ -> },
     onQuickDownload: ((PlatformSearchData) -> Unit)? = null,
@@ -62,6 +63,7 @@ fun SearchModScreen(
             onPlatformChange(it)
         },
         availablePlatforms = listOf(Platform.CURSEFORGE, Platform.MODRINTH, Platform.HORIZON),
+        lockedPlatform = lockedPlatform,
         getCategories = { platform ->
             when (platform) {
                 Platform.CURSEFORGE -> CurseForgeModCategory.entries

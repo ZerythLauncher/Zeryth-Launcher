@@ -78,7 +78,11 @@ import android.zeryth.launcher.viewmodel.ScreenBackStackViewModel
 /**
  * 导航至DownloadScreen
  */
-fun ScreenBackStackViewModel.navigateToDownload(targetScreen: TitledNavKey? = null) {
+fun ScreenBackStackViewModel.navigateToDownload(
+    targetScreen: TitledNavKey? = null,
+    lockModPlatform: Platform? = null
+) {
+    downloadModPlatformLock = lockModPlatform
     downloadScreen.clearWith(targetScreen ?: downloadGameScreen)
     mainScreen.removeAndNavigateTo(
         removes = clearBeforeNavKeys,
@@ -200,6 +204,9 @@ private fun TabMenu(
             NavigationRailItem(
                 selected = backScreenViewModel.downloadScreen.currentKey == item.key,
                 onClick = {
+                    if (item.key !== backScreenViewModel.downloadModScreen) {
+                        backScreenViewModel.downloadModPlatformLock = null
+                    }
                     backStack.navigateOnce(item.key)
                 },
                 icon = {
@@ -279,7 +286,8 @@ private fun NavigationUI(
                             backScreenViewModel.downloadModScreen.currentKey = newKey
                         },
                         submitError = submitError,
-                        eventViewModel = eventViewModel
+                        eventViewModel = eventViewModel,
+                        lockedPlatform = backScreenViewModel.downloadModPlatformLock
                     )
                 }
                 entry<NestedNavKey.DownloadResourcePack> { key ->

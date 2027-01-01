@@ -121,6 +121,7 @@ fun SearchFilter(
     onSearchNameChange: (String) -> Unit = {},
     onSearch: () -> Unit,
     availablePlatforms: List<Platform> = listOf(Platform.CURSEFORGE, Platform.MODRINTH),
+    disabledPlatforms: Set<Platform> = emptySet(),
     searchedMcMods: List<AddonProjectInfo>,
     searchedVersions: List<String>,
     gameVersion: String,
@@ -200,6 +201,7 @@ fun SearchFilter(
                     searchPlatform = searchPlatform,
                     onPlatformChange = onPlatformChange,
                     platforms = availablePlatforms,
+                    disabledPlatforms = disabledPlatforms,
                 )
             }
         }
@@ -498,6 +500,7 @@ fun <E> FilterListLayout(
     selectedItems: List<E>,
     onSelectionChange: (List<E>) -> Unit,
     getItemLabel: @Composable (E) -> String,
+    itemEnabled: (E) -> Boolean = { true },
     modifier: Modifier = Modifier,
     selectedLabel: @Composable FlowRowScope.(E) -> Unit = { item ->
         LittleTextLabel(
@@ -556,20 +559,24 @@ fun <E> FilterListLayout(
                 ) {
                     items(items) { item ->
                         val isSelected = selectedItems.contains(item)
+                        val enabled = itemEnabled(item)
                         FilterListItem(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(all = 4.dp),
                             selected = isSelected,
+                            enabled = enabled,
                             selectionMode = selectionMode,
                             onCheckedChange = { checked ->
-                                val newSelection = when {
-                                    isSingle && checked -> listOf(item)
-                                    !isSingle && checked -> selectedItems + item
-                                    !isSingle && !checked -> selectedItems - item
-                                    else -> emptyList()
+                                if (enabled) {
+                                    val newSelection = when {
+                                        isSingle && checked -> listOf(item)
+                                        !isSingle && checked -> selectedItems + item
+                                        !isSingle && !checked -> selectedItems - item
+                                        else -> emptyList()
+                                    }
+                                    onSelectionChange(newSelection)
                                 }
-                                onSelectionChange(newSelection)
                             },
                             itemLayout = {
                                 itemLayout(item)
@@ -587,7 +594,8 @@ fun PlatformListLayout(
     searchPlatform: Platform,
     onPlatformChange: (Platform) -> Unit,
     modifier: Modifier = Modifier,
-    platforms: List<Platform> = Platform.entries
+    platforms: List<Platform> = Platform.entries,
+    disabledPlatforms: Set<Platform> = emptySet()
 ) {
     FilterListLayout(
         modifier = modifier,
@@ -599,6 +607,7 @@ fun PlatformListLayout(
                 onPlatformChange(value)
             }
         },
+        itemEnabled = { it !in disabledPlatforms },
         getItemLabel = { item ->
             item.displayName
         },
@@ -698,24 +707,36 @@ private fun FilterHeader(
 private fun FilterListItem(
     modifier: Modifier = Modifier,
     selected: Boolean,
+    enabled: Boolean = true,
     selectionMode: FilterSelectionMode,
     itemLayout: @Composable () -> Unit,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val onClick = {
-        val newValue = selectionMode != FilterSelectionMode.Multiple || !selected
-        onCheckedChange(newValue)
+        if (enabled) {
+            val newValue = selectionMode != FilterSelectionMode.Multiple || !selected
+            onCheckedChange(newValue)
+        }
     }
 
     Row(
         modifier = modifier
+            .alpha(if (enabled) 1f else 0.4f)
             .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
         when (selectionMode) {
-            FilterSelectionMode.Single -> RadioButton(selected = selected, onClick = onClick)
-            FilterSelectionMode.Multiple -> Checkbox(checked = selected, onCheckedChange = onCheckedChange)
+            FilterSelectionMode.Single -> RadioButton(
+                selected = selected,
+                enabled = enabled,
+                onClick = onClick
+            )
+            FilterSelectionMode.Multiple -> Checkbox(
+                checked = selected,
+                enabled = enabled,
+                onCheckedChange = onCheckedChange
+            )
         }
         itemLayout()
     }

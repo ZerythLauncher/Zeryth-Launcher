@@ -33,9 +33,11 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.entryProvider
 import android.zeryth.launcher.game.download.addon.downloadDependenciesForVersions
 import android.zeryth.launcher.game.download.addon.downloadSingleForVersions
+import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.quick.toQuickDownloadRequest
 import android.zeryth.launcher.game.version.installed.VersionsManager
+import android.zeryth.launcher.setting.MiscSettings
 import android.zeryth.launcher.ui.screens.NestedNavDisplay
 import android.zeryth.launcher.ui.screens.NestedNavKey
 import android.zeryth.launcher.ui.screens.NormalNavKey
@@ -59,12 +61,19 @@ fun DownloadModScreen(
     downloadModScreenKey: TitledNavKey?,
     onCurrentKeyChange: (TitledNavKey?) -> Unit,
     submitError: (ErrorViewModel.ThrowableMessage) -> Unit,
-    eventViewModel: EventViewModel
+    eventViewModel: EventViewModel,
+    lockedPlatform: Platform? = null
 ) {
     val backStack = key.backStack
     val stackTopKey = backStack.lastOrNull()
     val installedViewModel: DownloadModViewModel =
         viewModel(key = "download_mod_installed")
+
+    LaunchedEffect(lockedPlatform) {
+        installedViewModel.onPlatformChanged(
+            lockedPlatform ?: MiscSettings.searchModPlatform.getValue()
+        )
+    }
 
     LaunchedEffect(stackTopKey) {
         onCurrentKeyChange(stackTopKey)
@@ -143,6 +152,7 @@ fun DownloadModScreen(
                         onPlatformChange = {
                             installedViewModel.onPlatformChanged(it)
                         },
+                        lockedPlatform = lockedPlatform,
                         installedInfo = installedViewModel::checkProject,
                         swapToDownload = { platform, projectId, _ ->
                             backStack.navigateTo(

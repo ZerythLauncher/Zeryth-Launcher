@@ -285,6 +285,7 @@ fun SearchAddonScreen(
     initialPlatform: Platform,
     onPlatformChange: (Platform) -> Unit = {},
     availablePlatforms: List<Platform> = listOf(Platform.CURSEFORGE, Platform.MODRINTH),
+    lockedPlatform: Platform? = null,
     enablePlatform: Boolean = true,
     getCategories: (Platform) -> List<PlatformFilterCode>,
     enableModLoader: Boolean = false,
@@ -297,12 +298,23 @@ fun SearchAddonScreen(
 ) {
     val viewModel: SearchScreenViewModel = rememberSearchAddonViewModel(
         navKey = screenKey,
-        initialPlatform = initialPlatform,
+        initialPlatform = lockedPlatform ?: initialPlatform,
         platformClasses = platformClasses
     )
 
     LaunchedEffect(Unit) {
         HorizonCatalogRepository.preload()
+    }
+
+    LaunchedEffect(lockedPlatform, initialPlatform) {
+        val target = lockedPlatform ?: initialPlatform
+        if (viewModel.searchPlatform != target) {
+            viewModel.searchPlatform = target
+            viewModel.refreshVerSuggestions(viewModel.searchFilter.gameVersion)
+            viewModel.researchWithFilter(
+                viewModel.searchFilter.copy(categories = emptyList(), modloader = null)
+            )
+        }
     }
 
     //跟随平台自动变更的内容
@@ -394,14 +406,21 @@ fun SearchAddonScreen(
                 enablePlatform = enablePlatform,
                 searchPlatform = viewModel.searchPlatform,
                 onPlatformChange = {
-                    viewModel.searchPlatform = it
-                    viewModel.refreshVerSuggestions(viewModel.searchFilter.gameVersion)
-                    viewModel.researchWithFilter(
-                        viewModel.searchFilter.copy(categories = emptyList(), modloader = null)
-                    )
-                    onPlatformChange(it)
+                    if (lockedPlatform == null || it == lockedPlatform) {
+                        viewModel.searchPlatform = it
+                        viewModel.refreshVerSuggestions(viewModel.searchFilter.gameVersion)
+                        viewModel.researchWithFilter(
+                            viewModel.searchFilter.copy(categories = emptyList(), modloader = null)
+                        )
+                        onPlatformChange(it)
+                    }
                 },
                 availablePlatforms = availablePlatforms,
+                disabledPlatforms = if (lockedPlatform != null) {
+                    availablePlatforms.filter { it != lockedPlatform }.toSet()
+                } else {
+                    emptySet()
+                },
                 searchName = viewModel.searchFilter.searchName,
                 onSearchNameChange = {
                     viewModel.updateNameFilter(it)
