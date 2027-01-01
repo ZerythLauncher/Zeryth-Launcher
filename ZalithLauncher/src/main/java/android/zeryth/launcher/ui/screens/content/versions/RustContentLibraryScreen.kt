@@ -154,7 +154,8 @@ fun RustContentLibraryScreen(
     version: Version,
     eventViewModel: EventViewModel,
     submitError: (ErrorViewModel.ThrowableMessage) -> Unit,
-    swapToDownload: () -> Unit = {}
+    swapToDownload: () -> Unit = {},
+    screenKey: TitledNavKey = NormalNavKey.Versions.ContentLibrary
 ) {
     if (!version.isValid()) {
         backToMainScreen()
@@ -602,7 +603,7 @@ fun RustContentLibraryScreen(
         levels1 = listOf(
             Pair(NestedNavKey.VersionSettings::class.java, mainScreenKey)
         ),
-        Triple(NormalNavKey.Versions.ContentLibrary, versionsScreenKey, false)
+        Triple(screenKey, versionsScreenKey, false)
     ) { isVisible ->
         val sortBy = MiscSettings.modsSortBy.state
         val ascending = MiscSettings.modsSortAscending.state

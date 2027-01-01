@@ -137,6 +137,7 @@ fun VersionSettingsScreen(
                 NavigationUI(
                     modifier = Modifier.fillMaxHeight(),
                     key = key,
+                    isHorizon = isHorizon,
                     modifyViewModel = modifyViewModel,
                     backScreenViewModel = backScreenViewModel,
                     versionsScreenKey = key.currentKey,
@@ -199,7 +200,8 @@ private fun TabMenu(
         settingItems.filterNot { item ->
             item.key is NormalNavKey.Versions.Config ||
                 item.key is NormalNavKey.Versions.ModifyVersion ||
-                (isHorizon && item.key is NormalNavKey.Versions.RustSettings)
+                (isHorizon && item.key is NormalNavKey.Versions.RustSettings) ||
+                (isHorizon && item.key is NormalNavKey.Versions.ContentLibrary)
         }
     } else {
         settingItems.filterNot {
@@ -256,6 +258,7 @@ private fun TabMenu(
 private fun NavigationUI(
     modifier: Modifier = Modifier,
     key: NestedNavKey.VersionSettings,
+    isHorizon: Boolean = false,
     modifyViewModel: ModifyVersionViewModel,
     backScreenViewModel: ScreenBackStackViewModel,
     versionsScreenKey: TitledNavKey?,
@@ -326,14 +329,32 @@ private fun NavigationUI(
                 }
                 entry(NormalNavKey.Versions.ModsManager) {
                     if (version.isRustEngine()) {
-                        SunriseModsScreen(
-                            mainScreenKey = mainScreenKey,
-                            versionsScreenKey = versionsScreenKey,
-                            backToMainScreen = backToMainScreen,
-                            version = version,
-                            eventViewModel = eventViewModel,
-                            submitError = submitError
-                        )
+                        if (isHorizon) {
+                            RustContentLibraryScreen(
+                                mainScreenKey = mainScreenKey,
+                                versionsScreenKey = versionsScreenKey,
+                                backToMainScreen = backToMainScreen,
+                                version = version,
+                                eventViewModel = eventViewModel,
+                                submitError = submitError,
+                                swapToDownload = {
+                                    backScreenViewModel.navigateToDownload(
+                                        targetScreen = backScreenViewModel.downloadModScreen,
+                                        lockModPlatform = Platform.HORIZON
+                                    )
+                                },
+                                screenKey = NormalNavKey.Versions.ModsManager
+                            )
+                        } else {
+                            SunriseModsScreen(
+                                mainScreenKey = mainScreenKey,
+                                versionsScreenKey = versionsScreenKey,
+                                backToMainScreen = backToMainScreen,
+                                version = version,
+                                eventViewModel = eventViewModel,
+                                submitError = submitError
+                            )
+                        }
                     } else {
                     ModsManagerScreen(
                         mainScreenKey = mainScreenKey,
