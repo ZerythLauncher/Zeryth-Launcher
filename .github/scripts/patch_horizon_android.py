@@ -5767,7 +5767,7 @@ replace_once(
     "                }\n"
     "                self.drain_editor_notices();\n"
     "            }\n"
-    "            return;\n"
+    "            return true;\n"
     "        }\n"
     "        // Fullscreen is a window shortcut, before screens consume keyboard input.\n",
     "the MCPE layout editor owns the keyboard while open",
