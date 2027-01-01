@@ -215,13 +215,14 @@ if not _touch_moved():
         "pub mod trims;\npub mod touch;\npub mod ui;\n",
         "pub mod touch;",
     )
-    # ui lib.rs: drop the moved module and keep `crate::touch` resolving for the
-    # C2 options page via the render re-export list.
+    # ui lib.rs: drop the moved module and keep `horizon_client_ui::touch`
+    # public (horizon-client-lib re-exports it) and `crate::touch` resolving
+    # for the C2 options page.
     replace_once(
         UI / "src" / "lib.rs",
-        "    split_map, text, ui, widgets, window,\n",
-        "    split_map, text, touch, ui, widgets, window,\n",
-        "    split_map, text, touch, ui, widgets, window,",
+        "};\n\n#[cfg(any(test, feature = \"test-support\"))]\n",
+        "};\n\npub use horizon_client_render::touch;\n\n#[cfg(any(test, feature = \"test-support\"))]\n",
+        "pub use horizon_client_render::touch;",
     )
     ui_lib_text = (UI / "src" / "lib.rs").read_text(encoding="utf-8")
     if "pub mod touch;\n" in ui_lib_text:
