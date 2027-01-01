@@ -40,6 +40,7 @@ import android.zeryth.launcher.game.addons.modloader.forgelike.neoforge.NeoForge
 import android.zeryth.launcher.game.addons.modloader.modlike.ModVersion
 import android.zeryth.launcher.game.addons.modloader.optifine.OptiFineVersion
 import android.zeryth.launcher.game.rustengine.RustEngineKind
+import android.zeryth.launcher.game.rustengine.RustEngineSupport
 import android.zeryth.launcher.game.version.installed.utils.isBiggerVer
 import android.zeryth.launcher.ui.androidText
 import android.zeryth.launcher.utils.logging.Logger
@@ -704,6 +705,101 @@ fun QuiltAPIList(
             onValueChanged()
         },
         onReload = onReload
+    )
+}
+
+/**
+ * Horizon download card, matching the OptiFine drop-down card. Only the current
+ * pinned Horizon release is listed; bump [RustEngineSupport.HORIZON_RELEASE_VERSION]
+ * when updating the engine pin.
+ */
+@Composable
+fun HorizonList(
+    modifier: Modifier = Modifier,
+    gameVersion: String,
+    currentAddon: CurrentAddon,
+    onValueChanged: () -> Unit = {}
+) {
+    RustEngineList(
+        modifier = modifier,
+        kind = RustEngineKind.HORIZON,
+        gameVersion = gameVersion,
+        currentAddon = currentAddon,
+        title = stringResource(R.string.download_game_rust_engine_horizon),
+        iconRes = R.drawable.img_loader_horizon,
+        onValueChanged = onValueChanged
+    )
+}
+
+/**
+ * Starling download card, matching the OptiFine drop-down card. Only the current
+ * pinned Starling release is listed; bump [RustEngineSupport.STARLING_RELEASE_VERSION]
+ * when updating the engine pin.
+ */
+@Composable
+fun StarlingList(
+    modifier: Modifier = Modifier,
+    gameVersion: String,
+    currentAddon: CurrentAddon,
+    onValueChanged: () -> Unit = {}
+) {
+    RustEngineList(
+        modifier = modifier,
+        kind = RustEngineKind.STARLING,
+        gameVersion = gameVersion,
+        currentAddon = currentAddon,
+        title = stringResource(R.string.download_game_rust_engine_starling),
+        iconRes = R.drawable.img_loader_starling,
+        onValueChanged = onValueChanged
+    )
+}
+
+@Composable
+private fun RustEngineList(
+    modifier: Modifier = Modifier,
+    kind: RustEngineKind,
+    gameVersion: String,
+    currentAddon: CurrentAddon,
+    title: String,
+    iconRes: Int,
+    onValueChanged: () -> Unit = {}
+) {
+    val selectedKind by currentAddon.rustEngineKind
+    val supported = remember(kind, gameVersion) {
+        RustEngineSupport.supports(kind, gameVersion)
+    }
+    val release = remember(kind) {
+        RustEngineRelease(kind = kind, version = RustEngineSupport.releaseVersion(kind))
+    }
+    val items = remember(supported, release) {
+        if (supported) listOf(release) else emptyList()
+    }
+    val current = release.takeIf { supported && selectedKind == kind }
+
+    AddonListLayout(
+        modifier = modifier,
+        state = AddonState.None,
+        title = title,
+        error = if (!supported) {
+            stringResource(R.string.download_game_rust_engine_unavailable)
+        } else {
+            null
+        },
+        iconPainter = painterResource(iconRes),
+        items = items,
+        current = current,
+        incompatibleSet = emptySet(),
+        getItemText = { it.version },
+        summary = { RustEngineVersionSummary(it) },
+        onValueChange = { release0 ->
+            if (release0 != null) {
+                currentAddon.rustEngineKind.value = kind
+                currentAddon.clearAllLoaderSelections()
+            } else if (currentAddon.rustEngineKind.value == kind) {
+                currentAddon.rustEngineKind.value = null
+            }
+            onValueChanged()
+        }
     )
 }
 

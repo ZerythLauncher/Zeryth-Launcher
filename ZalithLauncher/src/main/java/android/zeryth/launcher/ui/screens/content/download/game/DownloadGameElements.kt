@@ -293,142 +293,51 @@ fun <E> AddonListLayout(
     }
 }
 
-/**
- * Rust Engine selector card, styled like a loader card (same surface/header layout):
- * two engine options (Starling / Horizon) inside the card area. Each option is a
- * selectable card with a 2dp primary border when selected; unsupported options are
- * dimmed and non-clickable. Clicking the selected option clears the selection.
- */
-@Composable
-fun RustEngineCard(
-    modifier: Modifier = Modifier,
-    selectedKind: RustEngineKind?,
-    supportedKinds: Set<RustEngineKind>,
-    onSelectedKindChange: (RustEngineKind?) -> Unit = {},
-    shape: Shape = MaterialTheme.shapes.large,
-    influencedByBackground: Boolean = true,
-    color: Color = cardColor(influencedByBackground),
-    contentColor: Color = onCardColor(),
-    blur: Int = LauncherSettings.backgroundBlur.state,
-) {
-    Surface(
-        modifier = modifier,
-        shape = shape,
-        color = color,
-        contentColor = contentColor
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .backgroundGlass(blur, color, influencedByBackground)
-                .padding(vertical = 4.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Spacer(modifier = Modifier.width(16.dp))
-                Image(
-                    modifier = Modifier.size(34.dp),
-                    painter = painterResource(R.drawable.img_rust_engine),
-                    contentDescription = null
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-
-                AddonTextLayout(
-                    modifier = Modifier.weight(1f),
-                    title = stringResource(R.string.download_game_type_rust_engine),
-                    summary = when (selectedKind) {
-                        RustEngineKind.STARLING ->
-                            stringResource(R.string.download_game_rust_engine_starling)
-                        RustEngineKind.HORIZON ->
-                            stringResource(R.string.download_game_rust_engine_horizon)
-                        null -> stringResource(R.string.download_game_addon_available)
-                    }
-                )
-
-                Spacer(modifier = Modifier.width(8.dp))
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                for (kind in RustEngineKind.entries) {
-                    RustEngineOption(
-                        modifier = Modifier.weight(1f),
-                        kind = kind,
-                        selected = selectedKind == kind,
-                        supported = kind in supportedKinds,
-                        contentColor = contentColor,
-                        onClick = {
-                            onSelectedKindChange(if (selectedKind == kind) null else kind)
-                        }
-                    )
-                }
-            }
-        }
-    }
-}
+/** One selectable release in the Horizon / Starling download cards. */
+data class RustEngineRelease(
+    val kind: RustEngineKind,
+    val version: String
+)
 
 /**
- * One engine option inside [RustEngineCard]. Selected = 2dp primary border;
- * unsupported = dimmed (existing supported=false pattern) and non-clickable.
+ * Version details for a Rust engine release, using the same row format as the
+ * OptiFine version summary.
  */
 @Composable
-private fun RustEngineOption(
-    modifier: Modifier = Modifier,
-    kind: RustEngineKind,
-    selected: Boolean,
-    supported: Boolean,
-    contentColor: Color,
-    onClick: () -> Unit
+fun RustEngineVersionSummary(
+    release: RustEngineRelease,
+    iconSize: Dp = 14.dp,
+    textStyle: TextStyle = MaterialTheme.typography.labelSmall
 ) {
-    val name = when (kind) {
-        RustEngineKind.STARLING -> stringResource(R.string.download_game_rust_engine_starling)
-        RustEngineKind.HORIZON -> stringResource(R.string.download_game_rust_engine_horizon)
+    val summary = when (release.kind) {
+        RustEngineKind.STARLING ->
+            stringResource(R.string.download_game_rust_engine_starling_summary)
+        RustEngineKind.HORIZON ->
+            stringResource(R.string.download_game_rust_engine_horizon_summary)
     }
-    val summary = when {
-        !supported -> stringResource(R.string.download_game_rust_engine_unavailable)
-        selected -> stringResource(R.string.download_game_rust_engine_selected)
-        else -> when (kind) {
-            RustEngineKind.STARLING ->
-                stringResource(R.string.download_game_rust_engine_starling_summary)
-            RustEngineKind.HORIZON ->
-                stringResource(R.string.download_game_rust_engine_horizon_summary)
-        }
-    }
-    Surface(
-        modifier = modifier.alpha(if (supported) 1f else 0.38f),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
-        contentColor = contentColor,
-        border = if (selected) {
-            androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-        } else {
-            null
-        }
+    Row(
+        modifier = Modifier.alpha(alpha = 0.7f),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = supported, onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 8.dp)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = name,
-                style = MaterialTheme.typography.titleSmall
+            Icon(
+                modifier = Modifier.size(iconSize),
+                painter = painterResource(R.drawable.ic_package_2_outlined),
+                contentDescription = null
             )
             Text(
-                text = summary,
-                style = MaterialTheme.typography.bodySmall
+                text = stringResource(R.string.download_game_addon_release),
+                style = textStyle
             )
         }
+        Text(
+            text = summary,
+            style = textStyle
+        )
     }
 }
 

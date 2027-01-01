@@ -20,6 +20,18 @@ enum class RustEngineKind {
  * 引擎与 Java 版游戏文件格式绑定，新增版本支持时在此扩充。
  */
 object RustEngineSupport {
+    /**
+     * Current pinned release numbers shown in the game download cards.
+     * Update the single value when bumping the engine pin; never keep old entries.
+     */
+    const val STARLING_RELEASE_VERSION = "0.9.3"
+    const val HORIZON_RELEASE_VERSION = "0.2.179"
+
+    fun releaseVersion(kind: RustEngineKind): String = when (kind) {
+        RustEngineKind.STARLING -> STARLING_RELEASE_VERSION
+        RustEngineKind.HORIZON -> HORIZON_RELEASE_VERSION
+    }
+
     fun versionsFor(kind: RustEngineKind): Set<String> = when (kind) {
         RustEngineKind.STARLING -> setOf("26.3")
         RustEngineKind.HORIZON -> setOf("26.4.1")

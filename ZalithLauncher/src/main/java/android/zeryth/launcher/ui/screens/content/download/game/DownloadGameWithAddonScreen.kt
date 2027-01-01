@@ -582,19 +582,24 @@ fun DownloadGameWithAddonScreen(
                 }
 
                 AnimatedItem { ctx ->
-                    RustEngineCard(
-                        modifier = Modifier.animated(ctx),
-                        selectedKind = viewModel.currentAddon.rustEngineKind.value,
-                        supportedKinds = RustEngineKind.entries
-                            .filter { RustEngineSupport.supports(it, key.gameVersion) }
-                            .toSet(),
-                        onSelectedKindChange = { kind ->
-                            viewModel.currentAddon.rustEngineKind.value = kind
-                            if (kind != null) {
-                                viewModel.currentAddon.clearAllLoaderSelections()
-                            }
-                            viewModel.refreshIcon()
-                        }
+                    HorizonList(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animated(ctx),
+                        gameVersion = key.gameVersion,
+                        currentAddon = viewModel.currentAddon,
+                        onValueChanged = { viewModel.refreshIcon() }
+                    )
+                }
+
+                AnimatedItem { ctx ->
+                    StarlingList(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animated(ctx),
+                        gameVersion = key.gameVersion,
+                        currentAddon = viewModel.currentAddon,
+                        onValueChanged = { viewModel.refreshIcon() }
                     )
                 }
 
@@ -729,9 +734,11 @@ private fun VersionIconPreview(
     gameType: MinecraftVersion.Type,
     refreshIcon: Any? = null
 ) {
-    val iconRes = remember(refreshIcon, gameType) {
+    val rustEngineKind = currentAddon.rustEngineKind.value
+    val iconRes = remember(refreshIcon, gameType, rustEngineKind) {
         when {
-            currentAddon.rustEngineSelected -> R.drawable.img_rust_engine
+            rustEngineKind == RustEngineKind.STARLING -> R.drawable.img_loader_starling
+            rustEngineKind == RustEngineKind.HORIZON -> R.drawable.img_loader_horizon
             currentAddon.optifineVersion.value != null && currentAddon.forgeVersion.value != null -> R.drawable.img_anvil //OptiFine & Forge 同时选择
             currentAddon.optifineVersion.value != null -> R.drawable.img_loader_optifine
             currentAddon.forgeVersion.value != null -> R.drawable.img_anvil
@@ -761,7 +768,12 @@ private fun AutoChangeVersionName(
     editedByUser: Boolean,
     changeValue: (String) -> Unit = {}
 ) {
-    val rustEngineName = stringResource(R.string.download_game_type_rust_engine)
+    val rustEngineKind = currentAddon.rustEngineKind.value
+    val rustEngineName = when (rustEngineKind) {
+        RustEngineKind.STARLING -> stringResource(R.string.download_game_rust_engine_starling)
+        RustEngineKind.HORIZON -> stringResource(R.string.download_game_rust_engine_horizon)
+        null -> stringResource(R.string.download_game_type_rust_engine)
+    }
     LaunchedEffect(
         currentAddon.optifineVersion.value,
         currentAddon.forgeVersion.value,
@@ -769,7 +781,7 @@ private fun AutoChangeVersionName(
         currentAddon.fabricVersion.value,
         currentAddon.legacyFabricVersion.value,
         currentAddon.quiltVersion.value,
-        currentAddon.rustEngineSelected,
+        currentAddon.rustEngineKind.value,
     ) {
         if (editedByUser) return@LaunchedEffect
 
@@ -780,7 +792,7 @@ private fun AutoChangeVersionName(
         val modloaderValue = buildString {
             with(currentAddon) {
                 when {
-                    rustEngineSelected -> append(rustEngineName)
+                    rustEngineKind != null -> append(rustEngineName)
                     optifineVersion.value != null && forgeVersion.value != null -> {
                         append(formatForge(forgeVersion.value!!))
                         append('-')
