@@ -854,7 +854,7 @@ fun RustContentLibraryScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 IconTextButton(
-                                    onClick = { importLauncher.launch(arrayOf("*/*")) },
+                                    onClick = { importLauncher.launch("*/*") },
                                     painter = painterResource(R.drawable.ic_add),
                                     text = stringResource(R.string.generic_import)
                                 )
