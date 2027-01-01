@@ -78,6 +78,10 @@ fun FavoriteProjectLayout(
     onClick: () -> Unit,
     onUnfavorite: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    quickDownloadIcon: Int = R.drawable.ic_download,
+    quickDownloadEnabled: Boolean = true,
+    quickDownloadContentDescription: String? = null,
     onQuickDownload: (() -> Unit)? = null,
     shape: Shape = MaterialTheme.shapes.large,
     influencedByBackground: Boolean = true,
@@ -89,6 +93,7 @@ fun FavoriteProjectLayout(
     val project = entry.project
     val remote = entry.remote
     val invalid = entry.invalid
+    val cardEnabled = !invalid && enabled
     val classes = remote?.platformClasses(project.classes) ?: project.classes
 
     val title = remote?.platformTitle() ?: project.title
@@ -110,14 +115,14 @@ fun FavoriteProjectLayout(
         shape = shape,
         color = color,
         contentColor = contentColor,
-        onClick = onClick.takeIf { !invalid } ?: {}
+        onClick = onClick.takeIf { cardEnabled } ?: {}
     ) {
         Row(
             modifier = Modifier
                 .backgroundGlass(blur, color, influencedByBackground)
                 .padding(all = 8.dp)
                 .height(IntrinsicSize.Min)
-                .alpha(if (invalid) 0.5f else 1f),
+                .alpha(if (cardEnabled) 1f else 0.5f),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             AddonIcon(
@@ -280,12 +285,14 @@ fun FavoriteProjectLayout(
                                     .align(Alignment.Bottom)
                                     .padding(top = 4.dp, bottom = 2.dp),
                                 onClick = handler,
+                                enabled = enabled && quickDownloadEnabled,
                                 size = 32.dp
                             ) {
                                 Icon(
                                     modifier = Modifier.size(20.dp),
-                                    painter = painterResource(R.drawable.ic_download),
-                                    contentDescription = stringResource(R.string.download_addon_quick_download)
+                                    painter = painterResource(quickDownloadIcon),
+                                    contentDescription = quickDownloadContentDescription
+                                        ?: stringResource(R.string.download_addon_quick_download)
                                 )
                             }
                         }

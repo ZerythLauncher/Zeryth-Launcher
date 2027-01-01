@@ -214,7 +214,11 @@ private fun QuickDownloadDialog(
 
     val selectedVersions = remember(request, current, compatibleVersions) {
         mutableStateListOf<Version>().apply {
-            if (current in compatibleVersions) add(current)
+            if (current in compatibleVersions &&
+                isVersionSelectableForPlatform(request.platform, request.classes, current)
+            ) {
+                add(current)
+            }
         }
     }
 
@@ -270,10 +274,16 @@ private fun QuickDownloadDialog(
                     ) {
                         items(compatibleVersions) { version ->
                             val compatibility = request.compatibilityWith(version)
+                            val enabled = isVersionSelectableForPlatform(
+                                request.platform,
+                                request.classes,
+                                version
+                            )
                             SelectVersionListItem(
                                 modifier = Modifier.fillMaxWidth(),
                                 version = version,
                                 checked = version in selectedVersions,
+                                enabled = enabled,
                                 supportingText = when (compatibility) {
                                     QuickCompatibility.COMPATIBLE -> null
                                     QuickCompatibility.INCOMPATIBLE -> stringResource(R.string.download_addon_quick_incompatible)
@@ -284,7 +294,9 @@ private fun QuickDownloadDialog(
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                                 onChose = {
-                                    if (version !in selectedVersions) selectedVersions.add(version)
+                                    if (enabled && version !in selectedVersions) {
+                                        selectedVersions.add(version)
+                                    }
                                 },
                                 onCancel = {
                                     selectedVersions.remove(version)

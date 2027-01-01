@@ -171,6 +171,7 @@ private fun downloadHorizonSingleForVersions(
                                 state = progress.state,
                                 ahead = progress.ahead,
                                 seconds = progress.seconds
+                                projectId = progress.projectId
                             )
                         }
                     }

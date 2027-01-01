@@ -64,7 +64,8 @@ class Task private constructor(
         val ahead: Int? = null,
         val seconds: Long? = null,
         val startedAtMs: Long,
-        val reportedAtMs: Long
+        val reportedAtMs: Long,
+        val projectId: String? = null
     )
 
     /**
@@ -76,7 +77,8 @@ class Task private constructor(
         name: String,
         state: String,
         ahead: Int? = null,
-        seconds: Long? = null
+        seconds: Long? = null,
+        projectId: String? = null
     ) {
         val now = System.currentTimeMillis()
         _buildProgress.update { previous ->
@@ -86,7 +88,8 @@ class Task private constructor(
                 ahead = ahead,
                 seconds = seconds,
                 startedAtMs = previous?.startedAtMs ?: now,
-                reportedAtMs = now
+                reportedAtMs = now,
+                projectId = projectId ?: previous?.projectId
             )
         }
     }

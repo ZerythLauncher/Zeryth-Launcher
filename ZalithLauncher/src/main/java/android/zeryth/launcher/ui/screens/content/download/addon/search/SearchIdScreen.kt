@@ -64,6 +64,7 @@ import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.platform.PlatformProject
 import android.zeryth.launcher.game.download.addon.platform.UnsupportedClassesException
+import android.zeryth.launcher.game.download.addon.platform.horizon.HorizonSingleProject
 import android.zeryth.launcher.game.download.addon.platform.getProjectByVersion
 import android.zeryth.launcher.game.download.addon.platform.isAllNull
 import android.zeryth.launcher.game.download.addon.quick.toQuickDownloadRequest
@@ -81,11 +82,13 @@ import android.zeryth.launcher.ui.components.rememberAnimatedContext
 import android.zeryth.launcher.ui.screens.NestedNavKey
 import android.zeryth.launcher.ui.screens.NormalNavKey
 import android.zeryth.launcher.ui.screens.TitledNavKey
+import android.zeryth.launcher.ui.screens.content.download.addon.elements.HorizonNativeCardState
 import android.zeryth.launcher.ui.screens.content.download.addon.elements.PlatformListLayout
 import android.zeryth.launcher.ui.screens.content.download.addon.elements.ProjectUrlsContent
 import android.zeryth.launcher.ui.screens.content.download.addon.elements.QuickDownloadOperation
 import android.zeryth.launcher.ui.screens.content.download.addon.elements.ResultProjectLayout
 import android.zeryth.launcher.ui.screens.content.download.addon.elements.ScreenshotItemLayout
+import android.zeryth.launcher.ui.screens.content.download.addon.elements.rememberHorizonNativeCardLookup
 import android.zeryth.launcher.utils.animation.getAnimateTween
 import android.zeryth.launcher.utils.logging.Logger
 import android.zeryth.launcher.utils.string.isEmptyOrBlank
@@ -394,6 +397,13 @@ private fun ResultLayout(
 
     val urls = remember { project.platformUrls(classes) }
     val screenshots = remember { project.platformScreenshots() }
+    val horizonProject = project as? HorizonSingleProject
+    val horizonCardLookup = rememberHorizonNativeCardLookup(
+        enabled = horizonProject?.project?.kind == "native-mod"
+    )
+    val horizonState = horizonProject?.let {
+        horizonCardLookup(it.project.id, it.project.kind, it.versions)
+    } ?: HorizonNativeCardState()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -412,6 +422,20 @@ private fun ResultLayout(
                 downloads = downloads,
                 modloaders = modloaders,
                 categories = categories?.sortedWith { o1, o2 -> o1.index() - o2.index() },
+                enabled = !horizonState.building,
+                quickDownloadIcon = if (horizonState.needsBuild) {
+                    R.drawable.ic_build_filled
+                } else {
+                    R.drawable.ic_download
+                },
+                quickDownloadEnabled = !horizonState.building,
+                quickDownloadContentDescription = stringResource(
+                    if (horizonState.needsBuild) {
+                        R.string.rust_mod_lab_request_build
+                    } else {
+                        R.string.download_addon_quick_download
+                    }
+                ),
 //                isFavorite = FavoriteProjectsRepository.isFavorite(platform, project.platformId()),
 //                onFavoriteClick = {
 //                    FavoriteProjectsRepository.toggle(project, classes)

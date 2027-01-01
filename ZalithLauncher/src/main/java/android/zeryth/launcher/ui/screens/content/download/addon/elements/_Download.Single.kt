@@ -175,7 +175,7 @@ fun DownloadSingleOperation(
                 dependencyEntries = dependencyEntries,
                 classes = classes,
                 installedProjects = installedProjects,
-                platform = operation.version.platform(),
+                sourceVersion = operation.version,
                 requiresHorizonNativeTrust = operation.version.isHorizonNativeMod(),
                 onDismiss = {
                     changeOperation(DownloadSingleOperation.None)
@@ -229,6 +229,20 @@ fun DownloadSingleOperation(
     }
 }
 
+/**
+ * Java mods cannot be installed into Rust-engine (Horizon/Starling) instances; show those
+ * targets disabled instead of letting the install flow fail later.
+ */
+internal fun isVersionSelectableForPlatform(
+    platform: Platform,
+    classes: PlatformClasses,
+    version: Version
+): Boolean = when {
+    platform == Platform.HORIZON -> true
+    classes == PlatformClasses.MOD && version.isRustEngine() -> false
+    else -> true
+}
+
 @Composable
 fun rememberValidVersions(): State<List<Version>> {
     val vers by VersionsManager.versions.collectAsStateWithLifecycle()
@@ -244,12 +258,13 @@ private fun DownloadDialog(
     dependencyEntries: List<DependencyEntry>,
     classes: PlatformClasses,
     installedProjects: Map<Platform, Set<String>>,
-    platform: Platform,
+    sourceVersion: PlatformVersion,
     requiresHorizonNativeTrust: Boolean,
     onDismiss: () -> Unit,
     onInstall: (List<Version>, List<DependencyRequest>, Boolean) -> Unit,
     onDependencyClicked: (Platform, String, PlatformClasses) -> Unit
 ) {
+    val platform = sourceVersion.platform()
     val versions by rememberValidVersions()
     val version by VersionsManager.currentVersion.collectAsStateWithLifecycle()
     val version0 = version
@@ -276,10 +291,11 @@ private fun DownloadDialog(
         )
     } else {
         //当前选择的版本，将会把资源安装到该版本
-        val selectedVersions = remember(availableVersions, platform) {
+        val selectedVersions = remember(availableVersions, platform, classes) {
             mutableStateListOf<Version>().apply {
-                if (platform != Platform.HORIZON ||
-                    RustContentStore.horizonEngineHomeFor(version0) != null
+                if (isVersionSelectableForPlatform(platform, classes, version0) &&
+                    (platform != Platform.HORIZON ||
+                        RustContentStore.horizonEngineHomeFor(version0) != null)
                 ) {
                     add(version0)
                 }
@@ -430,7 +446,10 @@ private fun DownloadDialog(
                                     selectedVersions = selectedVersions,
                                     onVersionSelected = { selectedVersions.add(it) },
                                     onVersionUnSelected = { selectedVersions.remove(it) },
-                                    listState = listState
+                                    listState = listState,
+                                    platform = platform,
+                                    classes = classes,
+                                    sourceVersion = sourceVersion
                                 )
                             }
                         }
@@ -493,7 +512,10 @@ private fun ChoseGameVersionLayout(
     selectedVersions: List<Version>,
     onVersionSelected: (Version) -> Unit,
     onVersionUnSelected: (Version) -> Unit,
-    listState: LazyListState
+    listState: LazyListState,
+    platform: Platform,
+    classes: PlatformClasses,
+    sourceVersion: PlatformVersion
 ) {
     if (versions.isNotEmpty()) {
         LazyColumn(
@@ -506,15 +528,38 @@ private fun ChoseGameVersionLayout(
             state = listState
         ) {
             items(versions) { version ->
+                val enabled = isVersionSelectableForPlatform(platform, classes, version)
+                val supportingText = when {
+                    !enabled -> stringResource(R.string.download_addon_quick_incompatible)
+                    platform == Platform.HORIZON -> {
+                        val sourceGames = sourceVersion.platformGameVersion()
+                        val targetGame = version.getVersionInfo()?.minecraftVersion
+                        if (sourceGames.isNotEmpty() && targetGame != null &&
+                            sourceGames.none { it.equals(targetGame, ignoreCase = true) }
+                        ) {
+                            stringResource(R.string.download_addon_quick_incompatible)
+                        } else {
+                            null
+                        }
+                    }
+                    else -> null
+                }
                 SelectVersionListItem(
                     modifier = Modifier.fillMaxWidth(),
                     version = version,
                     checked = selectedVersions.contains(version),
+                    enabled = enabled,
                     onChose = {
-                        onVersionSelected(version)
+                        if (enabled) onVersionSelected(version)
                     },
                     onCancel = {
                         onVersionUnSelected(version)
+                    },
+                    supportingText = supportingText,
+                    supportingTextColor = if (supportingText != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     }
                 )
             }

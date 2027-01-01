@@ -128,9 +128,13 @@ internal sealed interface QuickCompatibilitySummary {
             localLoaders: List<String>
         ): QuickCompatibility {
             if (gameVersions.isEmpty()) return QuickCompatibility.UNKNOWN
-            // Horizon 引擎按当前固定构建装载目录条目；本地非 Horizon 版本
-            // 已由 QuickDownloadRequest.compatibilityWith 判为不兼容。
-            return QuickCompatibility.COMPATIBLE
+            // Warn when the mod was built for another Horizon/game version than the
+            // target instance; the engine may still load it, so this stays a warning.
+            return if (gameVersions.any { it.equals(gameVersion, ignoreCase = true) }) {
+                QuickCompatibility.COMPATIBLE
+            } else {
+                QuickCompatibility.INCOMPATIBLE
+            }
         }
     }
 

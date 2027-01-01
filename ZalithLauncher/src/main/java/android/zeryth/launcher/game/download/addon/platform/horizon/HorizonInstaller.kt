@@ -35,7 +35,8 @@ data class HorizonBuildProgress(
     val name: String,
     val state: String,
     val ahead: Int? = null,
-    val seconds: Long? = null
+    val seconds: Long? = null,
+    val projectId: String? = null
 )
 
 private fun HorizonVersion.toRegistryFile(): RustContentStore.RegistryFile =
@@ -147,21 +148,43 @@ private suspend fun buildHorizonNativeLibrary(
             else -> Unit
         }
         onMessage(context.getString(R.string.download_addon_horizon_building, project.name))
-        jobId = withContext(Dispatchers.IO) {
-            RustContentStore.requestHorizonModLabBuild(
-                context = context,
-                build = build,
-                abi = abi,
-                file = registryFile,
-                projectId = project.id,
-                registry = registry,
-                gameHome = gameHome
+        onBuildProgress(
+            HorizonBuildProgress(
+                name = project.name,
+                state = "queued",
+                projectId = project.id
             )
+        )
+        jobId = try {
+            withContext(Dispatchers.IO) {
+                RustContentStore.requestHorizonModLabBuild(
+                    context = context,
+                    build = build,
+                    abi = abi,
+                    file = registryFile,
+                    projectId = project.id,
+                    registry = registry,
+                    gameHome = gameHome
+                )
+            }
+        } catch (t: Throwable) {
+            onBuildProgress(null)
+            throw t
         }
+    } else {
+        onBuildProgress(
+            HorizonBuildProgress(
+                name = project.name,
+                state = "queued",
+                projectId = project.id
+            )
+        )
     }
 
-    val activeJob = jobId ?: error("Horizon build server returned no job id")
-    onBuildProgress(HorizonBuildProgress(name = project.name, state = "queued"))
+    val activeJob = jobId ?: run {
+        onBuildProgress(null)
+        error("Horizon build server returned no job id")
+    }
     try {
         var attempts = 0
         while (true) {
@@ -187,7 +210,8 @@ private suspend fun buildHorizonNativeLibrary(
                         name = project.name,
                         state = progressState,
                         ahead = state.ahead,
-                        seconds = state.seconds
+                        seconds = state.seconds,
+                        projectId = project.id
                     )
                 )
             }

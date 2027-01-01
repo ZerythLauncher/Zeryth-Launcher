@@ -76,6 +76,7 @@ import android.zeryth.launcher.game.download.addon.favorites.FavoriteProjectsRep
 import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.platform.PlatformDisplayLabel
+import android.zeryth.launcher.game.download.addon.platform.horizon.HorizonSingleProject
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.curseForgeModLoaderFilters
 import android.zeryth.launcher.game.download.addon.platform.horizon.models.horizonModLoaderFilters
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.modrinthModLoaderFilters
@@ -94,6 +95,8 @@ import android.zeryth.launcher.ui.screens.NestedNavKey
 import android.zeryth.launcher.ui.screens.TitledNavKey
 import android.zeryth.launcher.ui.screens.content.download.addon.elements.FilterListLayout
 import android.zeryth.launcher.ui.screens.content.download.addon.elements.FilterSelectionMode
+import android.zeryth.launcher.ui.screens.content.download.addon.elements.HorizonNativeCardState
+import android.zeryth.launcher.ui.screens.content.download.addon.elements.rememberHorizonNativeCardLookup
 import android.zeryth.launcher.ui.screens.content.elements.backgroundGlass
 import android.zeryth.launcher.ui.theme.cardColor
 import android.zeryth.launcher.ui.theme.onCardColor
@@ -281,6 +284,12 @@ private fun FavoritesContent(
             val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(topAppBarState)
             val headerTopPaddingPx = with(density) { 12.dp.toPx() }
             var headerHeightPx by remember { mutableIntStateOf(0) }
+            val hasHorizonNative = viewModel.items.any { entry ->
+                entry.platform == Platform.HORIZON &&
+                    entry.project.classes == PlatformClasses.MOD &&
+                    (entry.remote as? HorizonSingleProject)?.project?.kind == "native-mod"
+            }
+            val horizonCardLookup = rememberHorizonNativeCardLookup(enabled = hasHorizonNative)
 
             //操作栏阴影跟随滚动线性过渡
             val listState = rememberLazyListState()
@@ -348,11 +357,29 @@ private fun FavoritesContent(
                     }
                 }
                 items(entries, key = { "${it.platform}:${it.project.projectId}" }) { entry ->
+                    val horizonProject = entry.remote as? HorizonSingleProject
+                    val horizonState = horizonProject?.let {
+                        horizonCardLookup(entry.project.projectId, it.project.kind, it.versions)
+                    } ?: HorizonNativeCardState()
                     FavoriteProjectLayout(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItem(),
                         entry = entry,
+                        enabled = !horizonState.building,
+                        quickDownloadIcon = if (horizonState.needsBuild) {
+                            R.drawable.ic_build_filled
+                        } else {
+                            R.drawable.ic_download
+                        },
+                        quickDownloadEnabled = !horizonState.building,
+                        quickDownloadContentDescription = stringResource(
+                            if (horizonState.needsBuild) {
+                                R.string.rust_mod_lab_request_build
+                            } else {
+                                R.string.download_addon_quick_download
+                            }
+                        ),
                         onClick = {
                             swapToDownload(
                                 entry.platform,
