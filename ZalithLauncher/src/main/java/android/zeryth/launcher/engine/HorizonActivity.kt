@@ -50,7 +50,7 @@ import java.io.File
  * 不含游戏逻辑；libhorizon.so 由清单的 android.app.lib_name 元数据在
  * onCreate 之前 dlopen，因此外部函数在 onCreate 之后调用时已经可解析。
  */
-class HorizonActivity : NativeActivity() {
+class HorizonActivity : NativeActivity(), HorizonTextMirror.Host {
 
     companion object {
         /**
@@ -82,18 +82,15 @@ class HorizonActivity : NativeActivity() {
     @Volatile
     private var imeHeight = 0
 
-    /** Zeryth H17: hidden 1x1 IME editor/mirror (own copy of Starling's TextMirror). */
-    private var imeAnchor: HorizonImeAnchor? = null
+    /** Zeryth: hidden 1x1 IME editor/mirror (port of Starling's TextMirror). */
+    private var mirror: HorizonTextMirror? = null
 
-    /** Zeryth H17: whether the engine currently owns the hidden IME editor (a text field is open). */
+    /** Zeryth: whether the engine currently owns the mirror (a game text field is open). */
     @Volatile
-    private var engineImeFieldActive = false
+    private var textFieldActive = false
 
-    /** Zeryth H17: the controls panel was hidden for the keyboard and must return when it closes. */
+    /** Zeryth: the controls panel was hidden for the keyboard and must return when it closes. */
     private var imePanelDropped = false
-
-    /** Zeryth H17: pending showSoftInput retry task. */
-    private var imeShowTask: Runnable? = null
 
     /** ZL2/ZL1 controls overlay host (mirrors StarlingActivity's zerythControls). */
     private var zerythControls: ZerythControlsOverlay? = null
@@ -149,14 +146,17 @@ class HorizonActivity : NativeActivity() {
     /** Zeryth H10b: 请求引擎打开引擎自带选项的触控页（Options > Touch Controls）。 */
     external fun nativeRequestTouchSettings()
 
-    /** Zeryth H17: 隐藏 IME 编辑器转发的键入文本。 */
-    external fun nativeImeText(text: String)
+    /** Zeryth: the hidden IME editor's whole-text edit (text, cursor, anchor, generation). */
+    external fun nativeMirrorEdit(text: String, cursor: Int, anchor: Int, generation: Int)
 
-    /** Zeryth H17: 隐藏 IME 编辑器转发的退格。 */
-    external fun nativeImeBackspace()
+    /** Zeryth: the hidden IME editor's action key (Send/Done...). */
+    external fun nativeMirrorAction()
 
-    /** Zeryth H17: 隐藏 IME 编辑器转发的回车/动作键。 */
-    external fun nativeImeEnter()
+    /** Zeryth: a key the hidden IME editor passed on (KeyEvent.KEYCODE_*). */
+    external fun nativeMirrorKey(keyCode: Int)
+
+    /** Zeryth: the on-screen keyboard's height in window pixels (0 when hidden). */
+    external fun nativeImeHeight(pixels: Int)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Zeryth H12: make sure libhorizon.so is registered on this classloader
@@ -187,11 +187,15 @@ class HorizonActivity : NativeActivity() {
             window.decorView.setOnApplyWindowInsetsListener { view, insets ->
                 imeHeight = insets.getInsets(WindowInsets.Type.ime()).bottom
                 softKeyboardWanted = imeHeight > 0
+                try {
+                    nativeImeHeight(imeHeight)
+                } catch (ignored: Throwable) {
+                }
                 // Mirror StarlingActivity: the controls panel is a fullscreen
                 // touchable sub-window; while the keyboard is up it must not
                 // take any touch (keys would be dead).
                 zerythControls?.setImeVisible(imeHeight > 0)
-                if (imeHeight == 0 && !engineImeFieldActive && imePanelDropped) {
+                if (imeHeight == 0 && !textFieldActive && imePanelDropped) {
                     // A keyboard-only toggle was dismissed: bring the panel back.
                     imePanelDropped = false
                     zerythControls?.setImeFieldOpen(false)
@@ -371,7 +375,7 @@ class HorizonActivity : NativeActivity() {
     }
 
     /** Whether the IME is up (mirrors StarlingActivity.isImeVisible). */
-    fun isImeVisible(): Boolean = imeHeight > 0 || softKeyboardWanted
+    fun isImeVisible(): Boolean = textFieldActive || imeHeight > 0 || softKeyboardWanted
 
     /**
      * Zeryth H10a: the engine's hub request (JNI `open_hub_from_native`, from
@@ -401,10 +405,9 @@ class HorizonActivity : NativeActivity() {
     }
 
     /**
-     * The controls overlay's IME button (mirrors StarlingActivity.toggleSoftKeyboard):
-     * hides the keyboard when it is wanted/visible, otherwise shows a
-     * keyboard-only anchor (no engine text field is wired yet, so edits never
-     * reach the engine, as Starling's keyboard-only mirror).
+     * The controls overlay's IME button (port of StarlingActivity.toggleSoftKeyboard):
+     * hides the keyboard when it is wanted/visible, otherwise shows a keyboard-only
+     * mirror whose edits never reach the engine.
      */
     fun toggleSoftKeyboard() {
         runOnUiThread { toggleSoftKeyboardOnUi() }
@@ -413,102 +416,79 @@ class HorizonActivity : NativeActivity() {
     private fun toggleSoftKeyboardOnUi() {
         if (softKeyboardWanted || imeHeight > 0) {
             Log.i("ZerythControls", "toggleSoftKeyboard: hide")
+            hideKeyboard()
             softKeyboardWanted = false
-            hideImeKeyboard()
-            imeAnchor?.let { anchor ->
-                anchor.reset()
-                anchor.clearFocus()
-            }
+            mirror?.setKeyboardOnly(false)
             zerythControls?.setImeVisible(false)
-            imePanelDropped = false
-            zerythControls?.setImeFieldOpen(false)
+            // With a real field still open the panel stays removed.
+            zerythControls?.setImeFieldOpen(textFieldActive)
+            if (!textFieldActive) {
+                imePanelDropped = false
+            }
             return
         }
-        Log.i("ZerythControls", "toggleSoftKeyboard: show keyboard-only=${!engineImeFieldActive}")
-        val anchor = ensureImeAnchor()
-        anchor.reset()
-        anchor.requestFocus()
+        Log.i("ZerythControls", "toggleSoftKeyboard: show keyboard-only=${!textFieldActive}")
+        val m = ensureMirror()
+        // Only a real game field may send edits to the engine.
+        m.setKeyboardOnly(!textFieldActive)
+        m.focusAndShowKeyboard()
         softKeyboardWanted = true
-        showImeKeyboard(anchor)
-        // Mirror StarlingActivity's keyboard-only mirror: the fullscreen panel
-        // is removed while the keyboard is up so keys receive touches.
         zerythControls?.setImeVisible(true)
         zerythControls?.setImeFieldOpen(true)
-        imePanelDropped = true
+        imePanelDropped = !textFieldActive
     }
 
-    /** Zeryth H17: the hidden IME editor, created once with the JNI edit callbacks. */
-    private fun ensureImeAnchor(): HorizonImeAnchor {
-        val existing = imeAnchor
+    /** Zeryth: the hidden IME editor, created once with the JNI edit callbacks. */
+    private fun ensureMirror(): HorizonTextMirror {
+        val existing = mirror
         if (existing != null) return existing
-        val anchor = HorizonImeAnchor(this)
-        anchor.onText = { text ->
-            try {
-                nativeImeText(text)
-            } catch (t: Throwable) {
-                Log.w("ZerythControls", "nativeImeText failed", t)
-            }
-        }
-        anchor.onBackspace = { count ->
-            try {
-                repeat(count) { nativeImeBackspace() }
-            } catch (t: Throwable) {
-                Log.w("ZerythControls", "nativeImeBackspace failed", t)
-            }
-        }
-        anchor.onEnter = {
-            try {
-                nativeImeEnter()
-            } catch (t: Throwable) {
-                Log.w("ZerythControls", "nativeImeEnter failed", t)
-            }
-        }
-        addContentView(anchor, ViewGroup.LayoutParams(1, 1))
-        imeAnchor = anchor
-        return anchor
+        val view = HorizonTextMirror(this, this)
+        addContentView(view, ViewGroup.LayoutParams(1, 1))
+        mirror = view
+        return view
     }
 
-    /** Zeryth H17: show the keyboard for [anchor], retrying while Android attaches the editor. */
-    private fun showImeKeyboard(anchor: HorizonImeAnchor) {
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        cancelImeShowTask()
-        val view = window.decorView
-        val task = object : Runnable {
-            private var tries = 0
+    // HorizonTextMirror.Host: the editor's edits and keys go to the engine.
 
-            override fun run() {
-                if (!softKeyboardWanted) return
-                val shown = anchor.hasFocus() && imm?.showSoftInput(anchor, 0) == true
-                if (!shown && ++tries < 10) {
-                    view.postDelayed(this, 100)
-                }
-            }
+    override fun mirrorEdit(text: String, cursor: Int, anchor: Int, generation: Int) {
+        try {
+            nativeMirrorEdit(text, cursor, anchor, generation)
+        } catch (t: Throwable) {
+            Log.w("ZerythControls", "nativeMirrorEdit failed", t)
         }
-        imeShowTask = task
-        view.post(task)
     }
 
-    private fun cancelImeShowTask() {
-        imeShowTask?.let { window.decorView.removeCallbacks(it) }
-        imeShowTask = null
+    override fun mirrorAction() {
+        try {
+            nativeMirrorAction()
+        } catch (t: Throwable) {
+            Log.w("ZerythControls", "nativeMirrorAction failed", t)
+        }
     }
 
-    private fun hideImeKeyboard() {
-        cancelImeShowTask()
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.hideSoftInputFromWindow(window.decorView.windowToken, 0)
+    override fun mirrorKey(keyCode: Int) {
+        try {
+            nativeMirrorKey(keyCode)
+        } catch (t: Throwable) {
+            Log.w("ZerythControls", "nativeMirrorKey failed", t)
+        }
     }
 
-    /** Hide any soft keyboard/hidden IME anchor before the recorder countdown. */
+    /** Put the on-screen keyboard away, however it was shown (StarlingActivity.hideKeyboard). */
+    fun hideKeyboard() {
+        runOnUiThread {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(window.decorView.windowToken, 0)
+        }
+    }
+
+    /** Hide any soft keyboard/mirror before the recorder countdown. */
     private fun dismissSoftKeyboardForRecorder() {
-        cancelImeShowTask()
-        hideImeKeyboard()
+        hideKeyboard()
         softKeyboardWanted = false
-        engineImeFieldActive = false
-        imeAnchor?.let { anchor ->
-            anchor.reset()
-            anchor.clearFocus()
-        }
+        textFieldActive = false
+        mirror?.setKeyboardOnly(false)
+        mirror?.hide()
         zerythControls?.setImeVisible(false)
         if (imePanelDropped) {
             imePanelDropped = false
@@ -516,44 +496,55 @@ class HorizonActivity : NativeActivity() {
         }
     }
 
-    /** Zeryth H17: engine sync_ime calls this via JNI when a text field gains/loses focus. */
-    fun setImeFieldOpen(open: Boolean) {
-        runOnUiThread { setImeFieldOpenOnUi(open) }
-    }
+    // --- Zeryth: the engine's text mirror (game/interface/text_mirror.rs) ------
 
-    private fun setImeFieldOpenOnUi(open: Boolean) {
-        Log.i("ZerythControls", "ime field open=$open")
-        if (open && RustRecorderHost.isStartInFlight()) {
-            Log.i("ZerythControls", "ime field open suppressed during recorder start")
-            softKeyboardWanted = false
-            hideImeKeyboard()
-            return
-        }
-        engineImeFieldActive = open
-        if (open) {
-            val anchor = ensureImeAnchor()
-            anchor.reset()
-            anchor.requestFocus()
+    /** The engine's focused field in the keyboard's editor: shown, focused and the keyboard up. */
+    fun showTextMirror(text: String, cursor: Int, anchor: Int, maxLength: Int, flags: Int, generation: Int) {
+        runOnUiThread {
+            if (RustRecorderHost.isStartInFlight()) {
+                Log.i("ZerythControls", "showTextMirror suppressed during recorder start")
+                softKeyboardWanted = false
+                hideKeyboard()
+                return
+            }
+            val m = ensureMirror()
+            textFieldActive = true
             softKeyboardWanted = true
-            showImeKeyboard(anchor)
+            Log.i("ZerythControls", "showTextMirror: field open")
+            m.show(text, cursor, anchor, maxLength, flags, generation)
+            // Insets are not a reliable IME signal in this window setup:
+            // the panel must not take touches as soon as a field is open.
             zerythControls?.setImeVisible(true)
             zerythControls?.setImeFieldOpen(true)
             imePanelDropped = true
             appendBootlog("launcher ime field open")
-        } else {
+        }
+    }
+
+    /** The engine changed its field itself (Tab, the history, a line sent): the editor follows. */
+    fun updateTextMirror(text: String, cursor: Int, anchor: Int, maxLength: Int, flags: Int, generation: Int) {
+        runOnUiThread {
+            mirror?.update(text, cursor, anchor, maxLength, flags, generation)
+        }
+    }
+
+    /** The keyboard and its editor put away. */
+    fun hideTextMirror() {
+        runOnUiThread {
+            textFieldActive = false
             softKeyboardWanted = false
-            hideImeKeyboard()
-            imeAnchor?.let { anchor ->
-                anchor.reset()
-                anchor.clearFocus()
-            }
+            Log.i("ZerythControls", "hideTextMirror: field closed")
             zerythControls?.setImeVisible(false)
-            if (imePanelDropped) {
-                imePanelDropped = false
-                zerythControls?.setImeFieldOpen(false)
+            zerythControls?.setImeFieldOpen(false)
+            imePanelDropped = false
+            mirror?.let { m ->
+                // No field anymore: never leave keyboard-only suppression.
+                m.setKeyboardOnly(false)
+                m.hide()
             }
-            window.decorView.setFocusableInTouchMode(true)
-            window.decorView.requestFocus()
+            val decor = window.decorView
+            decor.isFocusableInTouchMode = true
+            decor.requestFocus()
             appendBootlog("launcher ime field close")
         }
     }

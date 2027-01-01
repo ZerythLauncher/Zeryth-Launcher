@@ -1044,6 +1044,116 @@ pub fn zeryth_request_ime_field(open: bool) {
     }
 }
 
+/// Zeryth: what the keyboard's editor (HorizonTextMirror.java, the port of
+/// Starling's TextMirror) did, for the game thread to apply in order
+/// (game/interface/text_mirror.rs).
+pub enum ZerythMirrorEvent {
+    /// The whole text after an edit, cursor and selection anchor in code points,
+    /// and the game's update the edit was made on.
+    Edit {
+        text: String,
+        cursor: usize,
+        anchor: usize,
+        generation: i32,
+    },
+    /// The keyboard's action key (Send, Done...).
+    Action,
+    /// A key for the game: Android's KeyEvent.KEYCODE_*.
+    Key(i32),
+}
+
+static ZERYTH_MIRROR_EVENTS: std::sync::Mutex<Vec<ZerythMirrorEvent>> =
+    std::sync::Mutex::new(Vec::new());
+
+pub fn zeryth_push_mirror_event(event: ZerythMirrorEvent) {
+    if let Ok(mut events) = ZERYTH_MIRROR_EVENTS.lock() {
+        // Each edit holds the whole text: of a run of them, the last is enough.
+        if matches!(event, ZerythMirrorEvent::Edit { .. })
+            && matches!(events.last(), Some(ZerythMirrorEvent::Edit { .. }))
+        {
+            events.pop();
+        }
+        events.push(event);
+    }
+}
+
+pub fn zeryth_take_mirror_events() -> Vec<ZerythMirrorEvent> {
+    ZERYTH_MIRROR_EVENTS
+        .lock()
+        .map(|mut events| std::mem::take(&mut *events))
+        .unwrap_or_default()
+}
+
+/// Zeryth: the on-screen keyboard's height in window pixels (from
+/// HorizonActivity's insets listener; 0 when hidden).
+static ZERYTH_IME_HEIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn zeryth_set_ime_height(pixels: i32) {
+    ZERYTH_IME_HEIGHT.store(pixels.max(0) as u32, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn zeryth_ime_height() -> u32 {
+    ZERYTH_IME_HEIGHT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Zeryth: the engine's side of the keyboard's editor (HorizonActivity's
+/// showTextMirror/updateTextMirror/hideTextMirror/hideKeyboard), installed by
+/// horizon-game's cdylib.
+static ZERYTH_TEXT_MIRROR_OPENER: std::sync::Mutex<Option<fn(bool, &str, i32, i32, i32, i32, i32)>> =
+    std::sync::Mutex::new(None);
+static ZERYTH_HIDE_MIRROR_OPENER: std::sync::Mutex<Option<fn()>> = std::sync::Mutex::new(None);
+static ZERYTH_HIDE_KEYBOARD_OPENER: std::sync::Mutex<Option<fn()>> = std::sync::Mutex::new(None);
+
+pub fn zeryth_set_mirror_openers(
+    text_mirror: fn(bool, &str, i32, i32, i32, i32, i32),
+    hide_mirror: fn(),
+    hide_keyboard: fn(),
+) {
+    if let Ok(mut slot) = ZERYTH_TEXT_MIRROR_OPENER.lock() {
+        *slot = Some(text_mirror);
+    }
+    if let Ok(mut slot) = ZERYTH_HIDE_MIRROR_OPENER.lock() {
+        *slot = Some(hide_mirror);
+    }
+    if let Ok(mut slot) = ZERYTH_HIDE_KEYBOARD_OPENER.lock() {
+        *slot = Some(hide_keyboard);
+    }
+}
+
+/// Show or update the launcher's keyboard editor: the focused field's text,
+/// cursor/anchor (in code points, -1 to keep the editor's own), maximum length
+/// (0 for none), flags and generation.
+pub fn zeryth_text_mirror(
+    show: bool,
+    text: &str,
+    cursor: i32,
+    anchor: i32,
+    max: i32,
+    flags: i32,
+    generation: i32,
+) {
+    let opener = ZERYTH_TEXT_MIRROR_OPENER.lock().ok().and_then(|slot| *slot);
+    if let Some(opener) = opener {
+        opener(show, text, cursor, anchor, max, flags, generation);
+    }
+}
+
+/// Put the keyboard and its editor away.
+pub fn zeryth_hide_text_mirror() {
+    let opener = ZERYTH_HIDE_MIRROR_OPENER.lock().ok().and_then(|slot| *slot);
+    if let Some(opener) = opener {
+        opener();
+    }
+}
+
+/// Put the on-screen keyboard away, however it was shown (native fields).
+pub fn zeryth_hide_keyboard() {
+    let opener = ZERYTH_HIDE_KEYBOARD_OPENER.lock().ok().and_then(|slot| *slot);
+    if let Some(opener) = opener {
+        opener();
+    }
+}
+
 /// Tokens read from horizon-args.txt; entry::prepare feeds them to the
 /// patched LaunchArguments parser on Android.
 #[cfg(target_os = "android")]
@@ -1802,49 +1912,123 @@ fn open_hub_jni(source: &str) {
     }
 }
 
-/// Zeryth H17: tell HorizonActivity.setImeFieldOpen(bool) whether an engine
-/// text field has focus, so the launcher's hidden editor focuses and raises
-/// the on-screen keyboard only then. Mirrors open_hub_jni.
+/// Zeryth: the engine's side of the keyboard editor — call
+/// HorizonActivity.showTextMirror / updateTextMirror with the focused field's
+/// text, cursor/anchor (code points, -1 keeps the editor's), maximum length,
+/// flags and generation. Mirrors open_hub_jni.
 #[allow(unsafe_code)]
-fn ime_field_jni(open: bool) {
+fn text_mirror_jni(
+    show: bool,
+    text: &str,
+    cursor: i32,
+    anchor: i32,
+    max: i32,
+    flags: i32,
+    generation: i32,
+) {
     use std::sync::atomic::Ordering;
     let vm_ptr = ZERYTH_VM.load(Ordering::Acquire) as *mut jni::sys::JavaVM;
     let activity_ptr = ZERYTH_ACTIVITY.load(Ordering::Acquire) as jni::sys::jobject;
-    let outcome: Result<(), String> = if vm_ptr.is_null() || activity_ptr.is_null() {
-        Err("null vm/activity".to_owned())
-    } else {
-        // SAFETY: vm_ptr and activity_ptr were taken from the live AndroidApp
-        // in android_main(app) below (its JavaVM and the NativeActivity);
-        // the activity stays alive while the game runs. The JavaVM wrapper
-        // borrows the VM for this call only, the thread guard detaches on
-        // drop, and setImeFieldOpen posts to the UI thread.
-        unsafe {
-            match jni::JavaVM::from_raw(vm_ptr) {
-                Ok(vm) => match vm.attach_current_thread() {
-                    Ok(mut env) => {
-                        let activity = jni::objects::JObject::from_raw(activity_ptr);
-                        match env.call_method(
-                            &activity,
-                            "setImeFieldOpen",
-                            "(Z)V",
-                            &[jni::objects::JValue::Bool(u8::from(open))],
-                        ) {
-                            Ok(_) => Ok(()),
-                            Err(error) => {
-                                let _ = env.exception_clear();
-                                Err(error.to_string())
+    if vm_ptr.is_null() || activity_ptr.is_null() {
+        return;
+    }
+    // SAFETY: vm_ptr and activity_ptr were taken from the live AndroidApp in
+    // android_main(app) below (its JavaVM and the NativeActivity); the activity
+    // stays alive while the game runs. The JavaVM wrapper borrows the VM for
+    // this call only, the thread guard detaches on drop, and the activity's
+    // method posts to the UI thread.
+    let outcome: Result<(), String> = unsafe {
+        match jni::JavaVM::from_raw(vm_ptr) {
+            Ok(vm) => match vm.attach_current_thread() {
+                Ok(mut env) => {
+                    let activity = jni::objects::JObject::from_raw(activity_ptr);
+                    let method = if show {
+                        "showTextMirror"
+                    } else {
+                        "updateTextMirror"
+                    };
+                    match env.new_string(text) {
+                        Ok(jtext) => {
+                            let called = env.call_method(
+                                &activity,
+                                method,
+                                "(Ljava/lang/String;IIIII)V",
+                                &[
+                                    jni::objects::JValue::Object(&jtext),
+                                    jni::objects::JValue::Int(cursor),
+                                    jni::objects::JValue::Int(anchor),
+                                    jni::objects::JValue::Int(max),
+                                    jni::objects::JValue::Int(flags),
+                                    jni::objects::JValue::Int(generation),
+                                ],
+                            );
+                            let _ = env.delete_local_ref(jtext);
+                            match called {
+                                Ok(_) => Ok(()),
+                                Err(error) => {
+                                    let _ = env.exception_clear();
+                                    Err(error.to_string())
+                                }
                             }
                         }
+                        Err(error) => Err(error.to_string()),
                     }
-                    Err(error) => Err(error.to_string()),
-                },
+                }
                 Err(error) => Err(error.to_string()),
-            }
+            },
+            Err(error) => Err(error.to_string()),
         }
     };
-    match outcome {
-        Ok(()) => bootlog(&format!("ime field jni open={open} ok")),
-        Err(error) => bootlog(&format!("ime field jni open={open} err {error}")),
+    if let Err(error) = outcome {
+        bootlog(&format!("text mirror jni show={show} err {error}"));
+    }
+}
+
+/// Zeryth: call HorizonActivity.hideTextMirror — the keyboard and its editor
+/// put away (no focused field the editor mirrors).
+#[allow(unsafe_code)]
+fn hide_text_mirror_jni() {
+    use std::sync::atomic::Ordering;
+    let vm_ptr = ZERYTH_VM.load(Ordering::Acquire) as *mut jni::sys::JavaVM;
+    let activity_ptr = ZERYTH_ACTIVITY.load(Ordering::Acquire) as jni::sys::jobject;
+    if vm_ptr.is_null() || activity_ptr.is_null() {
+        return;
+    }
+    // SAFETY: as in text_mirror_jni.
+    unsafe {
+        if let Ok(vm) = jni::JavaVM::from_raw(vm_ptr)
+            && let Ok(mut env) = vm.attach_current_thread()
+        {
+            let activity = jni::objects::JObject::from_raw(activity_ptr);
+            if let Err(error) = env.call_method(&activity, "hideTextMirror", "()V", &[]) {
+                let _ = env.exception_clear();
+                bootlog(&format!("hide text mirror jni err {error}"));
+            }
+        }
+    }
+}
+
+/// Zeryth: call HorizonActivity.hideKeyboard — put the on-screen keyboard away,
+/// however it was shown (fields the mirror cannot read keep the system IME).
+#[allow(unsafe_code)]
+fn hide_keyboard_jni() {
+    use std::sync::atomic::Ordering;
+    let vm_ptr = ZERYTH_VM.load(Ordering::Acquire) as *mut jni::sys::JavaVM;
+    let activity_ptr = ZERYTH_ACTIVITY.load(Ordering::Acquire) as jni::sys::jobject;
+    if vm_ptr.is_null() || activity_ptr.is_null() {
+        return;
+    }
+    // SAFETY: as in text_mirror_jni.
+    unsafe {
+        if let Ok(vm) = jni::JavaVM::from_raw(vm_ptr)
+            && let Ok(mut env) = vm.attach_current_thread()
+        {
+            let activity = jni::objects::JObject::from_raw(activity_ptr);
+            if let Err(error) = env.call_method(&activity, "hideKeyboard", "()V", &[]) {
+                let _ = env.exception_clear();
+                bootlog(&format!("hide keyboard jni err {error}"));
+            }
+        }
     }
 }
 
@@ -1950,21 +2134,27 @@ fn register_natives_jni() {
                                         as *const (),
                                 ),
                                 (
-                                    "nativeImeText",
-                                    "(Ljava/lang/String;)V",
-                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeText
+                                    "nativeMirrorEdit",
+                                    "(Ljava/lang/String;III)V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeMirrorEdit
                                         as *const (),
                                 ),
                                 (
-                                    "nativeImeBackspace",
+                                    "nativeMirrorAction",
                                     "()V",
-                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeBackspace
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeMirrorAction
                                         as *const (),
                                 ),
                                 (
-                                    "nativeImeEnter",
-                                    "()V",
-                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeEnter
+                                    "nativeMirrorKey",
+                                    "(I)V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeMirrorKey
+                                        as *const (),
+                                ),
+                                (
+                                    "nativeImeHeight",
+                                    "(I)V",
+                                    Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeHeight
                                         as *const (),
                                 ),
                             ];
@@ -2029,7 +2219,11 @@ pub fn android_main(app: AndroidApp) {
         std::sync::atomic::Ordering::Release,
     );
     horizon_client::android_main::zeryth_set_hub_opener(open_hub_jni);
-    horizon_client::android_main::zeryth_set_ime_field_opener(ime_field_jni);
+    horizon_client::android_main::zeryth_set_mirror_openers(
+        text_mirror_jni,
+        hide_text_mirror_jni,
+        hide_keyboard_jni,
+    );
     // Panic hook FIRST: the Android spike has no visible stderr, so every
     // panic is appended to the same horizon-boot.log files as the milestones.
     std::panic::set_hook(Box::new(|info| {
@@ -2199,46 +2393,67 @@ pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativ
     horizon_client::android_main::zeryth_request_touch_settings();
 }
 
-/// Zeryth H17: the hidden IME editor forwards typed text (code points).
+/// Zeryth: the hidden keyboard editor (HorizonTextMirror) forwards an edit: the
+/// whole text, cursor and selection anchor (code points) and generation.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeText(
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeMirrorEdit(
     mut env: jni::JNIEnv,
     _this: jni::objects::JObject,
     text: jni::objects::JString,
+    cursor: i32,
+    anchor: i32,
+    generation: i32,
 ) {
     if text.is_null() {
         return;
     }
     if let Ok(text) = env.get_string(&text) {
-        horizon_client::android_main::zeryth_push_ime_op(
-            horizon_client::android_main::ZerythImeOp::Text(String::from(text)),
+        horizon_client::android_main::zeryth_push_mirror_event(
+            horizon_client::android_main::ZerythMirrorEvent::Edit {
+                text: String::from(text),
+                cursor: cursor.max(0) as usize,
+                anchor: anchor.max(0) as usize,
+                generation,
+            },
         );
     }
 }
 
-/// Zeryth H17: the hidden IME editor forwards backspace (empty-mirror case).
+/// Zeryth: the hidden keyboard editor's action key (Send, Done...).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeBackspace(
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeMirrorAction(
     _env: jni::JNIEnv,
     _this: jni::objects::JObject,
 ) {
-    horizon_client::android_main::zeryth_push_ime_op(
-        horizon_client::android_main::ZerythImeOp::Backspace,
+    horizon_client::android_main::zeryth_push_mirror_event(
+        horizon_client::android_main::ZerythMirrorEvent::Action,
     );
 }
 
-/// Zeryth H17: the hidden IME editor forwards Enter / its action key.
+/// Zeryth: a key the hidden keyboard editor passed on (KeyEvent.KEYCODE_*).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeEnter(
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeMirrorKey(
     _env: jni::JNIEnv,
     _this: jni::objects::JObject,
+    key_code: i32,
 ) {
-    horizon_client::android_main::zeryth_push_ime_op(
-        horizon_client::android_main::ZerythImeOp::Enter,
+    horizon_client::android_main::zeryth_push_mirror_event(
+        horizon_client::android_main::ZerythMirrorEvent::Key(key_code),
     );
+}
+
+/// Zeryth: the on-screen keyboard's height in window pixels (0 when hidden).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_android_zeryth_launcher_engine_HorizonActivity_nativeImeHeight(
+    _env: jni::JNIEnv,
+    _this: jni::objects::JObject,
+    pixels: i32,
+) {
+    horizon_client::android_main::zeryth_set_ime_height(pixels);
 }
 """
 game_am_path = GAME / "src" / "android_main.rs"
@@ -8996,69 +9211,1252 @@ replace_once(
     "Zeryth H16: the launcher overlay panel takes every Android",
 )
 
-# --- 23. Zeryth H17: Android on-screen keyboard text bridge ------------------
-# winit 0.30.13's Android backend never emits WindowEvent::Ime and
-# Window::set_ime_allowed only pokes the decor view, so ime.rs's commit path
-# is unreachable on Android. The launcher's hidden EditText (HorizonImeAnchor)
-# gets the IME edits; sync_ime tells it when an engine text field has focus
-# (JNI setImeFieldOpen), and zeryth_drain replays its edits into the engine's
-# text-entry path.
+# --- 23. Zeryth H17: Android on-screen keyboard (Starling's TextMirror port) --
+# Android has no working winit IME: winit 0.30.13's Android backend never emits
+# WindowEvent::Ime and set_ime_allowed only pokes the decor view. The launcher's
+# hidden editor (HorizonTextMirror.java, the port of Starling's TextMirror) gets
+# the IME's edits; game/interface/text_mirror.rs mirrors the focused field into
+# it (text, cursor/selection, max length, IME flags), applies its edits through
+# the field's own typing path, and drives when the keyboard appears: the typing
+# screens (chat, sign, book, command block) open it with the screen, the other
+# text fields on a tap on the field, a tap beside them or the system Back key
+# hides it, and the controls overlay's IME button toggles a keyboard-only editor
+# whose edits never reach the game. Fields the editor cannot read (options,
+# world options, the block editor, dialogs, the layout editor, mods' own fields)
+# keep the incremental path. With the chat open the HUD lifts above the keyboard.
 
-# 23a. ime.rs: when a text field gains/loses focus, tell the launcher's hidden
-# editor to take focus and raise the keyboard.
+# 23a. ime.rs: on Android, sync_ime drives the mirror's keyboard frame; desktop
+# and iOS keep the window's input method.
 replace_once(
     ime_rs,
+    "    /// Allow the input method only while a text box has focus.\n"
+    "    pub(super) fn sync_ime(&mut self) {\n"
+    "        let want = self.text_field_focused();\n"
+    "        // ios: while a controller plays, its own on-screen keyboard types and the system one\n"
+    "        // stays away; a finger on the screen takes over from the pad and brings it up.\n"
+    "        #[cfg(target_os = \"ios\")]\n"
+    "        let want = want && self.touch_wants_keyboard() && !self.pad.in_use;\n"
     "        if want != self.ime_allowed\n"
     "            && let Some(window) = &self.window\n"
     "        {\n"
     "            window.set_ime_allowed(want);\n"
-    "            self.ime_allowed = want;\n",
-    "        if want != self.ime_allowed\n"
-    "            && let Some(window) = &self.window\n"
-    "        {\n"
-    "            window.set_ime_allowed(want);\n"
-    "            // Zeryth H17: winit's Android backend never emits IME edits and\n"
-    "            // set_ime_allowed only pokes the decor view; tell the launcher's\n"
-    "            // hidden editor to take focus and raise the keyboard.\n"
-    "            #[cfg(target_os = \"android\")]\n"
-    "            crate::android_main::zeryth_request_ime_field(want);\n"
-    "            self.ime_allowed = want;\n",
-    "crate::android_main::zeryth_request_ime_field(want);",
-)
-
-# 23b. pad/mod.rs: zeryth_drain replays the launcher's hidden-editor edits
-# into the engine's text entry path.
-replace_once(
-    pad_rs,
-    "        // Zeryth C5: flush the layout editor's milestone notices.\n"
-    "        self.drain_editor_notices();\n"
+    "            self.ime_allowed = want;\n"
+    "            // The field lost the focus (or a new one took it): the composition\n"
+    "            // and the candidate window's place belong to the old one.\n"
+    "            self.ime_area = None;\n"
+    "            if !want {\n"
+    "                preedit::reset();\n"
+    "            }\n"
+    "        }\n"
     "    }\n",
-    "        // Zeryth H17: the launcher's hidden IME editor forwards typed text and\n"
-    "        // editing keys (Android winit never emits WindowEvent::Ime).\n"
-    "        for op in crate::android_main::zeryth_take_ime_ops() {\n"
-    "            match op {\n"
-    "                crate::android_main::ZerythImeOp::Text(text) => self.ime_commit(&text),\n"
-    "                crate::android_main::ZerythImeOp::Backspace => {\n"
-    "                    if self.touch_controls.editor_wants_keyboard() {\n"
-    "                        self.touch_controls.editor_backspace();\n"
-    "                        self.drain_editor_notices();\n"
-    "                    } else if self.text_field_focused() {\n"
-    "                        let _ = self.text_entry(super::text_entry::TextEntry::Backspace);\n"
-    "                    }\n"
-    "                }\n"
-    "                crate::android_main::ZerythImeOp::Enter => {\n"
-    "                    if self.text_field_focused() {\n"
-    "                        let _ = self.text_entry(super::text_entry::TextEntry::Enter);\n"
-    "                    }\n"
+    "    /// Allow the input method only while a text box has focus.\n"
+    "    pub(super) fn sync_ime(&mut self) {\n"
+    "        // Zeryth: on Android the on-screen keyboard is driven by the text mirror\n"
+    "        // (game/interface/text_mirror.rs): the typing screens open it with the\n"
+    "        // screen, the other fields on a tap, and a tap beside them or the system\n"
+    "        // Back key hides it. Desktop/iOS keep the window's input method.\n"
+    "        #[cfg(target_os = \"android\")]\n"
+    "        {\n"
+    "            self.zeryth_keyboard_frame();\n"
+    "        }\n"
+    "        #[cfg(not(target_os = \"android\"))]\n"
+    "        {\n"
+    "            let want = self.text_field_focused();\n"
+    "            // ios: while a controller plays, its own on-screen keyboard types and the system one\n"
+    "            // stays away; a finger on the screen takes over from the pad and brings it up.\n"
+    "            #[cfg(target_os = \"ios\")]\n"
+    "            let want = want && self.touch_wants_keyboard() && !self.pad.in_use;\n"
+    "            if want != self.ime_allowed\n"
+    "                && let Some(window) = &self.window\n"
+    "            {\n"
+    "                window.set_ime_allowed(want);\n"
+    "                self.ime_allowed = want;\n"
+    "                // The field lost the focus (or a new one took it): the composition\n"
+    "                // and the candidate window's place belong to the old one.\n"
+    "                self.ime_area = None;\n"
+    "                if !want {\n"
+    "                    preedit::reset();\n"
     "                }\n"
     "            }\n"
     "        }\n"
-    "        // Zeryth C5: flush the layout editor's milestone notices.\n"
-    "        self.drain_editor_notices();\n"
     "    }\n",
-    "Zeryth H17: the launcher's hidden IME editor forwards typed text",
+    "self.zeryth_keyboard_frame();",
 )
 
+# 23b. game.rs / game_init.rs: the keyboard state (game/interface/text_mirror.rs).
+replace_once(
+    game_rs,
+    "    zeryth_tap_bits: u8,\n",
+    "    zeryth_tap_bits: u8,\n"
+    "    /// Zeryth: the on-screen keyboard's trigger/mirror state (Android).\n"
+    "    zeryth_keyboard: text_mirror::Keyboard,\n",
+    "    zeryth_keyboard: text_mirror::Keyboard,",
+)
+replace_once(
+    game_init_rs,
+    "            zeryth_tap_bits: 0,\n",
+    "            zeryth_tap_bits: 0,\n"
+    "            zeryth_keyboard: Default::default(),\n",
+    "            zeryth_keyboard: Default::default(),",
+)
+
+# 23c. focused_text_field.rs: expose the focused box read/write to the mirror.
+replace_once(
+    CLIENT / "src" / "game" / "interface" / "focused_text_field.rs",
+    "    fn focused_text_edit(&mut self, edited: Option<&TextEdit>) -> Option<TextEdit> {\n",
+    "    pub(super) fn focused_text_edit(&mut self, edited: Option<&TextEdit>) -> Option<TextEdit> {\n",
+    "pub(super) fn focused_text_edit(",
+)
+
+# 23d. game/interface/text_mirror.rs: the mirror and trigger module (the port of
+# Starling's game/starling/touch/text_mirror.rs to Horizon's text fields).
+TEXT_MIRROR_RS = r"""//! Zeryth: the Android on-screen keyboard's editor (the port of Starling's
+//! game/starling/touch/text_mirror.rs to Horizon's text fields).
+//!
+//! The launcher's hidden EditText (HorizonTextMirror.java, Starling's
+//! TextMirror) mirrors the focused text field: its text, cursor and selection,
+//! maximum length and IME flags (suggestions, multiline, password, action key).
+//! Each edit comes back whole (text and selection) and is set on the field
+//! through the field's own typing path; the field's own changes (Tab
+//! completion, the history, a line sent, a hardware keyboard) go back to the
+//! editor. Fields the editor cannot read (the options pages, the world options,
+//! the block editor, dialogs, the layout editor and mods' own fields) keep the
+//! incremental path: the editor is shown empty and its edits are replayed
+//! through `text_entry` / the screen's own typing.
+//!
+//! Triggers follow Starling: the typing screens (chat, sign, book, command
+//! block) open the keyboard with the screen; the other text fields open it on
+//! a tap on the field and a tap beside them closes it; a tap on an unchanged
+//! field reopens it; the system Back key hides the keyboard first; the
+//! controls overlay's IME button toggles a keyboard-only editor whose edits
+//! never reach the game. With the chat open the HUD lifts above the keyboard.
+#![allow(dead_code)]
+
+use super::editor_overlay::EditorOverlay;
+use super::{Game, Screen, books::BookScreen};
+use horizon_client::hud::HudBatch;
+use horizon_client::screen_draw::{Measure, TextField};
+use winit::keyboard::KeyCode;
+
+/// The editor's flags (HorizonTextMirror.java): autocorrect and suggestions
+/// (messages, books, signs), else none (commands, names, searches); several
+/// lines; password. The keyboard's action key is in the bits from 8
+/// (EditorInfo.IME_ACTION_*).
+const SUGGEST: i32 = 1;
+const MULTILINE: i32 = 2;
+const PASSWORD: i32 = 4;
+const SEARCH: i32 = 3 << 8;
+const SEND: i32 = 4 << 8;
+const NEXT: i32 = 5 << 8;
+const DONE: i32 = 6 << 8;
+
+/// The field shown now, as the editor mirrors it.
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::game) struct Field {
+    /// Which field: another one starts afresh in the editor.
+    id: (&'static str, usize),
+    text: String,
+    /// The cursor and the selection's other end, in characters; None where the
+    /// field has none (it types at its end).
+    selection: Option<(usize, usize)>,
+    /// The most characters it takes, 0 where only its width limits it.
+    max: usize,
+    flags: i32,
+}
+
+impl std::fmt::Debug for Field {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Field")
+            .field("id", &self.id)
+            .field(
+                "text",
+                &if self.flags & PASSWORD != 0 {
+                    "<hidden>"
+                } else {
+                    &self.text
+                },
+            )
+            .field("selection", &self.selection)
+            .field("max", &self.max)
+            .field("flags", &self.flags)
+            .finish()
+    }
+}
+
+/// What the editor is told this frame.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::game) enum Push {
+    /// Focused with the keyboard up, holding the field; or holding the field's
+    /// own change. The cursor and anchor are -1 to keep the editor's own.
+    Show(Field, i32, i32, i32),
+    Update(Field, i32, i32, i32),
+    /// Put away with the keyboard.
+    Hide,
+}
+
+/// The editor as the game last told it or heard from it.
+#[derive(Default)]
+pub(in crate::game) struct Mirror {
+    /// What the editor holds; None while it is put away.
+    shown: Option<Field>,
+    /// The game's last show or update: an edit made before it reaches the game
+    /// after it.
+    generation: i32,
+    /// The show or update the field shown now started with: edits older than
+    /// it were made on another field.
+    field_generation: i32,
+    /// The field the editor was last told about, kept once it is put away: its
+    /// last edit may come after (typed just before the back key).
+    field: Option<(&'static str, usize)>,
+}
+
+impl Mirror {
+    /// The field shown now (None: no editor wanted) against what the editor
+    /// holds: what to tell it, if anything.
+    fn sync(&mut self, field: Option<Field>) -> Option<Push> {
+        let Some(field) = field else {
+            return self.shown.take().map(|_| Push::Hide);
+        };
+        let shown = self.shown.as_ref().filter(|s| s.id == field.id);
+        if let Some(shown) = shown
+            && shown.text == field.text
+            && shown.max == field.max
+            && shown.flags == field.flags
+            && (field.selection.is_none() || field.selection == shown.selection)
+        {
+            return None;
+        }
+        let (selection, cursor, anchor) = held(&field, shown);
+        let fresh = self.shown.is_none();
+        if shown.is_none() {
+            self.field_generation = self.generation + 1;
+        }
+        self.generation += 1;
+        let push = if fresh {
+            Push::Show(field.clone(), cursor, anchor, self.generation)
+        } else {
+            Push::Update(field.clone(), cursor, anchor, self.generation)
+        };
+        self.field = Some(field.id);
+        self.shown = Some(Field { selection, ..field });
+        Some(push)
+    }
+
+    /// An explicit field tap must reopen even a floating keyboard, whose
+    /// height stays zero.
+    fn sync_requested(&mut self, field: Option<Field>, requested: bool) -> Option<Push> {
+        match self.sync(field) {
+            Some(Push::Update(f, cursor, anchor, generation)) if requested => {
+                Some(Push::Show(f, cursor, anchor, generation))
+            }
+            None if requested => {
+                let f = self.shown.clone()?;
+                let (_, cursor, anchor) = held(&f, Some(&f));
+                Some(Push::Show(f, cursor, anchor, self.generation))
+            }
+            push => push,
+        }
+    }
+
+    /// An edit the editor made on the update `generation` saw: whether it is
+    /// for `field`, the field shown now.
+    fn takes(&self, generation: i32, field: Option<(&'static str, usize)>) -> bool {
+        field.is_some() && field == self.field && generation >= self.field_generation
+    }
+
+    /// The editor holds `text` after an edit made on the latest update: what it
+    /// holds now.
+    fn edited(&mut self, generation: i32, text: &str, cursor: usize, anchor: usize) {
+        if generation == self.generation
+            && let Some(shown) = &mut self.shown
+        {
+            shown.text = text.to_owned();
+            shown.selection = Some((cursor, anchor));
+        }
+    }
+}
+
+/// The selection the editor holds once told about `field`, and the cursor and
+/// anchor to tell it. A field without a cursor types at its end: the editor's
+/// goes there when the text changes, and stays where the player put it
+/// otherwise.
+fn held(field: &Field, shown: Option<&Field>) -> (Option<(usize, usize)>, i32, i32) {
+    let index = |i: usize| i.min(i32::MAX as usize) as i32;
+    match field.selection {
+        Some((c, a)) => (Some((c, a)), index(c), index(a)),
+        None => match shown {
+            Some(shown) if shown.text == field.text => (shown.selection, -1, -1),
+            _ => {
+                let len = field.text.chars().count();
+                (Some((len, len)), index(len), index(len))
+            }
+        },
+    }
+}
+
+/// Android's KEYCODE_* the editor passes on (HorizonTextMirror.key), as winit's.
+fn android_key(code: i32) -> Option<KeyCode> {
+    Some(match code {
+        19 => KeyCode::ArrowUp,
+        20 => KeyCode::ArrowDown,
+        61 => KeyCode::Tab,
+        67 => KeyCode::Backspace,
+        92 => KeyCode::PageUp,
+        93 => KeyCode::PageDown,
+        111 => KeyCode::Escape,
+        _ => return None,
+    })
+}
+
+/// The screen a finger lands on, to tell a tap that opened another one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ScreenMark {
+    screen: std::mem::Discriminant<Screen>,
+    title: Option<u64>,
+}
+
+/// The on-screen keyboard's state on the game's side.
+#[derive(Default)]
+pub(in crate::game) struct Keyboard {
+    /// The editor's mirror state (a field the editor can read).
+    mirror: Mirror,
+    /// The keyboard is wanted over the text field shown now: a typing screen
+    /// opened, or a tap landed on the field; a tap beside it, the back key or
+    /// the field going away end it.
+    wanted: bool,
+    /// The text field the keyboard was last decided for (`text_context`).
+    context: Option<&'static str>,
+    /// The on-screen keyboard was asked for (the last frame's decision).
+    keyboard: bool,
+    /// The keyboard has shown since it was asked for: its height falling to 0
+    /// then means the player put it away (the back key), which the game is not
+    /// told otherwise.
+    ime_seen: bool,
+    /// Reissue an explicit show request: floating IMEs can hide without
+    /// changing their height.
+    keyboard_request: bool,
+    /// Where the last finger landed: lifted about there, it was a tap.
+    tap_from: Option<[f32; 2]>,
+    /// The screen that finger landed on: a tap that opened another one decided
+    /// nothing.
+    tap_screen: Option<ScreenMark>,
+    /// A tap checked after drawing, when even an unknown screen has reported
+    /// its focused box.
+    field_tap: Option<[f32; 2]>,
+    /// The focused widget box the game reported after drawing.
+    focused_field: Option<[f32; 4]>,
+    // Diff mode: a field the editor cannot read (options, world options, block
+    // editor, dialogs, the layout editor, mods' own screens). The editor is
+    // shown empty and its edits are replayed through `text_entry` / the
+    // screen's own typing.
+    diff_active: bool,
+    diff_context: &'static str,
+    diff_text: String,
+    diff_generation: i32,
+}
+
+/// Whether the keyboard is wanted after a tap on `context`'s screen: `on` says
+/// whether the tap was on the text box (None where its place is not known),
+/// `below_line` that it was on/below the chat's line, `was_context` and
+/// `was_wanted` the state before it.
+fn keyboard_wanted_after_tap(
+    context: &str,
+    on: Option<bool>,
+    below_line: bool,
+    was_context: Option<&str>,
+    was_wanted: bool,
+) -> bool {
+    match (context, on) {
+        // Its line, above the keyboard, keeps it; a tap on the rest puts it
+        // away, and with it away any tap brings it back.
+        ("chat", _) => !was_wanted || below_line,
+        (_, Some(on)) => on,
+        // Its place isn't known (the options' searches, the world options, a
+        // mod's field): the tap that focused it opens it, then a tap goes
+        // either way.
+        (_, None) => was_context != Some(context) || !was_wanted,
+    }
+}
+
+/// The editor's flags for a field the mirror cannot read: no suggestions, the
+/// Done action key.
+fn diff_flags(_context: &str) -> i32 {
+    DONE
+}
+
+/// The text field's value and selection set through its own filter and limit.
+fn text_field_set(field: &mut TextField, m: &Measure, text: &str, cursor: usize, anchor: usize) {
+    if field.value != text {
+        field.move_cursor_to(m, usize::MAX, false);
+        field.move_cursor_to(m, 0, true);
+        field.insert_text(m, text);
+    }
+    field.move_cursor_to(m, anchor, false);
+    field.move_cursor_to(m, cursor, true);
+}
+
+impl Game<'_> {
+    /// The focused text field shown now, by name: the chat, a sign, a book, a
+    /// command block, the anvil's name, the creative and recipe searches, the
+    /// title's forms, the options' searches, the world options' boxes, the
+    /// block editor, the social/debug/mod-browser searches, the layout
+    /// editor's name field, or a mod's own field.
+    pub(in crate::game) fn text_context(&mut self) -> Option<&'static str> {
+        if self.touch_controls.editor_wants_keyboard() {
+            return Some("editor");
+        }
+        // A server's dialog takes the input over whatever is under it.
+        if self.dialog_open() {
+            return self.dialog_typing().then_some("dialog");
+        }
+        if self.screen == Screen::Chat {
+            return Some("chat");
+        }
+        if let Some(editor) = self.active_editor_overlay() {
+            return Some(match editor {
+                EditorOverlay::Sign => "sign",
+                EditorOverlay::Book => "book",
+            });
+        }
+        if self.command_block_screen.is_some() {
+            return Some("command");
+        }
+        if self.station_typing() {
+            return Some("anvil");
+        }
+        if self.screen == Screen::Creative && self.creative_screen.tab().search {
+            return Some("creative");
+        }
+        if self.recipe_search_focused() {
+            return Some("recipe");
+        }
+        if self.title_input_active()
+            && let Some(title) = self.title.as_mut()
+            && (title.has_caret_field() || title.focused_field().is_some())
+        {
+            return Some("title");
+        }
+        if self.screen == Screen::Options && self.ui.options.typing() {
+            return Some("options");
+        }
+        if self.screen == Screen::WorldOptions && self.world_options_typing() {
+            return Some("world");
+        }
+        if self.screen == Screen::BlockEditor
+            && self.block_editor.as_ref().is_some_and(|s| s.text_focused())
+        {
+            return Some("blockeditor");
+        }
+        if self.screen == Screen::Social {
+            return Some("social");
+        }
+        if self.screen == Screen::DebugOptions
+            && self.debug_options.as_ref().is_some_and(|s| s.search_focused())
+        {
+            return Some("debug");
+        }
+        if self.mod_browser_typing() {
+            return Some("modbrowser");
+        }
+        if self.pad_mod_field_focused() {
+            return Some("native-field");
+        }
+        None
+    }
+
+    /// The text field shown now as the editor mirrors it; None where there is
+    /// none, or one the editor cannot read (diff mode).
+    fn mirror_field(&mut self) -> Option<Field> {
+        let context = self.text_context()?;
+        match context {
+            "chat" => {
+                let screen = self.ui.chat_screen.as_ref()?;
+                let input = &screen.input;
+                // Autocorrect would wreck a command's words.
+                let flags = if input.value.starts_with('/') {
+                    SEND
+                } else {
+                    SUGGEST | SEND
+                };
+                Some(Field {
+                    id: ("chat", 0),
+                    text: input.value.clone(),
+                    selection: Some((input.cursor, input.highlight)),
+                    max: input.max_length,
+                    flags,
+                })
+            }
+            "command" => {
+                let screen = self.command_block_screen.as_ref()?;
+                let input = &screen.command.input;
+                Some(Field {
+                    id: ("command", 0),
+                    text: input.value.clone(),
+                    selection: Some((input.cursor, input.highlight)),
+                    max: input.max_length,
+                    flags: DONE,
+                })
+            }
+            "sign" => {
+                let (line, text, cursor, highlight, max) = self.zeryth_sign_field()?;
+                Some(Field {
+                    id: ("sign", line),
+                    text,
+                    selection: Some((cursor, highlight)),
+                    max,
+                    flags: SUGGEST | NEXT,
+                })
+            }
+            "book" => match self.book.as_ref()? {
+                BookScreen::Edit {
+                    signing: true,
+                    title_edit,
+                    ..
+                } => Some(Field {
+                    id: ("book.title", 0),
+                    text: title_edit.value.clone(),
+                    selection: Some((title_edit.cursor, title_edit.highlight)),
+                    max: title_edit.max_length,
+                    flags: SUGGEST | DONE,
+                }),
+                BookScreen::Edit { page_edit, page, .. } => Some(Field {
+                    id: ("book.page", *page),
+                    text: page_edit.value.clone(),
+                    selection: Some((page_edit.cursor, page_edit.highlight)),
+                    max: page_edit.max_length,
+                    flags: SUGGEST | MULTILINE,
+                }),
+                BookScreen::View { .. } => None,
+            },
+            "anvil" | "creative" | "recipe" | "title" | "social" | "debug" | "modbrowser" => {
+                let state = self.focused_text_edit(None)?;
+                let (id, flags) = match context {
+                    "anvil" => (("anvil", 0), DONE),
+                    "creative" => (("creative", 0), SEARCH),
+                    "recipe" => (("recipe", 0), SEARCH),
+                    "title" => (("title", 0), DONE),
+                    "social" => (("social", 0), SEARCH),
+                    "debug" => (("debug", 0), SEARCH),
+                    _ => (("modbrowser", 0), SEARCH),
+                };
+                Some(Field {
+                    id,
+                    text: state.value,
+                    selection: Some((state.cursor, state.highlight)),
+                    max: state.max_length,
+                    flags,
+                })
+            }
+            // Diff-mode contexts (the editor is shown empty; see
+            // android_keyboard): options, world options, the block editor,
+            // dialogs, the layout editor, mods' own fields.
+            _ => None,
+        }
+    }
+
+    /// The editor's text and selection on the field shown now, through the
+    /// field's own typing (its filters and limits hold).
+    fn mirror_write(&mut self, text: &str, cursor: usize, anchor: usize) {
+        let Some(context) = self.text_context() else {
+            return;
+        };
+        match context {
+            "chat" => {
+                let m = Measure(&self.gui.atlas.font);
+                let c = super::chat::chat_commands(&self.remote, &self.ui.registries);
+                if let Some(screen) = self.ui.chat_screen.as_mut() {
+                    screen.edit_input(&m, &c, |input| {
+                        text_field_set(input, &m, text, cursor, anchor)
+                    });
+                }
+            }
+            "command" => {
+                let m = Measure(&self.gui.atlas.font);
+                let c = super::chat::chat_commands(&self.remote, &self.ui.registries);
+                if let Some(screen) = self.command_block_screen.as_mut() {
+                    screen.command.edit_input(&m, &c, |input| {
+                        text_field_set(input, &m, text, cursor, anchor)
+                    });
+                }
+            }
+            "sign" => self.zeryth_sign_write(text, cursor, anchor),
+            "book" => self.zeryth_book_write(text, cursor, anchor),
+            "anvil" | "creative" | "recipe" | "title" | "social" | "debug" | "modbrowser" => {
+                let mut edited = mod_api::client::widgets::TextEdit::new(0);
+                edited.value = text.to_owned();
+                edited.cursor = cursor;
+                edited.highlight = anchor;
+                let _ = self.focused_text_edit(Some(&edited));
+            }
+            _ => {}
+        }
+    }
+
+    /// A key on the field shown now, as the keyboard's would be: Enter,
+    /// Backspace, the history's arrows, Tab.
+    fn mirror_key(&mut self, key: KeyCode) {
+        match self.text_context() {
+            Some("chat") => self.chat_key_code(key, None),
+            Some("sign") => self.sign_input(Some(key), None),
+            Some("book") => self.book_input(Some(key), None),
+            Some("command") => self.command_block_key_code(key, None, None),
+            Some("anvil") if key == KeyCode::Backspace => self.station_text(None, true),
+            Some("creative") if key == KeyCode::Backspace => self.creative_search_backspace(false),
+            Some("recipe") if key == KeyCode::Backspace => self.recipe_text(None, true),
+            Some("social") if key == KeyCode::Backspace => self.social_backspace(),
+            Some("debug") if key == KeyCode::Backspace => self.debug_options_backspace(),
+            Some("modbrowser") if key == KeyCode::Backspace => self.mod_browser_text(None, true),
+            Some("title") => match key {
+                KeyCode::Enter | KeyCode::NumpadEnter => {
+                    if let Some(t) = self.title.as_mut() {
+                        t.confirm_edit();
+                    }
+                }
+                KeyCode::Backspace => self.title_edit(None, true),
+                KeyCode::Tab => {
+                    if let Some(t) = self.title.as_mut() {
+                        t.tab();
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// The keyboard's action key: the field's Enter. Where Enter leaves the
+    /// field as it was (a search, a name), the keyboard goes away, as after
+    /// Done in any app.
+    fn mirror_action(&mut self) {
+        let before = self.mirror_field();
+        self.mirror_key(KeyCode::Enter);
+        if before.is_some() && self.mirror_field() == before {
+            self.zeryth_keyboard.wanted = false;
+        }
+    }
+
+    /// An edit from the editor: set on the field when it is the field the edit
+    /// was made on.
+    fn mirror_edit(&mut self, text: &str, cursor: usize, anchor: usize, generation: i32) {
+        let field = self.mirror_field().map(|f| f.id);
+        if !self.zeryth_keyboard.mirror.takes(generation, field) {
+            return;
+        }
+        self.mirror_write(text, cursor, anchor);
+        self.zeryth_keyboard.mirror.edited(generation, text, cursor, anchor);
+    }
+
+    /// An edit in diff mode (a field the editor cannot read): the common prefix
+    /// is kept, the rest backspaced and typed through `text_entry`.
+    fn diff_edit(&mut self, text: &str) {
+        let common = self
+            .zeryth_keyboard
+            .diff_text
+            .chars()
+            .zip(text.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let old_len = self.zeryth_keyboard.diff_text.chars().count();
+        for _ in common..old_len {
+            let _ = self.text_entry(super::text_entry::TextEntry::Backspace);
+        }
+        let rest: String = text.chars().skip(common).collect();
+        if !rest.is_empty() {
+            if self.touch_controls.editor_wants_keyboard() {
+                if self.touch_controls.editor_type_text(&rest) {
+                    self.drain_editor_notices();
+                }
+            } else {
+                let _ = self.text_entry(super::text_entry::TextEntry::Text(rest.as_str()));
+            }
+        }
+        self.zeryth_keyboard.diff_text = text.to_owned();
+    }
+
+    /// The keyboard's action key in diff mode: Enter through `text_entry` (the
+    /// layout editor captures it); where it leaves the field as it was, the
+    /// keyboard goes away.
+    fn diff_action(&mut self) {
+        let before = self.text_context();
+        if self.touch_controls.editor_wants_keyboard() {
+            let _ = self.touch_controls.capture_custom_key_code(KeyCode::Enter);
+            self.drain_editor_notices();
+        } else {
+            let _ = self.text_entry(super::text_entry::TextEntry::Enter);
+        }
+        if before.is_some() && self.text_context() == before {
+            self.zeryth_keyboard.wanted = false;
+        }
+    }
+
+    /// A key in diff mode: Backspace and Enter edit the field; Escape closes the
+    /// keyboard's field (chat, screen, or the layout editor's dialog); the
+    /// arrows and Tab go to the screen as key taps.
+    fn diff_key(&mut self, code: i32) {
+        let Some(key) = android_key(code) else {
+            return;
+        };
+        if self.touch_controls.editor_wants_keyboard() {
+            if key == KeyCode::Escape {
+                self.touch_controls.request_editor_back();
+            } else if key == KeyCode::Backspace {
+                self.touch_controls.editor_backspace();
+            } else {
+                let _ = self.touch_controls.capture_custom_key_code(key);
+            }
+            self.drain_editor_notices();
+            return;
+        }
+        if key == KeyCode::Escape {
+            for down in [true, false] {
+                let _ = self.mapped_key_event(KeyCode::Escape, down, false);
+            }
+        } else if key == KeyCode::Backspace {
+            let _ = self.text_entry(super::text_entry::TextEntry::Backspace);
+        } else {
+            for down in [true, false] {
+                let _ = self.mapped_key_event(key, down, false);
+            }
+        }
+    }
+
+    /// The keyboard on Android, each frame once `keyboard` (wanted, the window
+    /// focused) is decided: what the editor did applied in order, then the
+    /// editor shown, told the field's own changes or put away; or the empty
+    /// diff-mode editor for a field it cannot read.
+    #[cfg(target_os = "android")]
+    pub(in crate::game) fn android_keyboard(&mut self, keyboard: bool) {
+        let synced = self.zeryth_keyboard.mirror.shown.is_some();
+        let diff = self.zeryth_keyboard.diff_active;
+        for event in crate::android_main::zeryth_take_mirror_events() {
+            match event {
+                crate::android_main::ZerythMirrorEvent::Edit {
+                    text,
+                    cursor,
+                    anchor,
+                    generation,
+                } => {
+                    if synced {
+                        self.mirror_edit(&text, cursor, anchor, generation);
+                    } else if diff {
+                        self.diff_edit(&text);
+                    }
+                }
+                crate::android_main::ZerythMirrorEvent::Action => {
+                    if synced {
+                        self.mirror_action();
+                    } else if diff {
+                        self.diff_action();
+                    }
+                }
+                crate::android_main::ZerythMirrorEvent::Key(code) => {
+                    if synced {
+                        if code == 111 {
+                            // Escape goes to the game as a key (closing the
+                            // chat or screen); the field going away hides the
+                            // keyboard with it.
+                            for down in [true, false] {
+                                let _ = self.mapped_key_event(KeyCode::Escape, down, false);
+                            }
+                        } else if let Some(key) = android_key(code) {
+                            self.mirror_key(key);
+                        }
+                    } else if diff {
+                        self.diff_key(code);
+                    }
+                }
+            }
+        }
+        let field = if keyboard { self.mirror_field() } else { None };
+        let context = if keyboard { self.text_context() } else { None };
+        let diff = keyboard && field.is_none() && context.is_some();
+        // Leaving diff mode: put its empty editor away.
+        if !diff && self.zeryth_keyboard.diff_active {
+            self.zeryth_keyboard.diff_active = false;
+            self.zeryth_keyboard.diff_context = "";
+            self.zeryth_keyboard.diff_text.clear();
+            crate::android_main::zeryth_hide_text_mirror();
+        }
+        let requested = std::mem::take(&mut self.zeryth_keyboard.keyboard_request);
+        let push = self
+            .zeryth_keyboard
+            .mirror
+            .sync_requested(field, requested && keyboard && !diff);
+        match &push {
+            Some(Push::Show(f, cursor, anchor, generation))
+            | Some(Push::Update(f, cursor, anchor, generation)) => {
+                let show = matches!(&push, Some(Push::Show(..)));
+                let max = f.max.min(i32::MAX as usize) as i32;
+                crate::android_main::zeryth_text_mirror(
+                    show,
+                    &f.text,
+                    *cursor,
+                    *anchor,
+                    max,
+                    f.flags,
+                    *generation,
+                );
+            }
+            Some(Push::Hide) => crate::android_main::zeryth_hide_text_mirror(),
+            None => {}
+        }
+        // Entering/holding diff mode: show the empty editor for a field the
+        // mirror cannot read (and re-show it on an explicit field tap).
+        if diff {
+            let ctx_id = context.unwrap_or("");
+            let kb = &mut self.zeryth_keyboard;
+            if !kb.diff_active || kb.diff_context != ctx_id || requested {
+                kb.diff_active = true;
+                kb.diff_context = ctx_id;
+                kb.diff_text.clear();
+                kb.diff_generation += 1;
+                let flags = diff_flags(ctx_id);
+                let generation = kb.diff_generation;
+                crate::android_main::zeryth_text_mirror(
+                    true,
+                    "",
+                    0,
+                    0,
+                    0,
+                    flags,
+                    generation,
+                );
+            }
+        }
+    }
+
+    /// The keyboard's frame: the typing screens open it with the screen, the
+    /// other fields on a tap; the system Back key (height falling to 0) and a
+    /// tap beside the field hide it.
+    #[cfg(target_os = "android")]
+    pub(in crate::game) fn zeryth_keyboard_frame(&mut self) {
+        let context = self.text_context();
+        if context != self.zeryth_keyboard.context {
+            self.zeryth_keyboard.context = context;
+            self.zeryth_keyboard.wanted =
+                matches!(context, Some("chat" | "sign" | "book" | "command" | "editor"));
+            // The finger that opened it lifts on the new screen: that is not a
+            // tap beside its field.
+            if self.zeryth_keyboard.wanted {
+                self.zeryth_keyboard.tap_from = None;
+            }
+        }
+        if self.zeryth_keyboard.keyboard {
+            if crate::android_main::zeryth_ime_height() > 0 {
+                self.zeryth_keyboard.ime_seen = true;
+            } else if self.zeryth_keyboard.ime_seen {
+                // Put away with the back key: a tap on the field brings it back.
+                self.zeryth_keyboard.wanted = false;
+                self.zeryth_keyboard.ime_seen = false;
+            }
+        }
+        let keyboard = self.zeryth_keyboard.wanted && self.focused;
+        if self.window.is_some() {
+            self.android_keyboard(keyboard);
+        }
+        if keyboard != self.zeryth_keyboard.keyboard && self.window.is_some() {
+            self.zeryth_keyboard.keyboard = keyboard;
+            self.zeryth_keyboard.ime_seen = false;
+        }
+    }
+
+    /// The screen the title shows, for telling a tap that opened another one.
+    fn zeryth_screen_mark(&self) -> ScreenMark {
+        ScreenMark {
+            screen: std::mem::discriminant(&self.screen),
+            title: self.title.as_ref().map(|t| t.screen_key()),
+        }
+    }
+
+    /// Whether the cursor is on the text field shown now; None where the
+    /// field's place is not known.
+    fn zeryth_on_text_field_at(&mut self, cursor: (f32, f32)) -> Option<bool> {
+        let size = self.window.as_ref()?.inner_size();
+        let size = [size.width.max(1), size.height.max(1)];
+        let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
+        let inside = |r: [f32; 4]| {
+            cursor.0 >= r[0]
+                && cursor.0 < r[0] + r[2]
+                && cursor.1 >= r[1]
+                && cursor.1 < r[1] + r[3]
+        };
+        let context = self.text_context()?;
+        match context {
+            // The chat's input line, at the bottom (lifted over the keyboard).
+            "chat" => Some(cursor.1 >= gui.height - 16.0),
+            // SignEditScreen and HangingSignEditScreen's board, around
+            // (w / 2, 90..125).
+            "sign" => Some(inside([gui.width / 2.0 - 50.0, 60.0, 100.0, 110.0])),
+            // BookEditScreen's page text, inside the 192x192 book.
+            "book" => Some(inside([gui.width / 2.0 - 66.0, 26.0, 132.0, 140.0])),
+            // CommandBlockEditScreen's command box.
+            "command" => Some(inside([gui.width / 2.0 - 150.0, 50.0, 300.0, 20.0])),
+            // AnvilScreen's name box (62, 24), 103 wide.
+            "anvil" => {
+                let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+                let (ox, oy) = self.inventory_origin(&batch);
+                Some(inside([ox + 60.0, oy + 21.0, 107.0, 16.0]))
+            }
+            // CreativeModeInventoryScreen's search box (82, 6), 80 wide.
+            "creative" => {
+                let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+                let (ox, oy) = Self::creative_origin(&batch);
+                Some(inside([ox + 80.0, oy + 3.0, 86.0, 14.0]))
+            }
+            "title" => {
+                let rect = self
+                    .title
+                    .as_ref()
+                    .and_then(|t| t.zeryth_field_rect((gui.width, gui.height)));
+                rect.map(inside)
+            }
+            "dialog" => Some(self.dialog_typing()),
+            "world" => Some(self.world_options_typing()),
+            "native-field" => Some(match self.zeryth_keyboard.focused_field {
+                Some(rect) => inside(rect),
+                None => self.pad_mod_field_focused(),
+            }),
+            // Options, the block editor, the layout editor, the social/debug/
+            // mod-browser searches: the field's place is not known; the first
+            // tap opens the keyboard, then a tap goes either way.
+            _ => None,
+        }
+    }
+
+    /// A tap's effect on the keyboard: on the field it opens it (or keeps the
+    /// chat's), beside it it puts it away, and on the chat's message log it
+    /// goes away.
+    fn zeryth_keyboard_after_tap(&mut self, p: [f32; 2]) {
+        let Some(context) = self.text_context() else {
+            return;
+        };
+        let was_context = self.zeryth_keyboard.context;
+        let was_wanted = self.zeryth_keyboard.wanted;
+        let size = self
+            .window
+            .as_ref()
+            .map(|w| w.inner_size())
+            .unwrap_or_default();
+        let size = [size.width.max(1), size.height.max(1)];
+        let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
+        let lift = self.zeryth_chat_lift(gui.scale);
+        let on = self.zeryth_on_text_field_at((p[0], p[1]));
+        let below_line = p[1] + lift >= gui.height - 16.0;
+        let wanted = keyboard_wanted_after_tap(context, on, below_line, was_context, was_wanted);
+        self.zeryth_keyboard.wanted = wanted;
+        // A tap that just focused the field: the frame must not take it for a
+        // new screen's and put the keyboard away.
+        if wanted {
+            self.zeryth_keyboard.context = Some(context);
+            self.zeryth_keyboard.keyboard_request = true;
+        }
+    }
+
+    /// A touch event for the keyboard's tap trigger (menus): a finger that
+    /// lands and lifts without dragging is a tap; one that moved is a scroll or
+    /// drag and leaves the keyboard as it is.
+    pub(in crate::game) fn zeryth_keyboard_touch(&mut self, touch: &winit::event::Touch) {
+        let size = self
+            .window
+            .as_ref()
+            .map(|w| w.inner_size())
+            .unwrap_or_default();
+        let size = [size.width.max(1), size.height.max(1)];
+        let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
+        let p = [
+            touch.location.x as f32 / gui.scale,
+            touch.location.y as f32 / gui.scale,
+        ];
+        // Ten window pixels, in GUI pixels.
+        let slop = 10.0 / gui.scale.max(0.001);
+        match touch.phase {
+            winit::event::TouchPhase::Started => {
+                if self.zeryth_keyboard.tap_from.is_none() {
+                    self.zeryth_keyboard.tap_from = Some(p);
+                    self.zeryth_keyboard.tap_screen = Some(self.zeryth_screen_mark());
+                }
+            }
+            winit::event::TouchPhase::Moved => {
+                if let Some(from) = self.zeryth_keyboard.tap_from
+                    && (p[0] - from[0]).hypot(p[1] - from[1]) >= slop
+                {
+                    self.zeryth_keyboard.tap_from = None;
+                }
+            }
+            winit::event::TouchPhase::Ended => {
+                let Some(from) = self.zeryth_keyboard.tap_from.take() else {
+                    self.zeryth_keyboard.tap_screen = None;
+                    return;
+                };
+                let landed = self.zeryth_keyboard.tap_screen.take();
+                if (p[0] - from[0]).hypot(p[1] - from[1]) >= slop {
+                    return;
+                }
+                if landed.is_some_and(|landed| landed != self.zeryth_screen_mark()) {
+                    // The screen it opened has a focused box that was not
+                    // tapped: nothing asks for the keyboard, and one up for the
+                    // screen left goes.
+                    self.zeryth_keyboard.wanted = false;
+                    self.zeryth_keyboard.field_tap = None;
+                    return;
+                }
+                self.zeryth_keyboard.field_tap = Some(p);
+                self.zeryth_keyboard_after_tap(p);
+            }
+            winit::event::TouchPhase::Cancelled => {
+                self.zeryth_keyboard.tap_from = None;
+                self.zeryth_keyboard.tap_screen = None;
+            }
+        }
+    }
+
+    /// How far the on-screen keyboard covers the window, in pixels (Android).
+    pub(in crate::game) fn zeryth_keyboard_height(&self) -> u32 {
+        #[cfg(target_os = "android")]
+        if self.zeryth_keyboard.keyboard {
+            return crate::android_main::zeryth_ime_height();
+        }
+        0
+    }
+
+    /// The current GUI scale, for lifting pointer coordinates over the keyboard.
+    pub(in crate::game) fn zeryth_gui_scale(&self) -> f32 {
+        self.renderer.as_ref().map_or(1.0, |r| {
+            HudBatch::new(
+                [r.config.width, r.config.height],
+                self.settings.gui_scale_inputs(),
+            )
+            .scale
+        })
+    }
+
+    /// How far, in GUI pixels at `scale`, the chat lifts above the keyboard:
+    /// what a point on the screen adds to its height to be where the chat lays
+    /// it out.
+    pub(in crate::game) fn zeryth_chat_lift(&self, scale: f32) -> f32 {
+        let height = self.zeryth_keyboard_height();
+        if self.screen != Screen::Chat || height == 0 || scale <= 0.0 {
+            return 0.0;
+        }
+        height as f32 / scale
+    }
+
+    /// With the chat open over the on-screen keyboard, the HUD moves up above
+    /// it. What reads the pointer over it takes `zeryth_chat_lift` back.
+    pub(in crate::game) fn zeryth_lift_over_keyboard(&self, batch: &mut HudBatch) {
+        let height = self.zeryth_keyboard_height();
+        if self.screen != Screen::Chat || height == 0 {
+            return;
+        }
+        let lift = self.zeryth_chat_lift(batch.scale);
+        for vertex in &mut batch.vertices {
+            vertex.pos[1] -= lift;
+        }
+        for (_, blend) in &mut batch.blends {
+            if let horizon_client::hud::Blend::Depth(rect) = blend {
+                rect[1] = rect[1].saturating_sub(height);
+            }
+        }
+    }
+}
+"""
+text_mirror_path = CLIENT / "src" / "game" / "interface" / "text_mirror.rs"
+if text_mirror_path.is_file() and text_mirror_path.read_text(encoding="utf-8") == TEXT_MIRROR_RS:
+    print(f"patch: {text_mirror_path.relative_to(ROOT)}: already present")
+else:
+    text_mirror_path.write_text(TEXT_MIRROR_RS, encoding="utf-8")
+    print(f"patch: {text_mirror_path.relative_to(ROOT)}: written")
+
+
+def append_once(path: pathlib.Path, text: str, marker: str) -> None:
+    body = read(path)
+    if marker in body:
+        print(f"patch: {path.relative_to(ROOT)}: already applied ({marker!r})")
+        return
+    path.write_text(body + text, encoding="utf-8")
+    print(f"patch: {path.relative_to(ROOT)}: appended ({marker!r})")
+
+
+# 23e. sign_edit.rs / books.rs / title/input.rs: the focused field's state and
+# write through its own validators, for the mirror.
+append_once(
+    CLIENT / "src" / "game" / "interface" / "sign_edit.rs",
+    r"""
+
+impl Game<'_> {
+    /// Zeryth: the sign editor's focused line box, for the keyboard's editor:
+    /// (line, text, cursor, highlight, max length).
+    pub(in crate::game) fn zeryth_sign_field(&self) -> Option<(usize, String, usize, usize, usize)> {
+        let edit = self.sign_edit.as_ref()?;
+        let e = &edit.edit;
+        Some((edit.line, e.value.clone(), e.cursor, e.highlight, e.max_length))
+    }
+    /// Zeryth: the editor's whole text and selection set on the sign line
+    /// through its own filter and width check.
+    pub(in crate::game) fn zeryth_sign_write(&mut self, text: &str, cursor: usize, anchor: usize) {
+        self.sign_change(|edit| {
+            if edit.value != text {
+                edit.set_value(text);
+            }
+            edit.set_cursor(anchor, false);
+            edit.set_cursor(cursor, true);
+        });
+    }
+}
+""",
+    "fn zeryth_sign_field(",
+)
+append_once(
+    CLIENT / "src" / "game" / "interface" / "books.rs",
+    r"""
+
+impl Game<'_> {
+    /// Zeryth: the keyboard editor's text and selection on the book editor's
+    /// focused field, through its own filter, limit and line check.
+    pub(in crate::game) fn zeryth_book_write(&mut self, text: &str, cursor: usize, anchor: usize) {
+        let signing = matches!(&self.book, Some(BookScreen::Edit { signing: true, .. }));
+        if signing {
+            if let Some(BookScreen::Edit { title, title_edit, .. }) = self.book.as_mut() {
+                let before = title_edit.value.clone();
+                if title_edit.value != text {
+                    title_edit.set_value(text);
+                }
+                title_edit.set_cursor(anchor, false);
+                title_edit.set_cursor(cursor, true);
+                if title_edit.value != before {
+                    title.clone_from(&title_edit.value);
+                }
+            }
+            return;
+        }
+        self.page_change(|edit| {
+            if edit.value != text {
+                edit.set_value(text);
+            }
+            edit.set_cursor(anchor, false);
+            edit.set_cursor(cursor, true);
+        });
+    }
+}
+""",
+    "fn zeryth_book_write(",
+)
+append_once(
+    CLIENT / "src" / "title" / "input.rs",
+    r"""
+
+impl Title {
+    /// Zeryth: the focused title field's box on screen, for the keyboard's tap
+    /// trigger.
+    pub(crate) fn zeryth_field_rect(&self, size: (f32, f32)) -> Option<[f32; 4]> {
+        self.focused_rect(size)
+    }
+}
+""",
+    "fn zeryth_field_rect(",
+)
+
+# 23f. Chat lift over the on-screen keyboard (Starling's lift_over_keyboard and
+# chat_lift): the HUD batch lifts when the chat is open over the keyboard, the
+# cache is not reused while lifted, and the chat's pointer coordinates take the
+# lift back.
+game_render_frame_rs = CLIENT / "src" / "game" / "loop_split" / "game_render_frame.rs"
+replace_once(
+    game_render_frame_rs,
+    "        self.hud_built(&hud, size, !transient_overlay);\n",
+    "        // Zeryth: with the chat open over the on-screen keyboard, the HUD lifts above it.\n"
+    "        self.zeryth_lift_over_keyboard(&mut hud);\n"
+    "        self.hud_built(&hud, size, !transient_overlay);\n",
+    "self.zeryth_lift_over_keyboard(&mut hud);",
+)
+replace_once(
+    ht_rs,
+    "        !self.mcpe_touch_active()\n"
+    "            && (self.screen == Screen::Playing || self.chat_reusable())\n",
+    "        !self.mcpe_touch_active()\n"
+    "            && (self.screen == Screen::Playing || self.chat_reusable())\n"
+    "            // Zeryth: the HUD is lifted over the on-screen keyboard while the chat is open.\n"
+    "            && self.zeryth_keyboard_height() == 0\n",
+    "&& self.zeryth_keyboard_height() == 0",
+)
+replace_once(
+    CLIENT / "src" / "game" / "interface" / "chat" / "screen.rs",
+    "    pub(super) fn chat_click(&mut self) {\n"
+    "        let cursor = self.cursor.input();\n"
+    "        let height = self.renderer.as_ref().map_or(720.0, |r| {\n",
+    "    pub(super) fn chat_click(&mut self) {\n"
+    "        // Zeryth: the chat is drawn lifted over the on-screen keyboard, so the\n"
+    "        // point under a finger is that much lower in it.\n"
+    "        let lift = self.zeryth_chat_lift(self.zeryth_gui_scale());\n"
+    "        let cursor = self.cursor.input();\n"
+    "        let cursor = (cursor.0, cursor.1 + lift);\n"
+    "        let height = self.renderer.as_ref().map_or(720.0, |r| {\n",
+    "let lift = self.zeryth_chat_lift(self.zeryth_gui_scale());",
+)
+replace_once(
+    CLIENT / "src" / "game" / "interface" / "chat" / "screen.rs",
+    "    pub(super) fn draw_chat_screen(&mut self, batch: &mut HudBatch) {\n"
+    "        let cursor = self.cursor.pixel();\n",
+    "    pub(super) fn draw_chat_screen(&mut self, batch: &mut HudBatch) {\n"
+    "        // Zeryth: the batch is lifted over the on-screen keyboard at the end of\n"
+    "        // the frame (zeryth_lift_over_keyboard); the pointer over it takes the\n"
+    "        // lift back.\n"
+    "        let lift = self.zeryth_chat_lift(batch.scale);\n"
+    "        let cursor = self.cursor.pixel();\n"
+    "        let cursor = (cursor.0, cursor.1 + lift);\n",
+    "let cursor = (cursor.0, cursor.1 + lift);\n        // A change no key",
+)
+replace_once(
+    CLIENT / "src" / "game" / "interface" / "chat" / "screen.rs",
+    "        let mouse = self.cursor.pixel_i32();\n",
+    "        let mouse = self.cursor.pixel_i32();\n"
+    "        let mouse = (mouse.0, mouse.1 + lift as i32);\n",
+    "let mouse = (mouse.0, mouse.1 + lift as i32);",
+)
+replace_once(
+    CLIENT / "src" / "game" / "interface" / "chat.rs",
+    "    pub(super) fn chat_scroll(&mut self, amount: f32) {\n"
+    "        let cursor = self.cursor.input();\n"
+    "        let mouse = (cursor.0.floor() as i32, cursor.1.floor() as i32);\n",
+    "    pub(super) fn chat_scroll(&mut self, amount: f32) {\n"
+    "        // Zeryth: the chat is drawn lifted over the on-screen keyboard.\n"
+    "        let lift = self.zeryth_chat_lift(self.zeryth_gui_scale());\n"
+    "        let cursor = self.cursor.input();\n"
+    "        let cursor = (cursor.0, cursor.1 + lift);\n"
+    "        let mouse = (cursor.0.floor() as i32, cursor.1.floor() as i32);\n",
+    "let lift = self.zeryth_chat_lift(self.zeryth_gui_scale());\n        let cursor = self.cursor.input();\n        let cursor = (cursor.0, cursor.1 + lift);",
+)
+
+# 23g. Tap triggers: window_input's real touches (menus, MCPE controls absent)
+# and the JNI overlay's menu touches (pad/mod.rs, section 24) report taps.
+replace_once(
+    wh_rs,
+    "            for synthetic in crate::android_main::touch_events(&event) {\n"
+    "                self.window_input(event_loop, id, synthetic);\n"
+    "            }\n"
+    "            return;\n"
+    "        }\n"
+    "        // ios: fingers drive the touch controls (game/interface/touch_input.rs).\n",
+    "            if let WindowEvent::Touch(touch) = &event\n"
+    "                && touch.phase != winit::event::TouchPhase::Ended\n"
+    "            {\n"
+    "                // Zeryth: a tap in a menu opens or closes the on-screen keyboard.\n"
+    "                self.zeryth_keyboard_touch(touch);\n"
+    "            }\n"
+    "            for synthetic in crate::android_main::touch_events(&event) {\n"
+    "                self.window_input(event_loop, id, synthetic);\n"
+    "            }\n"
+    "            // Zeryth: the tap is decided after its click focused the field.\n"
+    "            if let WindowEvent::Touch(touch) = &event\n"
+    "                && touch.phase == winit::event::TouchPhase::Ended\n"
+    "            {\n"
+    "                self.zeryth_keyboard_touch(touch);\n"
+    "            }\n"
+    "            return;\n"
+    "        }\n"
+    "        // ios: fingers drive the touch controls (game/interface/touch_input.rs).\n",
+    "self.zeryth_keyboard_touch(touch);",
+)
 # --- 24. Zeryth H19: the menu touch pointer (finger scroll, tap on lift) ----
 # Out of play the first finger is a desktop mouse (Starling's TouchPointer):
 # touch-down just moves the cursor; lifting without dragging clicks on lift;
@@ -9082,13 +10480,19 @@ replace_once(
     "            });\n"
     "            let gameplay = self.screen == Screen::Playing\n",
     "            let touch_id = pointer.max(0) as u64;\n"
-    "            let touch = winit::event::WindowEvent::Touch(winit::event::Touch {\n"
+    "            let touch_event = winit::event::Touch {\n"
     "                device_id: winit::event::DeviceId::dummy(),\n"
     "                phase,\n"
     "                location: position,\n"
     "                force: None,\n"
     "                id: touch_id,\n"
-    "            });\n"
+    "            };\n"
+    "            let keyboard_tap = touch_event.phase == winit::event::TouchPhase::Ended;\n"
+    "            if !keyboard_tap {\n"
+    "                // Zeryth: a tap in a menu opens or closes the on-screen keyboard.\n"
+    "                self.zeryth_keyboard_touch(&touch_event);\n"
+    "            }\n"
+    "            let touch = winit::event::WindowEvent::Touch(touch_event);\n"
     "            let gameplay = self.screen == Screen::Playing\n",
     "let touch_id = pointer.max(0) as u64;",
 )
@@ -9213,6 +10617,12 @@ replace_once(
     "                };\n"
     "                for op in ops {\n"
     "                    self.zeryth_menu_op(event_loop, window_id, op);\n"
+    "                }\n"
+    "                // Zeryth: the tap is decided after its click focused the field.\n"
+    "                if keyboard_tap\n"
+    "                    && let winit::event::WindowEvent::Touch(ref touch) = touch\n"
+    "                {\n"
+    "                    self.zeryth_keyboard_touch(touch);\n"
     "                }\n"
     "            }\n"
     "        }\n"
