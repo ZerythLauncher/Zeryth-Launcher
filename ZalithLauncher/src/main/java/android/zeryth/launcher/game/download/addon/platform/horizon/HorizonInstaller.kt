@@ -30,6 +30,14 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.coroutineContext
 
+/** Build state forwarded from the Mod Lab poll to the task menu's ticking progress line. */
+data class HorizonBuildProgress(
+    val name: String,
+    val state: String,
+    val ahead: Int? = null,
+    val seconds: Long? = null
+)
+
 private fun HorizonVersion.toRegistryFile(): RustContentStore.RegistryFile =
     RustContentStore.RegistryFile(
         version = version,
@@ -85,7 +93,8 @@ private suspend fun buildHorizonNativeLibrary(
     version: HorizonVersion,
     registry: RustContentStore.RegistryIndex,
     gameHome: File?,
-    onMessage: suspend (String) -> Unit
+    onMessage: suspend (String) -> Unit,
+    onBuildProgress: suspend (HorizonBuildProgress?) -> Unit = {}
 ): Pair<RustContentStore.ModLabLibrary, RustContentStore.ModLabIndex?> {
     val build = RustContentStore.HORIZON_ENGINE_BUILD_ID
     val abi = RustContentStore.horizonModLabAbi()
@@ -152,45 +161,67 @@ private suspend fun buildHorizonNativeLibrary(
     }
 
     val activeJob = jobId ?: error("Horizon build server returned no job id")
-    var attempts = 0
-    while (true) {
-        coroutineContext.ensureActive()
-        if (attempts++ > 720) {
-            error("Timed out waiting for the Horizon mod build")
-        }
-        val state = withContext(Dispatchers.IO) {
-            runCatching {
-                RustContentStore.pollModLabJob(backend, build, activeJob, route = "h2")
-            }.getOrNull()
-        }
-        if (state?.state == "done" || attempts % 6 == 1 || index == null) {
-            val refreshed = fetchHorizonLabIndex(context, backend, build, abi)
-            if (refreshed != null) index = refreshed
-        }
-        index?.readyForJob(activeJob, abi)?.let { return it to index }
-        index?.readyFor(source, abi)?.let { return it to index }
-
-        val status = statusFor(index, activeJob, state)
-        if (status is RustContentStore.ModLabStatus.Ready) {
-            return status.library to index
-        }
-        if (status is RustContentStore.ModLabStatus.Broken && status.settled) {
-            error(status.error?.takeIf { it.isNotBlank() } ?: "Horizon mod build failed")
-        }
-        if (state?.state == "failed" && (state.settled || state.at != null)) {
-            error(state.error?.takeIf { it.isNotBlank() } ?: "Horizon mod build failed")
-        }
-        val buildingState = (status as? RustContentStore.ModLabStatus.Building)?.state
-        val message = context.getString(
-            when {
-                state?.state == "queued" || buildingState == "queued" ->
-                    R.string.rust_mod_lab_queued
-                state?.state == "done" -> R.string.rust_mod_lab_finishing
-                else -> R.string.rust_mod_lab_building
+    onBuildProgress(HorizonBuildProgress(name = project.name, state = "queued"))
+    try {
+        var attempts = 0
+        while (true) {
+            coroutineContext.ensureActive()
+            if (attempts++ > 720) {
+                error("Timed out waiting for the Horizon mod build")
             }
-        )
-        onMessage("${project.name}: $message")
-        delay(5_000)
+            val state = withContext(Dispatchers.IO) {
+                runCatching {
+                    RustContentStore.pollModLabJob(backend, build, activeJob, route = "h2")
+                }.getOrNull()
+            }
+            if (state != null) {
+                val progressState = if (
+                    state.state == "failed" && !state.settled && state.at == null
+                ) {
+                    "queued"
+                } else {
+                    state.state
+                }
+                onBuildProgress(
+                    HorizonBuildProgress(
+                        name = project.name,
+                        state = progressState,
+                        ahead = state.ahead,
+                        seconds = state.seconds
+                    )
+                )
+            }
+            if (state?.state == "done" || attempts % 6 == 1 || index == null) {
+                val refreshed = fetchHorizonLabIndex(context, backend, build, abi)
+                if (refreshed != null) index = refreshed
+            }
+            index?.readyForJob(activeJob, abi)?.let { return it to index }
+            index?.readyFor(source, abi)?.let { return it to index }
+
+            val status = statusFor(index, activeJob, state)
+            if (status is RustContentStore.ModLabStatus.Ready) {
+                return status.library to index
+            }
+            if (status is RustContentStore.ModLabStatus.Broken && status.settled) {
+                error(status.error?.takeIf { it.isNotBlank() } ?: "Horizon mod build failed")
+            }
+            if (state?.state == "failed" && (state.settled || state.at != null)) {
+                error(state.error?.takeIf { it.isNotBlank() } ?: "Horizon mod build failed")
+            }
+            val buildingState = (status as? RustContentStore.ModLabStatus.Building)?.state
+            val message = context.getString(
+                when {
+                    state?.state == "queued" || buildingState == "queued" ->
+                        R.string.rust_mod_lab_queued
+                    state?.state == "done" -> R.string.rust_mod_lab_finishing
+                    else -> R.string.rust_mod_lab_building
+                }
+            )
+            onMessage("${project.name}: $message")
+            delay(5_000)
+        }
+    } finally {
+        onBuildProgress(null)
     }
 }
 
@@ -206,7 +237,8 @@ suspend fun installHorizonCatalogVersion(
     versionValue: String,
     engineHomes: List<File>,
     expectedSha256: String? = null,
-    onMessage: suspend (String) -> Unit = {}
+    onMessage: suspend (String) -> Unit = {},
+    onBuildProgress: suspend (HorizonBuildProgress?) -> Unit = {}
 ) {
     val homes = engineHomes
         .map { it.canonicalFile }
@@ -259,7 +291,8 @@ suspend fun installHorizonCatalogVersion(
                 version = version,
                 registry = snapshot.registry,
                 gameHome = homes.firstOrNull(),
-                onMessage = onMessage
+                onMessage = onMessage,
+                onBuildProgress = onBuildProgress
             )
             val registryFile = version.toRegistryFile()
             val packages = withContext(Dispatchers.IO) {

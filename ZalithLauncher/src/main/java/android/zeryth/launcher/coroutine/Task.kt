@@ -53,6 +53,48 @@ class Task private constructor(
     /** 当前速率 Bytes */
     val rateBytesPerSec = _rateBytesPerSec.asStateFlow()
 
+    private val _buildProgress = MutableStateFlow<BuildProgress?>(null)
+    /** Active Mod Lab build shown as a ticking timer in the task menu; null outside a build. */
+    val buildProgress = _buildProgress.asStateFlow()
+
+    /** One in-progress Mod Lab build attached to a task. */
+    data class BuildProgress(
+        val name: String,
+        val state: String,
+        val ahead: Int? = null,
+        val seconds: Long? = null,
+        val startedAtMs: Long,
+        val reportedAtMs: Long
+    )
+
+    /**
+     * Updates the build displayed by this task, keeping the original start time so the
+     * elapsed timer behaves like the Mod Lab progress line. Worker-reported seconds are
+     * anchored to the local clock and continue ticking until the next poll.
+     */
+    fun updateBuildProgress(
+        name: String,
+        state: String,
+        ahead: Int? = null,
+        seconds: Long? = null
+    ) {
+        val now = System.currentTimeMillis()
+        _buildProgress.update { previous ->
+            BuildProgress(
+                name = name,
+                state = state,
+                ahead = ahead,
+                seconds = seconds,
+                startedAtMs = previous?.startedAtMs ?: now,
+                reportedAtMs = now
+            )
+        }
+    }
+
+    fun clearBuildProgress() {
+        _buildProgress.value = null
+    }
+
     /**
      * 更新任务阶段
      */

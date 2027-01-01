@@ -252,10 +252,23 @@ private fun downloadQuickHorizonForVersions(
                         context = context,
                         projectId = item.key.projectId,
                         versionValue = parsed.second,
-                        engineHomes = homes
-                    ) { message ->
-                        task.updateMessage(androidText(message))
-                    }
+                        engineHomes = homes,
+                        onMessage = { message ->
+                            task.updateMessage(androidText(message))
+                        },
+                        onBuildProgress = { progress ->
+                            if (progress == null) {
+                                task.clearBuildProgress()
+                            } else {
+                                task.updateBuildProgress(
+                                    name = progress.name,
+                                    state = progress.state,
+                                    ahead = progress.ahead,
+                                    seconds = progress.seconds
+                                )
+                            }
+                        }
+                    )
                 }
                 task.updateProgress(1f)
                 task.updateMessage(androidText(R.string.download_addon_quick_complete))

@@ -149,10 +149,23 @@ fun createHorizonPackFinalTask(
             context = context,
             engineHome = targetClientDir,
             root = root,
-            manifest = manifest
-        ) { message ->
-            task.updateMessage(androidText(message))
-        }
+            manifest = manifest,
+            onMessage = { message ->
+                task.updateMessage(androidText(message))
+            },
+            onBuildProgress = { progress ->
+                if (progress == null) {
+                    task.clearBuildProgress()
+                } else {
+                    task.updateBuildProgress(
+                        name = progress.name,
+                        state = progress.state,
+                        ahead = progress.ahead,
+                        seconds = progress.seconds
+                    )
+                }
+            }
+        )
 
         task.updateProgress(1f)
         task.updateMessage(androidText(R.string.download_install_clear_temp))

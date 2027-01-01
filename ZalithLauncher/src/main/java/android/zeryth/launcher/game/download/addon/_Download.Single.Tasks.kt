@@ -158,10 +158,23 @@ private fun downloadHorizonSingleForVersions(
                     context = context,
                     projectId = version.platformProjectId(),
                     versionValue = version.platformVersion(),
-                    engineHomes = homes
-                ) { message ->
-                    task.updateMessage(androidText(message))
-                }
+                    engineHomes = homes,
+                    onMessage = { message ->
+                        task.updateMessage(androidText(message))
+                    },
+                    onBuildProgress = { progress ->
+                        if (progress == null) {
+                            task.clearBuildProgress()
+                        } else {
+                            task.updateBuildProgress(
+                                name = progress.name,
+                                state = progress.state,
+                                ahead = progress.ahead,
+                                seconds = progress.seconds
+                            )
+                        }
+                    }
+                )
                 task.updateProgress(1f)
             },
             onError = { e ->

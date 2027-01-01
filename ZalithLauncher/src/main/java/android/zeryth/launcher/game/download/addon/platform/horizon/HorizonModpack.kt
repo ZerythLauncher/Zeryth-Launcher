@@ -283,7 +283,8 @@ suspend fun installHorizonModpackMods(
     context: Context,
     engineHome: File,
     manifest: HorizonPackManifest,
-    onMessage: suspend (String) -> Unit = {}
+    onMessage: suspend (String) -> Unit = {},
+    onBuildProgress: suspend (HorizonBuildProgress?) -> Unit = {}
 ) {
     val snapshot = HorizonCatalogRepository.snapshot()
     val catalog = snapshot.catalog
@@ -319,6 +320,7 @@ suspend fun installHorizonModpackMods(
             versionValue = mod.version,
             engineHomes = listOf(engineHome),
             onMessage = onMessage,
+            onBuildProgress = onBuildProgress,
             expectedSha256 = mod.sha256
         )
         val kind = projects[mod.id]?.kind
@@ -339,9 +341,10 @@ suspend fun installHorizonModpack(
     engineHome: File,
     root: File,
     manifest: HorizonPackManifest,
-    onMessage: suspend (String) -> Unit = {}
+    onMessage: suspend (String) -> Unit = {},
+    onBuildProgress: suspend (HorizonBuildProgress?) -> Unit = {}
 ) {
-    installHorizonModpackMods(context, engineHome, manifest, onMessage)
+    installHorizonModpackMods(context, engineHome, manifest, onMessage, onBuildProgress)
     onMessage(manifest.name)
     withContext(Dispatchers.IO) {
         copyHorizonPackOverrides(root, manifest, engineHome)
