@@ -71,8 +71,6 @@ jobs:
           fi
           patchelf --version
 
-      # When bumping the Horizon pin/release, also bump RustEngineSupport.HORIZON_RELEASE_VERSION
-      # (the game download card lists only that single current release number).
       - name: Checkout Horizon engine source (pinned fbf1ec3, horizon-rust/horizon)
         if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
@@ -489,8 +487,6 @@ jobs:
             engine-packs/starling
           key: engine-libs-starling-v0.9.3-ondemand-v1-${{ matrix.arch }}-${{ hashFiles('.github/workflows/build.yml', '.github/scripts/patch_starling_display_name.py', '.github/scripts/collect_engine_dylibs.py', '.github/scripts/engine_pack.py') }}
 
-      # When bumping the Starling pin/release, also bump RustEngineSupport.STARLING_RELEASE_VERSION
-      # (the game download card lists only that single current release number).
       - name: Checkout Starling engine source (pinned v0.9.3, Sunrise)
         if: ${{ inputs.build_engine_source && steps.engine-lib-cache.outputs.cache-hit != 'true' }}
         uses: actions/checkout@v4
