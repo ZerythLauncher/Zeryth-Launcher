@@ -502,7 +502,7 @@ fun ResultProjectLayout(
         shape = shape,
         color = color,
         contentColor = contentColor,
-        onClick = if (enabled) onClick else {}
+        onClick = { if (enabled) onClick() }
     ) {
         Row(
             modifier = Modifier
