@@ -31,6 +31,7 @@ import android.zeryth.launcher.context.GlobalContext
 import android.zeryth.launcher.game.launch.LogName
 import android.zeryth.launcher.game.path.getVersionsHome
 import android.zeryth.launcher.game.renderer.SimpleRendererInfo
+import android.zeryth.launcher.game.rustengine.RustEngineKind
 import android.zeryth.launcher.game.support.touch_controller.VibrationHandler
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.setting.ControlSettings
@@ -212,6 +213,12 @@ class Version(
      * @return 该版本是否使用 Rust 引擎运行
      */
     fun isRustEngine(): Boolean = versionConfig.rustEngine
+
+    /**
+     * @return 该版本实际生效的 Rust 引擎种类；Java 引擎或旧配置无法判定时为 null
+     */
+    fun getRustEngineKind(): RustEngineKind? =
+        versionConfig.effectiveRustEngineKind(versionInfo?.minecraftVersion)
 
     /**
      * @return 是否跳过游戏完整性检查

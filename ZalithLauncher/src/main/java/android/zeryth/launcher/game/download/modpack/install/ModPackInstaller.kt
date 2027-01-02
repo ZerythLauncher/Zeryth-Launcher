@@ -26,10 +26,18 @@ import android.zeryth.launcher.coroutine.TaskLogOutput
 import android.zeryth.launcher.coroutine.TitledTask
 import android.zeryth.launcher.coroutine.addTask
 import android.zeryth.launcher.coroutine.buildPhase
+import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
+import android.zeryth.launcher.game.download.addon.platform.horizon.HorizonPackManifest
+import android.zeryth.launcher.game.download.addon.platform.horizon.HorizonPackManifestParser
+import android.zeryth.launcher.game.download.addon.platform.horizon.extractHorizonPack
+import android.zeryth.launcher.game.download.addon.platform.horizon.horizonPackGameVersion
 import android.zeryth.launcher.game.download.addon.platform.mcim.mapMCIMMirrorUrls
 import android.zeryth.launcher.game.download.game.GameDownloadInfo
 import android.zeryth.launcher.game.download.game.GameInstaller
+import android.zeryth.launcher.game.download.modpack.platform.horizon.createHorizonPackFinalTask
+import android.zeryth.launcher.game.rustengine.RustContentStore
+import android.zeryth.launcher.game.rustengine.RustEngineKind
 import android.zeryth.launcher.game.version.installed.VersionConfig
 import android.zeryth.launcher.game.version.installed.VersionFolders
 import android.zeryth.launcher.game.version.installed.getVersionIconFile
@@ -81,6 +89,9 @@ class ModPackInstaller(
      */
     private lateinit var modpackInfo: ModPackInfo
 
+    /** Parsed Horizon .hpack manifest for Horizon installs. */
+    private lateinit var horizonManifest: HorizonPackManifest
+
     /**
      * 用户指定的预安装版本名称
      */
@@ -130,6 +141,9 @@ class ModPackInstaller(
     }
 
     private suspend fun getTaskPhase() = withContext(Dispatchers.IO) {
+        if (version.platform() == Platform.HORIZON) {
+            return@withContext getHorizonTaskPhase()
+        }
         //临时游戏环境目录
         val tempModPackDir = PathManager.DIR_CACHE_MODPACK_DOWNLOADER
         val tempVersionsDir = File(tempModPackDir, "fkVersion")
@@ -272,6 +286,130 @@ class ModPackInstaller(
                                     )
                                 )
                                 //切换到安装阶段
+                                taskExecutor.addPhase(
+                                    buildPhase { add(finalTask) }
+                                )
+                            }
+                        )
+                    )
+                }
+            }
+        )
+    }
+
+    /**
+     * Horizon .hpack install: download/verify the pack, parse its manifest,
+     * create an isolated Horizon instance, install its registry mods and
+     * copy its overrides.
+     */
+    private suspend fun getHorizonTaskPhase(): List<TaskFlowExecutor.TaskPhase> = withContext(Dispatchers.IO) {
+        val tempModPackDir = PathManager.DIR_CACHE_MODPACK_DOWNLOADER
+        val installerFile = File(tempModPackDir, "installer.hpack")
+        val packRoot = File(tempModPackDir, "hpack")
+        val tempIconFile = File(tempModPackDir, "icon.png")
+
+        listOf(
+            buildPhase {
+                addTask(
+                    id = "Download.ModPack.ClearTemp",
+                    title = androidText(R.string.download_install_clear_temp),
+                    icon = R.drawable.ic_auto_delete_outlined
+                ) { _ ->
+                    clearTempModPackDir()
+                    tempModPackDir.createDirAndLog()
+                    if (isUsingMobileData(context)) {
+                        val use = waitForConfirmMobileData()
+                        if (!use) throw UsingMobileDataException()
+                    }
+                }
+
+                addTask(
+                    id = "Download.ModPack.Installer",
+                    title = androidText(
+                        R.string.download_addon_horizon_downloading,
+                        version.platformFileName()
+                    ),
+                    dispatcher = Dispatchers.IO
+                ) { task ->
+                    task.updateProgress(-1f)
+                    RustContentStore.downloadVerified(
+                        url = version.platformDownloadUrl(),
+                        size = version.platformFileSize(),
+                        sha256 = version.platformSha256().orEmpty(),
+                        dest = installerFile
+                    )
+                    iconUrl?.let { url ->
+                        runCatching {
+                            downloadFile(
+                                url = url,
+                                outputFile = tempIconFile
+                            )
+                        }
+                    }
+                    task.updateProgress(1f)
+                    task.updateMessage(null)
+                }
+
+                addTask(
+                    id = "Parse.ModPack",
+                    title = androidText(R.string.download_modpack_install_parse),
+                    icon = R.drawable.ic_build_outlined,
+                    dispatcher = Dispatchers.IO
+                ) { task ->
+                    task.updateProgress(-1f)
+                    extractHorizonPack(installerFile, packRoot)
+                    val manifest = HorizonPackManifestParser.read(packRoot)
+                    horizonManifest = manifest
+                    modpackInfo = ModPackInfo(
+                        name = manifest.name,
+                        summary = manifest.description,
+                        files = emptyList(),
+                        loaders = emptyList(),
+                        gameVersion = horizonPackGameVersion(manifest)
+                    )
+                }
+
+                addTask(
+                    id = "Download.ModPack.WaitUserForVersionName",
+                    title = androidText(R.string.download_install_input_version_name),
+                    icon = R.drawable.ic_edit_outlined
+                ) { task ->
+                    task.updateProgress(-1f)
+                    targetVersionName = waitForVersionName(modpackInfo)
+                }
+
+                addTask(
+                    id = "ModPack.Retrieve.Loader",
+                    title = androidText(R.string.download_modpack_get_loaders),
+                    icon = R.drawable.ic_build_outlined
+                ) { _ ->
+                    val gameDownloadInfo = GameDownloadInfo(
+                        gameVersion = horizonPackGameVersion(horizonManifest),
+                        customVersionName = targetVersionName,
+                        rustEngineKind = RustEngineKind.HORIZON
+                    )
+                    val gameInstaller = GameInstaller(
+                        context = context,
+                        info = gameDownloadInfo,
+                        scope = scope,
+                        logOutputHolder = _logOutput
+                    )
+                    taskExecutor.addPhases(
+                        phases = gameInstaller.getTaskPhase(
+                            createIsolation = false,
+                            onInstalled = { targetClientDir ->
+                                val finalTask = TitledTask(
+                                    title = androidText(R.string.download_modpack_final_move),
+                                    runningIcon = R.drawable.ic_build_outlined,
+                                    task = createHorizonPackFinalTask(
+                                        context = context,
+                                        targetClientDir = targetClientDir,
+                                        root = packRoot,
+                                        manifest = horizonManifest,
+                                        iconFile = tempIconFile,
+                                        onFinally = { clearTempModPackDir() }
+                                    )
+                                )
                                 taskExecutor.addPhase(
                                     buildPhase { add(finalTask) }
                                 )

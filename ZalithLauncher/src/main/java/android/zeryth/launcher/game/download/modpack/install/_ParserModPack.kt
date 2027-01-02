@@ -90,6 +90,7 @@ suspend fun parserModPack(
             )
             parseModPackGeneric(file, targetFolder, task, config)
         }
+        Platform.HORIZON -> error("Horizon mod packs are not supported by this importer.")
     }
 }
 

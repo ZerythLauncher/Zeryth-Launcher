@@ -1,5 +1,6 @@
 package io.github.juanluci.starling;
 
+import android.zeryth.launcher.game.rustengine.EnginePacks;
 import android.zeryth.launcher.R;
 
 import android.app.Activity;
@@ -328,7 +329,7 @@ public final class DiagnosticsActivity extends Activity {
             @Override public void run() {
                 try {
                     // Lazy: even a broken native library cannot prevent the system window opening.
-                    System.loadLibrary("sunrise_android");
+                    EnginePacks.loadStarling(getApplicationContext());
                     final String result = makeReport(privateFolder, game, export);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {

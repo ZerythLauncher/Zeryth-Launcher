@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.google.gson.JsonSyntaxException
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.jvm_server.JvmCrashException
 import android.zeryth.launcher.game.download.jvm_server.isProcessStartRefused
 import android.zeryth.launcher.game.download.modpack.install.ModpackImporter
@@ -153,6 +154,7 @@ class ModpackImportViewModel : ViewModel() {
     fun import(
         context: Context,
         uri: Uri,
+        platform: Platform? = null,
         onStart: () -> Unit = {},
         onStop: () -> Unit = {}
     ) {
@@ -165,6 +167,7 @@ class ModpackImportViewModel : ViewModel() {
             context = context,
             uri = uri,
             scope = viewModelScope,
+            platform = platform,
             waitForVersionName = ::waitForVersionName,
             waitForConfirmMobileData = ::waitForConfirmMobileData
         ).also {

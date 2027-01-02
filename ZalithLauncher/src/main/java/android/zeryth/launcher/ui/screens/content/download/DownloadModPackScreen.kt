@@ -48,12 +48,14 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.entryProvider
 import com.google.gson.JsonSyntaxException
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
 import android.zeryth.launcher.game.download.jvm_server.JvmCrashException
 import android.zeryth.launcher.game.download.jvm_server.isProcessStartRefused
 import android.zeryth.launcher.game.download.modpack.install.ModPackInfo
 import android.zeryth.launcher.game.download.modpack.install.ModPackInstaller
+import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.download.DownloadFailedException
 import android.zeryth.launcher.game.version.installed.VersionsManager
 import android.zeryth.launcher.notification.NotificationManager
@@ -101,6 +103,8 @@ private sealed interface ModPackInstallOperation {
     data object Install : ModPackInstallOperation
     /** 警告通知权限，可以无视，并直接开始安装 */
     data class WarningForNotification(val version: PlatformVersion, val iconUrl: String?) : ModPackInstallOperation
+    /** 警告并确认 Horizon 原生模组的信任 */
+    data class HorizonTrust(val version: PlatformVersion, val iconUrl: String?) : ModPackInstallOperation
     /** 整合包安装出现异常 */
     data class Error(val th: Throwable) : ModPackInstallOperation
     /** 整合包已成功安装 */
@@ -351,6 +355,7 @@ private fun ModPackInstallOperation(
     onInstall: (PlatformVersion, iconUrl: String?) -> Unit,
     onCancel: () -> Unit
 ) {
+    val context = LocalContext.current
     when (operation) {
         is ModPackInstallOperation.None -> {}
         is ModPackInstallOperation.WarningForNotification -> {
@@ -388,6 +393,28 @@ private fun ModPackInstallOperation(
                     updateOperation(ModPackInstallOperation.None)
                 },
                 onConfirm = {
+                    if (operation.version.platform() == Platform.HORIZON &&
+                        !RustContentStore.horizonNativeTrusted(context)
+                    ) {
+                        updateOperation(
+                            ModPackInstallOperation.HorizonTrust(operation.version, operation.iconUrl)
+                        )
+                    } else {
+                        onInstall(operation.version, operation.iconUrl)
+                    }
+                }
+            )
+        }
+        is ModPackInstallOperation.HorizonTrust -> {
+            SimpleAlertDialog(
+                title = stringResource(R.string.rust_mod_lab_horizon_trust_title),
+                text = stringResource(R.string.rust_mod_lab_horizon_trust_message),
+                confirmText = stringResource(R.string.rust_mod_lab_horizon_trust_accept),
+                onDismiss = {
+                    updateOperation(ModPackInstallOperation.None)
+                },
+                onConfirm = {
+                    RustContentStore.setHorizonNativeTrusted(context, true)
                     onInstall(operation.version, operation.iconUrl)
                 }
             )

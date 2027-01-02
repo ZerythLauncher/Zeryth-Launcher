@@ -92,6 +92,9 @@ class FetcherHttpTest {
     private fun sha1(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-1").digest(bytes).joinToString(separator = "") { "%02x".format(it) }
 
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(separator = "") { "%02x".format(it) }
+
     private val payload = ByteArray(1024).also { Random(7).nextBytes(it) }
 
     @Test
@@ -101,6 +104,18 @@ class FetcherHttpTest {
         val target = File(newWorkDir(), "out.bin")
 
         Fetcher.downloadFile(listOf(server.url("/file").toString()), target, sha1(payload))
+
+        assertArrayEquals(payload, target.readBytes())
+        assertEquals(1, source.requests.size)
+    }
+
+    @Test
+    fun `downloads a file and verifies sha256`() = runBlocking<Unit> {
+        val source = ScriptedSource { _, _ -> scriptedResponse(200, payload) }
+        val server = startServer(source)
+        val target = File(newWorkDir(), "out.bin")
+
+        Fetcher.downloadFile(listOf(server.url("/file").toString()), target, sha256 = sha256(payload))
 
         assertArrayEquals(payload, target.readBytes())
         assertEquals(1, source.requests.size)

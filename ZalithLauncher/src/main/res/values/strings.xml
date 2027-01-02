@@ -426,6 +426,16 @@
     <string name="download_game_type_rust_engine">Rust Engine</string>
     <string name="download_game_rust_engine_selected">Selected</string>
     <string name="download_game_rust_engine_unavailable">Not available for this version</string>
+    <string name="download_game_rust_engine_starling">Starling</string>
+    <string name="download_game_rust_engine_starling_summary">Rust engine (Minecraft 26.3)</string>
+    <string name="download_game_rust_engine_horizon">Horizon</string>
+    <string name="download_game_rust_engine_horizon_summary">Experimental Rust engine (Minecraft 26.4.1, arm64 only)</string>
+    <!-- Launch task message while downloading the Starling or Horizon engine pack, %1$s is the engine name -->
+    <string name="download_engine_pack">Downloading %1$s engine</string>
+    <!-- Launch task message while downloading the Horizon resource pack -->
+    <string name="download_horizon_resources">Downloading Horizon resources</string>
+    <!-- Launch task message while downloading the mandatory Horizon sound and music files -->
+    <string name="download_horizon_audio">Downloading Horizon audio</string>
     <!-- Subsection label for Alpha versions on the game version selection screen -->
     <string name="download_game_type_old_alpha">Alpha</string>
     <!-- Subsection label for Beta versions on the game version selection screen -->
@@ -746,6 +756,8 @@
     <string name="download_addon_category_miscellaneous">Miscellaneous</string>
     <!-- Resource pack resolution filter in the download search, here 16x16 pixel textures -->
     <string name="download_addon_category_16x">16x16 Pixels</string>
+    <string name="download_addon_category_themed">Themed</string>
+    <string name="download_addon_category_simplistic">Simplistic</string>
     <!-- Resource pack resolution filter in the download search, here 32x32 pixel textures -->
     <string name="download_addon_category_32x">32x32 Pixels</string>
     <!-- Resource pack resolution filter in the download search, here 64x64 pixel textures -->
@@ -822,6 +834,7 @@
     <string name="import_modpack">Import Modpack</string>
     <!-- Text in the dialog shown before importing a local modpack, above the list of supported formats -->
     <string name="import_modpack_tip">You can import local modpack files. The launcher currently supports these formats:</string>
+    <string name="import_modpack_tip_horizon">Horizon modpacks must be Horizon registry modpack files (.hpack).</string>
     <!-- Step title in the modpack import progress dialog, while the archive is being unpacked -->
     <string name="import_modpack_task_unpack">Import and unpack file</string>
     <!-- Step title in the modpack import progress dialog, while the modpack manifest is being parsed -->
@@ -2921,6 +2934,8 @@
     <string name="fm_init_failed">Failed to initialize: %s</string>
     <!-- Placeholder shown in the file list when the current directory is empty -->
     <string name="fm_empty_dir">Empty directory</string>
+    <!-- Hint shown under the empty-directory placeholder -->
+    <string name="fm_empty_dir_hint">Import files or create a folder to get started</string>
     <!-- Placeholder shown in the trash screen when there are no deleted items -->
     <string name="fm_trash_empty">Trash is empty</string>
     <!-- Title of the dialog confirming restoration of trash items -->
@@ -3041,6 +3056,58 @@
     <string name="fm_nav_forward">Forward</string>
     <!-- Button in the file manager navigation bar to open the parent folder of the current directory -->
     <string name="fm_nav_parent">Parent</string>
+    <!-- Content description of the app bar button that shows the file manager sidebar -->
+    <string name="fm_sidebar_show">Show sidebar</string>
+    <!-- Content description of the app bar button that hides the file manager sidebar -->
+    <string name="fm_sidebar_hide">Hide sidebar</string>
+    <!-- Fallback label for the root folder in the file manager breadcrumb and title -->
+    <string name="fm_sidebar_root_folder">Root folder</string>
+    <!-- Title of the sidebar chip card when no clipboard is active -->
+    <string name="fm_sidebar_current_folder">Current folder</string>
+    <!-- Title of the sidebar chip card when the clipboard holds entries -->
+    <string name="fm_sidebar_clipboard">Clipboard</string>
+    <!-- Section header for the root directory entry in the file manager sidebar -->
+    <string name="fm_sidebar_section_game">GAME</string>
+    <!-- Section header for mods and resource packs shortcuts in the file manager sidebar -->
+    <string name="fm_sidebar_section_content">CONTENT</string>
+    <!-- Section header for media shortcuts in the file manager sidebar -->
+    <string name="fm_sidebar_section_media">MEDIA</string>
+    <!-- Sidebar shortcut label that opens the mods folder of the current root -->
+    <string name="fm_shortcut_mods">Mods</string>
+    <!-- Sidebar shortcut label that opens the resource packs folder of the current root -->
+    <string name="fm_shortcut_resourcepacks">Resource packs</string>
+    <!-- Sidebar shortcut label that opens the screenshots folder of the current root -->
+    <string name="fm_shortcut_screenshots">Screenshots</string>
+    <!-- Label of the partition usage row in the file manager sidebar footer -->
+    <string name="fm_sidebar_storage">Storage</string>
+    <!-- Content description of the sort button in the file manager dense bar -->
+    <string name="fm_sort">Sort</string>
+    <!-- Content description of the orientation toggle button in the file manager dense bar -->
+    <string name="fm_toggle_orientation">Switch orientation</string>
+    <!-- Content description of the button that enters multi-select mode -->
+    <string name="fm_selection_mode">Select items</string>
+    <!-- Content description of the button that exits multi-select mode -->
+    <string name="fm_close_selection">Exit selection</string>
+    <!-- Action label in the file manager dense bar to create a new folder -->
+    <string name="fm_new_folder">New Folder</string>
+    <!-- Action label in the file manager dense bar to create a new file -->
+    <string name="fm_new_file_action">New File</string>
+    <!-- Action label in the file manager dense bar to import files -->
+    <string name="fm_import">Import</string>
+    <!-- Hint of the inline filter field in the file manager dense bar -->
+    <string name="fm_filter_hint">Search files</string>
+    <!-- Title of the clipboard preview dialog when entries are queued to be moved -->
+    <string name="fm_clipboard_title_cut">Cut clipboard</string>
+    <!-- Title of the clipboard preview dialog when entries are queued to be copied -->
+    <string name="fm_clipboard_title_copy">Copied clipboard</string>
+    <!-- Overflow line in the clipboard preview dialog when more than five entries are queued -->
+    <string name="fm_clipboard_more">…and %d more</string>
+    <!-- Destination directory line in the clipboard preview dialog; %s is the folder name -->
+    <string name="fm_clipboard_destination">Destination: %s</string>
+    <!-- Button in the clipboard preview dialog that clears the clipboard -->
+    <string name="fm_clipboard_clear">Clear clipboard</string>
+    <!-- Confirm button in the clipboard preview dialog that pastes the queued entries -->
+    <string name="fm_clipboard_paste_here">Paste here</string>
     <!-- Option in the file manager create dialog to create a file; also shown as the type for files in properties -->
     <string name="fm_new_file">File</string>
     <!-- Label of the name input in the file manager create and compress dialogs; also the Name row in properties -->
@@ -3488,7 +3555,7 @@
     <string name="versions_settings_rust_settings">Engine Settings</string>
     <string name="versions_settings_rust_skins">Skins</string>
     <string name="rust_mods_title">Mods</string>
-    <string name="rust_mods_search_hint">Search mods or paste .smod HTTPS link…</string>
+    <string name="rust_mods_search_hint">Search</string>
     <string name="rust_mods_installed">Installed mods</string>
     <string name="rust_mods_browse">Sunrise registry</string>
     <string name="rust_mods_available">%1$d mods available - select Install to download</string>
@@ -3700,6 +3767,8 @@
     <string name="rust_mod_lab_building">Building…</string>
     <string name="rust_mod_lab_queued">Queued</string>
     <string name="rust_mod_lab_finishing">Finishing…</string>
+    <string name="rust_mod_lab_progress_label">Builds:</string>
+    <string name="rust_mod_lab_progress_ahead">%1$d ahead</string>
     <string name="rust_mod_lab_broken">Broken</string>
     <string name="rust_mod_lab_unknown">Unknown</string>
     <string name="rust_mod_lab_request_build">Request build</string>
@@ -3707,6 +3776,20 @@
     <string name="rust_mod_lab_details">Build details</string>
     <string name="rust_mod_lab_job">Job</string>
     <string name="rust_mod_lab_state">State</string>
+    <string name="rust_mod_lab_horizon_trust_title">Enable Horizon native mods?</string>
+    <string name="rust_mod_lab_horizon_trust_message">Native mods are Rust code compiled for the Horizon engine and run with the same access as the launcher and game on this device. To compile one, its source package (.hmod) is uploaded to the Zeryth build service (ZerythLauncher/mod-builds) and the compiled library is downloaded back. Only compile mods you trust.</string>
+    <string name="rust_mod_lab_horizon_trust_accept">Continue</string>
+    <string name="rust_mod_lab_horizon_trust_cancel">Cancel</string>
+    <string name="download_addon_horizon_version_required">Select a Horizon game version to install Horizon addons.</string>
+    <string name="download_addon_horizon_trust_required">Enable Horizon native mods before installing them.</string>
+    <string name="download_addon_horizon_downloading">Downloading Horizon addon: %s</string>
+    <string name="download_addon_horizon_building">Building Horizon mod: %s</string>
+    <string name="rust_mod_lab_installed_title">Mod installed</string>
+    <string name="rust_mod_lab_installed_message">%1$s was built, installed, and enabled automatically.</string>
+    <string name="download_horizon_mod_jar">Downloading %1$s %2$s</string>
+    <string name="horizon_mod_jar_download_title">Download mod dependencies?</string>
+    <string name="horizon_mod_jar_download_message">These Horizon mods need their original Java jars to run:\n\n%1$s\n\nDownload them now? Each file is verified by SHA-512.</string>
+    <string name="horizon_mod_jar_download_confirm">Download</string>
     <string name="generic_previous_page">Previous</string>
     <string name="generic_next_page">Next</string>
 

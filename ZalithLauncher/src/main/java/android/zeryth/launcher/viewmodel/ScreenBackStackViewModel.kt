@@ -18,7 +18,11 @@
 
 package android.zeryth.launcher.viewmodel
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.ui.screens.NestedNavKey
 import android.zeryth.launcher.ui.screens.NormalNavKey
 
@@ -36,6 +40,12 @@ class ScreenBackStackViewModel : ViewModel() {
     val downloadModPackScreen = NestedNavKey.DownloadModPack()
     /** 下载模组屏幕 */
     val downloadModScreen = NestedNavKey.DownloadMod()
+
+    /**
+     * When non-null, the Download Mod screen is locked to this platform (used
+     * when opened from a Horizon installed-mods viewer).
+     */
+    var downloadModPlatformLock by mutableStateOf<Platform?>(null)
     /** 下载资源包屏幕 */
     val downloadResourcePackScreen = NestedNavKey.DownloadResourcePack()
     /** 下载存档屏幕 */

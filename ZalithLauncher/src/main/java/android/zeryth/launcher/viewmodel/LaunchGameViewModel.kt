@@ -24,6 +24,7 @@ import androidx.lifecycle.viewModelScope
 import android.zeryth.launcher.game.crashdoctor.CrashFinding
 import android.zeryth.launcher.game.launch.GameLaunchFlow
 import android.zeryth.launcher.game.renderer.RendererInterface
+import android.zeryth.launcher.game.rustengine.HorizonModJars
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionsManager
 import android.zeryth.launcher.setting.MiscSettings
@@ -56,6 +57,9 @@ class LaunchGameViewModel : ViewModel() {
     /** 启动前崩溃医生预检的挂起续接 */
     private var crashDoctorCont: Continuation<Boolean>? = null
 
+    /** Horizon 模组依赖 jar 下载确认框的挂起续接 */
+    private var horizonJarDownloadsCont: Continuation<Boolean>? = null
+
     fun start(
         activity: Activity,
         version: Version,
@@ -76,6 +80,8 @@ class LaunchGameViewModel : ViewModel() {
                     onRendererDeclined = ::cancel,
                     onCrashDoctorProblems = if (MiscSettings.crashDoctorEnabled.getValue()) ::waitForCrashDoctorConfirmation else { _, _ -> true },
                     onCrashDoctorDeclined = ::cancel,
+                    onHorizonJarDownloads = ::waitForHorizonJarDownloadsConfirmation,
+                    onHorizonJarDownloadsDeclined = ::cancel,
                     onError = { message ->
                         submitError(message)
                         cancel()
@@ -227,6 +233,37 @@ class LaunchGameViewModel : ViewModel() {
     private fun resumeCrashDoctor(result: Boolean) {
         crashDoctorCont?.resume(result)
         crashDoctorCont = null
+        updateOperation(LaunchGameOperation.None)
+    }
+
+    /**
+     * 挂起展示 Horizon 模组依赖 jar 下载确认框，等待用户选择
+     * @return 用户选择下载时为 `true`
+     */
+    suspend fun waitForHorizonJarDownloadsConfirmation(
+        missing: List<HorizonModJars.MissingJar>,
+        version: Version
+    ): Boolean {
+        return suspendCancellableCoroutine { continuation ->
+            horizonJarDownloadsCont = continuation
+            updateOperation(LaunchGameOperation.HorizonJarDownloads(missing, version))
+
+            continuation.invokeOnCancellation {
+                horizonJarDownloadsCont = null
+                updateOperation(LaunchGameOperation.None)
+            }
+        }
+    }
+
+    /** 用户确认下载 Horizon 模组依赖 jar */
+    fun confirmHorizonJarDownloads() = resumeHorizonJarDownloads(true)
+
+    /** 用户取消 Horizon 模组依赖 jar 下载，中止启动 */
+    fun dismissHorizonJarDownloads() = resumeHorizonJarDownloads(false)
+
+    private fun resumeHorizonJarDownloads(result: Boolean) {
+        horizonJarDownloadsCont?.resume(result)
+        horizonJarDownloadsCont = null
         updateOperation(LaunchGameOperation.None)
     }
 }

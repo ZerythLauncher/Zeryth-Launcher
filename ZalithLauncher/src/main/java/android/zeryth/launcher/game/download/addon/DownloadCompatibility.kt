@@ -22,6 +22,7 @@ import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.CurseForgeModLoader
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModLoader
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.ModrinthModLoaderCategory
 import android.zeryth.launcher.game.version.installed.Version
 
@@ -79,6 +80,11 @@ fun PlatformVersion.isCompatibleWith(
 ): Boolean {
     val strictModLoader = classes == PlatformClasses.MOD && requireCompatibleModLoader
     if (gameVersion == null || targetLoaders == null) return !strictModLoader
+
+    // Horizon 只有一个引擎；目录条目的 game 标注是打包时的构建记录，引擎会在
+    // 安装/编译时按当前固定构建处理，且模组类型（Native/WASM/Content）由引擎内部
+    // 处理，不会像 Java 版加载器那样要求本地版本声明同名的模组加载器。
+    if (platform() == Platform.HORIZON) return true
     if (gameVersion !in platformGameVersion()) return false
 
     if (classes != PlatformClasses.MOD) return true
@@ -124,6 +130,9 @@ fun recognizedPlatformLoaders(
             it.getDisplayName().equals(target, ignoreCase = true)
         }
         Platform.CURSEFORGE -> CurseForgeModLoader.entries.firstOrNull {
+            it.getDisplayName().equals(target, ignoreCase = true)
+        }
+        Platform.HORIZON -> HorizonModLoader.entries.firstOrNull {
             it.getDisplayName().equals(target, ignoreCase = true)
         }
     }?.takeUnless { it == CurseForgeModLoader.ANY }?.getDisplayName()

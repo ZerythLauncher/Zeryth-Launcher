@@ -74,12 +74,14 @@ fun AddonInfoScreen(
                 version = version,
                 versions = gameVersions,
                 folder = classes.versionFolder.folderName,
-                submitError = submitError
+                submitError = submitError,
+                context = context
             )
             downloadDependenciesForVersions(
                 requests = dependencies,
                 versions = gameVersions,
-                submitError = submitError
+                submitError = submitError,
+                context = context
             )
         },
         onDependencyClicked = { platform, projectId, classes ->

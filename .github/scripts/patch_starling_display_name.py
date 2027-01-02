@@ -1450,4 +1450,172 @@ for base in lang_roots:
             path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(f"patch: {path.relative_to(ROOT)}: lang values rebranded")
 
+
+# Zeryth mouse/touchpad layer: forward the ZL2 panel's wheel deltas with both
+# axes and the fractional amount (Java CallbackBridge.sendScroll(x, y)), like
+# a desktop mouse's wheel instead of quantized up/down tokens.
+_starling_mobile = CRATES / "sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs"
+_starling_mobile_text = _starling_mobile.read_text(encoding="utf-8")
+if '!token.starts_with("mouse.scroll.delta:")' not in _starling_mobile_text:
+    # Staging --widen turns pub(super) into pub and restores pristine files,
+    # so locate the function by its signature without assuming visibility.
+    import re as _re
+    _tap_match = _re.search(
+        r"fn android_custom_token_tap\(&mut (?:self|this), token: &str\) \{\n",
+        _starling_mobile_text,
+    )
+    if not _tap_match:
+        raise SystemExit(f"patch: mouse delta tap signature not found in {_starling_mobile} (pin drift?)")
+    _tap_cond = (
+        "            && token != \"mouse.scroll.down\"\n"
+    )
+    _tap_cond_at = _starling_mobile_text.find(_tap_cond, _tap_match.end(), _tap_match.end() + 600)
+    if _tap_cond_at < 0:
+        raise SystemExit(f"patch: mouse delta tap anchor not unique/found in {_starling_mobile} (pin drift?)")
+    _tap_cond_end = _tap_cond_at + len(_tap_cond)
+    _tap_line = "            && !token.starts_with(\"mouse.scroll.delta:\")\n"
+    _starling_mobile_text = (
+        _starling_mobile_text[:_tap_cond_end]
+        + _tap_line
+        + _starling_mobile_text[_tap_cond_end:]
+    )
+    _starling_mobile.write_text(_starling_mobile_text, encoding="utf-8")
+    print(f"patch: {_starling_mobile.relative_to(ROOT)}: mouse delta scroll tap exclusion inserted")
+if 'name.strip_prefix("mouse.scroll.delta:")' not in _starling_mobile_text:
+    _wheel_anchor = (
+        "        if name == \"mouse.scroll.up\" || name == \"mouse.scroll.down\" {\n"
+    )
+    if _starling_mobile_text.count(_wheel_anchor) != 1:
+        raise SystemExit(f"patch: mouse delta wheel anchor not unique/found in {_starling_mobile} (pin drift?)")
+    _wheel_block = (
+        "        // Zeryth: a wheel delta from the ZL2 panel's mouse/touchpad layer.\n"
+        "        // Both axes and the fractional amount ride one token (Java's\n"
+        "        // CallbackBridge.sendScroll(x, y)), instead of quantized up/down taps.\n"
+        "        if let Some(rest) = name.strip_prefix(\"mouse.scroll.delta:\") {\n"
+        "            if down\n"
+        "                && let Some((x, y)) = rest.split_once(':')\n"
+        "                && let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>())\n"
+        "                && x.is_finite()\n"
+        "                && y.is_finite()\n"
+        "            {\n"
+        "                if self.pad_in_menu() && self.client.screen == Screen::Options {\n"
+        "                    if let Some(b) = self.gui_batch() {\n"
+        "                        self.client.chat_ui.options.finger_scroll_at(\n"
+        "                            &self.client.settings,\n"
+        "                            (b.width, b.height),\n"
+        "                            self.client.cursor,\n"
+        "                            y,\n"
+        "                        );\n"
+        "                    }\n"
+        "                } else if let Some(id) = self.client.window.0.as_ref().map(|w| w.id()) {\n"
+        "                    self.handle_window_event(\n"
+        "                        &SyntheticLoop,\n"
+        "                        id,\n"
+        "                        WindowEvent::MouseWheel {\n"
+        "                            device_id: DeviceId::dummy(),\n"
+        "                            delta: MouseScrollDelta::LineDelta(x, y),\n"
+        "                            phase: TouchPhase::Moved,\n"
+        "                        },\n"
+        "                        InputOrigin::User,\n"
+        "                    );\n"
+        "                }\n"
+        "            }\n"
+        "            return;\n"
+        "        }\n"
+    )
+    _starling_mobile_text = _starling_mobile_text.replace(_wheel_anchor, _wheel_block + _wheel_anchor, 1)
+    _starling_mobile.write_text(_starling_mobile_text, encoding="utf-8")
+    print(f"patch: {_starling_mobile.relative_to(ROOT)}: mouse delta wheel handler inserted")
+
+
+# Zeryth cursor-shape mirror: the engine's per-frame widget cursor request is
+# published to the launcher overlay's virtual mouse (same shapes the Java
+# instance maps from GLFW cursor callbacks).
+_starling_android_rs = CRATES / "sunrise-client/src/android.rs"
+_android_text = _starling_android_rs.read_text(encoding="utf-8")
+if "ZERYTH_CURSOR_SHAPE" not in _android_text:
+    _anchor = "pub fn finish_and_exit() -> ! {"
+    if _android_text.count(_anchor) != 1:
+        raise SystemExit(f"patch: cursor shape anchor not unique/found in {_starling_android_rs} (pin drift?)")
+    _cursor_fns = (
+        "/// Zeryth integration: cursor shape the engine's widgets request for\n"
+        "/// the launcher's virtual mouse overlay. Ordinals mirror Kotlin's\n"
+        "/// CursorShape: Arrow=0, IBeam=1, Hand=2, CrossHair=3, ResizeNS=4,\n"
+        "/// ResizeEW=5, ResizeAll=6, NotAllowed=7.\n"
+        "pub static ZERYTH_CURSOR_SHAPE: std::sync::atomic::AtomicI32 =\n"
+        "    std::sync::atomic::AtomicI32::new(0);\n\n"
+        "pub fn set_zeryth_cursor_shape(shape: i32) {\n"
+        "    ZERYTH_CURSOR_SHAPE.store(shape.clamp(0, 7), std::sync::atomic::Ordering::Relaxed);\n"
+        "}\n\n"
+        "pub fn zeryth_cursor_shape() -> i32 {\n"
+        "    ZERYTH_CURSOR_SHAPE.load(std::sync::atomic::Ordering::Relaxed)\n"
+        "}\n\n"
+    )
+    _starling_android_rs.write_text(
+        _android_text.replace(_anchor, _cursor_fns + _anchor, 1),
+        encoding="utf-8",
+    )
+    print(f"patch: {_starling_android_rs.relative_to(ROOT)}: cursor shape state inserted")
+
+_starling_pc_rs = CRATES / "sunrise-client-gameplay/src/game/interface/pointer_capture.rs"
+_starling_pc_text = _starling_pc_rs.read_text(encoding="utf-8")
+if "set_zeryth_cursor_shape(match effective" not in _starling_pc_text:
+    _pc_old = (
+        "        let effective = if self.client.settings.allow_cursor_changes && !self.key_focus_driving() {\n"
+        "            wanted\n"
+        "        } else {\n"
+        "            Cursor::Arrow\n"
+        "        };\n"
+        "        if effective == self.client.cursor_icon {\n"
+    )
+    _pc_new = (
+        "        let effective = if self.client.settings.allow_cursor_changes && !self.key_focus_driving() {\n"
+        "            wanted\n"
+        "        } else {\n"
+        "            Cursor::Arrow\n"
+        "        };\n"
+        "        // Zeryth: mirror the cursor the frame's widgets requested to the\n"
+        "        // launcher's virtual mouse overlay (same shapes the Java instance\n"
+        "        // exposes through GLFW cursor callbacks).\n"
+        "        sunrise_client::android::set_zeryth_cursor_shape(match effective {\n"
+        "            Cursor::Arrow => 0,\n"
+        "            Cursor::Ibeam => 1,\n"
+        "            Cursor::PointingHand => 2,\n"
+        "            Cursor::ResizeNs => 4,\n"
+        "            Cursor::ResizeEw => 5,\n"
+        "            Cursor::NotAllowed => 7,\n"
+        "        });\n"
+        "        if effective == self.client.cursor_icon {\n"
+    )
+    if _starling_pc_text.count(_pc_old) != 1:
+        raise SystemExit(f"patch: cursor shape apply anchor not unique/found in {_starling_pc_rs} (pin drift?)")
+    _starling_pc_rs.write_text(_starling_pc_text.replace(_pc_old, _pc_new, 1), encoding="utf-8")
+    print(f"patch: {_starling_pc_rs.relative_to(ROOT)}: cursor shape mirror inserted")
+
+_android_lib_text = _android_lib.read_text(encoding="utf-8")
+if "nativeZerythCursorShape" not in _android_lib_text:
+    _ball_anchor = (
+        "#[unsafe(no_mangle)]\n"
+        "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeZerythBallVisible(\n"
+        "    _env: jni::JNIEnv,\n"
+        "    _class: jni::objects::JClass,\n"
+        "    visible: jni::sys::jboolean,\n"
+        ") {\n"
+        "    sunrise_client::android_controls::set_zeryth_ball(visible != 0);\n"
+        "}"
+    )
+    if _android_lib_text.count(_ball_anchor) != 1:
+        raise SystemExit(f"patch: cursor shape JNI anchor not unique/found in {_android_lib} (pin drift?)")
+    _cursor_jni = (
+        "\n\n#[unsafe(no_mangle)]\n"
+        "extern \"system\" fn Java_io_github_juanluci_starling_StarlingActivity_nativeZerythCursorShape(\n"
+        "    _env: jni::JNIEnv,\n"
+        "    _class: jni::objects::JClass,\n"
+        ") -> jni::sys::jint {\n"
+        "    sunrise_client::android::zeryth_cursor_shape()\n"
+        "}"
+    )
+    _android_lib.write_text(_android_lib_text.replace(_ball_anchor, _ball_anchor + _cursor_jni, 1), encoding="utf-8")
+    print(f"patch: {_android_lib.relative_to(ROOT)}: nativeZerythCursorShape inserted")
+
 print("patch: done")

@@ -340,9 +340,9 @@ private fun SelectGameVersionContent(
 private fun List<MinecraftVersion>.filterVersions(
     versionFilter: VersionFilter
 ) = this.filter { version ->
-    // Rust Engine selected: only versions the Rust engine supports (overrides type filters)
+    // Rust Engine selected: only versions supported by any Rust engine (overrides type filters)
     if (versionFilter.rustEngine) {
-        RustEngineSupport.supports(version.version.id)
+        RustEngineSupport.supportsAny(version.version.id)
     } else {
         version.isType(
             release = versionFilter.release,

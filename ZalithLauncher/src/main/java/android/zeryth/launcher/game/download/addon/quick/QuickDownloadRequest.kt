@@ -28,11 +28,15 @@ import android.zeryth.launcher.game.download.addon.platform.curseforge.models.Cu
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.CurseForgeModLoader
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.CurseForgeProject
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.getPlatformClassesOrNull
+import android.zeryth.launcher.game.download.addon.platform.horizon.HorizonProjectSearchData
+import android.zeryth.launcher.game.download.addon.platform.horizon.HorizonSingleProject
+import android.zeryth.launcher.game.download.addon.platform.horizon.classesOrNull
 import android.zeryth.launcher.game.download.addon.platform.modrinth.ModrinthSearchResult
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.ModrinthModLoaderCategory
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.ModrinthSingleProject
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.mapModrinthCategory
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.mapModrinthType
+import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.installed.Version
 
 /**
@@ -59,7 +63,8 @@ class QuickDownloadRequest internal constructor(
     val projectId: String,
     val title: String,
     val classes: PlatformClasses,
-    private val summary: QuickCompatibilitySummary
+    private val summary: QuickCompatibilitySummary,
+    val requiresHorizonNativeTrust: Boolean = false
 ) {
     init {
         require(classes != PlatformClasses.MOD_PACK) { "Mod packs do not support quick download." }
@@ -68,6 +73,9 @@ class QuickDownloadRequest internal constructor(
 
     /** @return 根据本地版本信息给出摘要提示 */
     fun compatibilityWith(version: Version): QuickCompatibility {
+        if (platform == Platform.HORIZON && RustContentStore.horizonEngineHomeFor(version) == null) {
+            return QuickCompatibility.INCOMPATIBLE
+        }
         val info = version.getVersionInfo() ?: return QuickCompatibility.UNKNOWN
         return summary.compatibility(
             classes = classes,
@@ -109,6 +117,25 @@ internal sealed interface QuickCompatibilitySummary {
             gameVersion: String,
             localLoaders: List<String>
         ): QuickCompatibility = QuickCompatibility.UNKNOWN
+    }
+
+    data class Horizon(
+        val gameVersions: Set<String>
+    ) : QuickCompatibilitySummary {
+        override fun compatibility(
+            classes: PlatformClasses,
+            gameVersion: String,
+            localLoaders: List<String>
+        ): QuickCompatibility {
+            if (gameVersions.isEmpty()) return QuickCompatibility.UNKNOWN
+            // Warn when the mod was built for another Horizon/game version than the
+            // target instance; the engine may still load it, so this stays a warning.
+            return if (gameVersions.any { it.equals(gameVersion, ignoreCase = true) }) {
+                QuickCompatibility.COMPATIBLE
+            } else {
+                QuickCompatibility.INCOMPATIBLE
+            }
+        }
     }
 
     data class Modrinth(
@@ -174,12 +201,16 @@ internal sealed interface QuickCompatibilitySummary {
 fun PlatformSearchData.toQuickDownloadRequest(
     defaultClasses: PlatformClasses
 ): QuickDownloadRequest? {
+    val horizonData = this as? HorizonProjectSearchData
     val actualClasses = when (this) {
         is ModrinthSearchResult.ModrinthProject -> {
             projectType.mapModrinthType()?.platform ?: defaultClasses
         }
         is CurseForgeData -> {
             getPlatformClassesOrNull() ?: defaultClasses
+        }
+        is HorizonProjectSearchData -> {
+            horizonData?.project?.classesOrNull() ?: defaultClasses
         }
         else -> defaultClasses
     }
@@ -199,6 +230,11 @@ fun PlatformSearchData.toQuickDownloadRequest(
                 }
             )
         }
+        is HorizonProjectSearchData -> {
+            QuickCompatibilitySummary.Horizon(
+                horizonData?.versions.orEmpty().map { it.game }.toSet()
+            )
+        }
         else -> QuickCompatibilitySummary.Unknown
     }
 
@@ -207,7 +243,8 @@ fun PlatformSearchData.toQuickDownloadRequest(
         projectId = platformId(),
         title = platformTitle().ifEmpty { platformId() },
         classes = actualClasses,
-        summary = summary
+        summary = summary,
+        requiresHorizonNativeTrust = horizonData?.project?.kind == "native-mod"
     )
 }
 
@@ -218,6 +255,7 @@ fun PlatformProject.toQuickDownloadRequest(
     if (!platformAvailable()) return null
     val actualClasses = platformClasses(defaultClasses)
     if (actualClasses == PlatformClasses.MOD_PACK) return null
+    val horizonProject = this as? HorizonSingleProject
 
     val summary = when (this) {
         is ModrinthSingleProject -> QuickCompatibilitySummary.Modrinth(
@@ -229,6 +267,9 @@ fun PlatformProject.toQuickDownloadRequest(
                 QuickSummaryFile(index.gameVersion, index.modLoader)
             }
         )
+        is HorizonSingleProject -> QuickCompatibilitySummary.Horizon(
+            horizonProject?.versions.orEmpty().map { it.game }.toSet()
+        )
         else -> QuickCompatibilitySummary.Unknown
     }
     return QuickDownloadRequest(
@@ -236,7 +277,8 @@ fun PlatformProject.toQuickDownloadRequest(
         projectId = platformId(),
         title = platformTitle().ifEmpty { platformId() },
         classes = actualClasses,
-        summary = summary
+        summary = summary,
+        requiresHorizonNativeTrust = horizonProject?.project?.kind == "native-mod"
     )
 }
 

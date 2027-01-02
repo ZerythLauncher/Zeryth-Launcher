@@ -75,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.entryProvider
 import android.zeryth.launcher.BuildKeys
 import android.zeryth.launcher.R
+import android.zeryth.launcher.coroutine.Task
 import android.zeryth.launcher.coroutine.TaskSystem
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionsManager
@@ -126,6 +127,7 @@ import android.zeryth.launcher.viewmodel.ModpackImportViewModel
 import android.zeryth.launcher.viewmodel.ScreenBackStackViewModel
 import android.zeryth.launcher.viewmodel.sendKeepScreen
 import android.zeryth.launcher.viewmodel.sendToast
+import kotlinx.coroutines.delay
 
 @Composable
 fun MainScreen(
@@ -761,11 +763,13 @@ private fun TaskMenu(
                         val taskProgress by task.progress.collectAsStateWithLifecycle()
                         val taskMessage by task.message.collectAsStateWithLifecycle()
                         val rateBytesPerSec by task.rateBytesPerSec.collectAsStateWithLifecycle()
+                        val buildProgress by task.buildProgress.collectAsStateWithLifecycle()
 
                         TaskItem(
                             taskProgress = taskProgress,
                             taskMessage = taskMessage,
                             rateBytesPerSec = rateBytesPerSec,
+                            buildProgress = buildProgress,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 6.dp)
@@ -785,12 +789,54 @@ private fun TaskItem(
     taskProgress: Float,
     taskMessage: AndroidStringText?,
     rateBytesPerSec: Long?,
+    buildProgress: Task.BuildProgress? = null,
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.large,
     color: Color = cardColor(false),
     contentColor: Color = onCardColor(),
     onCancelClick: () -> Unit = {}
 ) {
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(buildProgress != null) {
+        if (buildProgress == null) return@LaunchedEffect
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
+    val activeBuild = buildProgress
+    val displayMessage: AndroidStringText? = if (activeBuild != null) {
+        val stateLabel = stringResource(
+            when (activeBuild.state) {
+                "queued" -> R.string.rust_mod_lab_queued
+                "done" -> R.string.rust_mod_lab_finishing
+                else -> R.string.rust_mod_lab_building
+            }
+        )
+        val reportedSeconds = activeBuild.seconds
+        val elapsedSeconds = if (reportedSeconds != null) {
+            reportedSeconds + ((nowMs - activeBuild.reportedAtMs) / 1000L).coerceAtLeast(0L)
+        } else {
+            ((nowMs - activeBuild.startedAtMs) / 1000L).coerceAtLeast(0L)
+        }
+        val ahead = activeBuild.ahead
+        val aheadText = if (activeBuild.state == "queued" && ahead != null && ahead > 0) {
+            stringResource(R.string.rust_mod_lab_progress_ahead, ahead)
+        } else {
+            null
+        }
+        val line = listOfNotNull(
+            activeBuild.name.takeIf { it.isNotBlank() },
+            stateLabel,
+            formatTaskElapsed(elapsedSeconds),
+            aheadText
+        ).joinToString(" · ")
+        androidText(line)
+    } else {
+        taskMessage
+    }
+
     Surface(
         modifier = modifier,
         shape = shape,
@@ -819,7 +865,7 @@ private fun TaskItem(
                     .weight(1f)
                     .align(Alignment.CenterVertically)
             ) {
-                taskMessage?.let { message ->
+                displayMessage?.let { message ->
                     AndroidStringText(
                         text = message,
                         style = MaterialTheme.typography.labelMedium
@@ -858,5 +904,18 @@ private fun TaskItem(
                 }
             }
         }
+    }
+}
+
+/** `mm:ss` / `h:mm:ss` elapsed-time label for a running build. */
+private fun formatTaskElapsed(seconds: Long): String {
+    val total = seconds.coerceAtLeast(0L)
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) {
+        "%d:%02d:%02d".format(java.util.Locale.US, h, m, s)
+    } else {
+        "%d:%02d".format(java.util.Locale.US, m, s)
     }
 }

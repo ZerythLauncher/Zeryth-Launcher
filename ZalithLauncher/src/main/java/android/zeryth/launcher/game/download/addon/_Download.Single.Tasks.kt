@@ -18,11 +18,15 @@
 
 package android.zeryth.launcher.game.download.addon
 
+import android.content.Context
 import android.zeryth.launcher.R
 import android.zeryth.launcher.coroutine.Task
 import android.zeryth.launcher.coroutine.TaskSystem
+import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
+import android.zeryth.launcher.game.download.addon.platform.horizon.installHorizonCatalogVersion
 import android.zeryth.launcher.game.download.addon.platform.mcim.mapMCIMMirrorUrls
+import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.path.PathManager
 import android.zeryth.launcher.ui.AndroidStringText
@@ -59,8 +63,18 @@ fun downloadSingleForVersions(
     folder: String,
     onFileCopied: suspend (zip: File, folder: File) -> Unit = { _, _ -> },
     onFileCancelled: (zip: File, folder: File) -> Unit = { _, _ -> },
-    submitError: (ErrorViewModel.ThrowableMessage) -> Unit
+    submitError: (ErrorViewModel.ThrowableMessage) -> Unit,
+    context: Context? = null
 ) {
+    if (version.platform() == Platform.HORIZON) {
+        downloadHorizonSingleForVersions(
+            context = context,
+            version = version,
+            versions = versions,
+            submitError = submitError
+        )
+        return
+    }
     val fileKey = version.platformSha1() ?: version.platformFileName()
     val cacheFile = File(File(PathManager.DIR_CACHE, "addon"), fileKey)
 
@@ -102,6 +116,78 @@ fun downloadSingleForVersions(
             Logger.info(TAG, "Attempting to clear cached resource files.")
             FileUtils.deleteQuietly(cacheFile)
         }
+    )
+}
+
+/**
+ * Horizon 资源安装：内容/WASM 模组直接写入对应 Horizon 引擎目录，
+ * 原生模组通过 Mod Lab 构建并安装到所有选中的 Horizon 游戏版本。
+ */
+private fun downloadHorizonSingleForVersions(
+    context: Context?,
+    version: PlatformVersion,
+    versions: List<Version>,
+    submitError: (ErrorViewModel.ThrowableMessage) -> Unit
+) {
+    if (context == null) {
+        submitError(
+            ErrorViewModel.ThrowableMessage(
+                title = androidText(R.string.download_addon_install_failed),
+                message = androidText("Horizon installation is unavailable in this context.")
+            )
+        )
+        return
+    }
+    val taskId = "horizon|" + downloadTaskId(version.platformId(), versions)
+    TaskSystem.submitTask(
+        Task.runTask(
+            id = taskId,
+            task = { task ->
+                task.updateProgress(-1f)
+                val homes = versions.map { ver ->
+                    RustContentStore.horizonEngineHomeFor(ver)
+                        ?: error(context.getString(R.string.download_addon_horizon_version_required))
+                }
+                task.updateMessage(
+                    androidText(
+                        R.string.download_addon_install_progress_installing,
+                        version.platformFileName()
+                    )
+                )
+                installHorizonCatalogVersion(
+                    context = context,
+                    projectId = version.platformProjectId(),
+                    versionValue = version.platformVersion(),
+                    engineHomes = homes,
+                    onMessage = { message ->
+                        task.updateMessage(androidText(message))
+                    },
+                    onBuildProgress = { progress ->
+                        if (progress == null) {
+                            task.clearBuildProgress()
+                        } else {
+                            task.updateBuildProgress(
+                                name = progress.name,
+                                state = progress.state,
+                                ahead = progress.ahead,
+                                seconds = progress.seconds,
+                                projectId = progress.projectId
+                            )
+                        }
+                    }
+                )
+                task.updateProgress(1f)
+            },
+            onError = { e ->
+                Logger.warning(TAG, "An error occurred while installing the Horizon resource.", e)
+                submitError(
+                    ErrorViewModel.ThrowableMessage(
+                        title = androidText(R.string.download_addon_install_failed),
+                        message = mapExceptionToMessage(e)
+                    )
+                )
+            }
+        )
     )
 }
 

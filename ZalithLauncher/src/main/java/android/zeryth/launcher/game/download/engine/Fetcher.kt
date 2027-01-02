@@ -212,10 +212,14 @@ object Fetcher {
         targetFile: File,
         sha1: String? = null,
         retry: Int = DEFAULT_RETRY,
-        onBytes: (Long) -> Unit = {}
+        onBytes: (Long) -> Unit = {},
+        sha256: String? = null
     ) {
         require(urls.isNotEmpty()) { "At least one URL is required" }
         require(retry > 0) { "Retry count must be greater than 0" }
+        require(sha1 == null || sha256 == null) { "Use either sha1 or sha256, not both" }
+        val expectedChecksum = sha256 ?: sha1
+        val checksumAlgorithm = if (sha256 != null) "SHA-256" else "SHA-1"
 
         val failures = mutableListOf<DownloadException>()
         //已知连不通的源排到最后，避免每个文件都先等一次连接超时
@@ -228,7 +232,7 @@ object Fetcher {
                 continue
             }
             try {
-                downloadCandidate(url, targetFile, sha1, retry, onBytes)
+                downloadCandidate(url, targetFile, expectedChecksum, checksumAlgorithm, retry, onBytes)
                 unreachableSources.remove(originOf(candidate))
                 return
             } catch (e: CancellationException) {
@@ -322,7 +326,8 @@ object Fetcher {
     private suspend fun downloadCandidate(
         url: URL,
         targetFile: File,
-        sha1: String?,
+        expectedChecksum: String?,
+        checksumAlgorithm: String,
         retry: Int,
         onBytes: (Long) -> Unit
     ) {
@@ -339,7 +344,7 @@ object Fetcher {
 
                 try {
                     val result = runInterruptible(Dispatchers.IO) {
-                        attempt(url, targetFile, sha1, state)
+                        attempt(url, targetFile, expectedChecksum, checksumAlgorithm, state)
                     }
                     if (result == AttemptResult.DONE) return
                     //续传失效或 416：从头重来且不消耗重试次数
@@ -372,7 +377,8 @@ object Fetcher {
     private fun attempt(
         url: URL,
         targetFile: File,
-        sha1: String?,
+        expectedChecksum: String?,
+        checksumAlgorithm: String,
         state: CandidateState
     ): AttemptResult {
         var redirects: MutableList<URL>? = null
@@ -433,7 +439,7 @@ object Fetcher {
         val contentEncoding = ContentEncoding.fromHeaders(response)
 
         if (state.sink == null) {
-            state.sink = FileSink(targetFile, sha1)
+            state.sink = FileSink(targetFile, expectedChecksum, checksumAlgorithm)
             state.resume = ResumeContext.of(response)
         } else if (resumeRequested) {
             if (state.resume!!.canResume(code, response)) {
@@ -446,7 +452,7 @@ object Fetcher {
             }
         } else {
             state.discardSink()
-            state.sink = FileSink(targetFile, sha1)
+            state.sink = FileSink(targetFile, expectedChecksum, checksumAlgorithm)
             state.resume = ResumeContext.of(response)
         }
 

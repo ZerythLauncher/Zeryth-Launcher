@@ -23,6 +23,8 @@ import androidx.compose.runtime.remember
 import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.platform.PlatformSearchData
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.HorizonModCategory
+import android.zeryth.launcher.game.download.addon.platform.horizon.models.horizonModLoaderFilters
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.CurseForgeModCategory
 import android.zeryth.launcher.game.download.addon.platform.curseforge.models.curseForgeModLoaderFilters
 import android.zeryth.launcher.game.download.addon.platform.modrinth.models.ModrinthFeatures
@@ -40,6 +42,7 @@ fun SearchModScreen(
     downloadModScreenKey: TitledNavKey,
     downloadModScreenCurrentKey: TitledNavKey?,
     onPlatformChange: (Platform) -> Unit = {},
+    lockedPlatform: Platform? = null,
     installedInfo: ((Platform, projectId: String) -> InstalledMod?)? = null,
     swapToDownload: (Platform, projectId: String, iconUrl: String?) -> Unit = { _, _, _ -> },
     onQuickDownload: ((PlatformSearchData) -> Unit)? = null,
@@ -59,10 +62,13 @@ fun SearchModScreen(
             MiscSettings.searchModPlatform.save(it)
             onPlatformChange(it)
         },
+        availablePlatforms = listOf(Platform.CURSEFORGE, Platform.MODRINTH, Platform.HORIZON),
+        lockedPlatform = lockedPlatform,
         getCategories = { platform ->
             when (platform) {
                 Platform.CURSEFORGE -> CurseForgeModCategory.entries
                 Platform.MODRINTH -> ModrinthModCategory.entries
+                Platform.HORIZON -> HorizonModCategory.entries
             }
         },
         enableModLoader = true,
@@ -70,6 +76,7 @@ fun SearchModScreen(
             when (platform) {
                 Platform.CURSEFORGE -> curseForgeModLoaderFilters
                 Platform.MODRINTH -> modrinthModLoaderFilters
+                Platform.HORIZON -> horizonModLoaderFilters
             }
         },
         mapCategories = { platform, string ->
@@ -80,6 +87,9 @@ fun SearchModScreen(
                 }
                 Platform.CURSEFORGE -> {
                     CurseForgeModCategory.entries.find { it.describe() == string }
+                }
+                Platform.HORIZON -> {
+                    HorizonModCategory.entries.find { it.value == string }
                 }
             }
         },

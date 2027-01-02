@@ -79,6 +79,9 @@ import android.zeryth.launcher.game.download.addon.platform.PlatformDisplayLabel
 import android.zeryth.launcher.game.download.addon.platform.PlatformProject
 import android.zeryth.launcher.game.download.addon.platform.PlatformVersion
 import android.zeryth.launcher.game.download.addon.platform.cacheKey
+import android.zeryth.launcher.game.download.addon.platform.horizon.HorizonSingleProject
+import android.zeryth.launcher.game.download.addon.platform.horizon.isHorizonNativeMod
+import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionsManager
 import android.zeryth.launcher.ui.components.AppDialog
@@ -129,7 +132,8 @@ sealed interface DownloadSingleOperation {
         val classes: PlatformClasses,
         val version: PlatformVersion,
         val versions: List<Version>,
-        val dependencies: List<DependencyRequest>
+        val dependencies: List<DependencyRequest>,
+        val requiresHorizonTrust: Boolean = false
     ) : DownloadSingleOperation
 }
 
@@ -171,12 +175,20 @@ fun DownloadSingleOperation(
                 dependencyEntries = dependencyEntries,
                 classes = classes,
                 installedProjects = installedProjects,
+                sourceVersion = operation.version,
+                requiresHorizonNativeTrust = operation.version.isHorizonNativeMod(),
                 onDismiss = {
                     changeOperation(DownloadSingleOperation.None)
                 },
-                onInstall = { versions, dependencies ->
+                onInstall = { versions, dependencies, requiresTrust ->
                     changeOperation(
-                        DownloadSingleOperation.Install(classes, operation.version, versions, dependencies)
+                        DownloadSingleOperation.Install(
+                            classes,
+                            operation.version,
+                            versions,
+                            dependencies,
+                            requiresTrust
+                        )
                     )
                 },
                 onDependencyClicked = { platform, projectId, dependencyClasses ->
@@ -186,12 +198,49 @@ fun DownloadSingleOperation(
             )
         }
         is DownloadSingleOperation.Install -> {
-            LaunchedEffect(Unit) {
-                doInstall(operation.classes, operation.version, operation.versions, operation.dependencies)
-                changeOperation(DownloadSingleOperation.None)
+            val context = LocalContext.current
+            var needsTrust by remember(operation) {
+                mutableStateOf(
+                    operation.requiresHorizonTrust &&
+                        !RustContentStore.horizonNativeTrusted(context)
+                )
+            }
+            if (needsTrust) {
+                SimpleAlertDialog(
+                    title = stringResource(R.string.rust_mod_lab_horizon_trust_title),
+                    text = stringResource(R.string.rust_mod_lab_horizon_trust_message),
+                    confirmText = stringResource(R.string.rust_mod_lab_horizon_trust_accept),
+                    onDismiss = {
+                        needsTrust = false
+                        changeOperation(DownloadSingleOperation.None)
+                    },
+                    onConfirm = {
+                        RustContentStore.setHorizonNativeTrusted(context, true)
+                        needsTrust = false
+                    }
+                )
+            } else {
+                LaunchedEffect(operation) {
+                    doInstall(operation.classes, operation.version, operation.versions, operation.dependencies)
+                    changeOperation(DownloadSingleOperation.None)
+                }
             }
         }
     }
+}
+
+/**
+ * Java mods cannot be installed into Rust-engine (Horizon/Starling) instances; show those
+ * targets disabled instead of letting the install flow fail later.
+ */
+internal fun isVersionSelectableForPlatform(
+    platform: Platform,
+    classes: PlatformClasses,
+    version: Version
+): Boolean = when {
+    platform == Platform.HORIZON -> true
+    classes == PlatformClasses.MOD && version.isRustEngine() -> false
+    else -> true
 }
 
 @Composable
@@ -209,24 +258,49 @@ private fun DownloadDialog(
     dependencyEntries: List<DependencyEntry>,
     classes: PlatformClasses,
     installedProjects: Map<Platform, Set<String>>,
+    sourceVersion: PlatformVersion,
+    requiresHorizonNativeTrust: Boolean,
     onDismiss: () -> Unit,
-    onInstall: (List<Version>, List<DependencyRequest>) -> Unit,
+    onInstall: (List<Version>, List<DependencyRequest>, Boolean) -> Unit,
     onDependencyClicked: (Platform, String, PlatformClasses) -> Unit
 ) {
+    val platform = sourceVersion.platform()
     val versions by rememberValidVersions()
     val version by VersionsManager.currentVersion.collectAsStateWithLifecycle()
     val version0 = version
+    val availableVersions = remember(versions, platform) {
+        if (platform == Platform.HORIZON) {
+            versions.filter { RustContentStore.horizonEngineHomeFor(it) != null }
+        } else {
+            versions
+        }
+    }
 
-    if (version0 == null || versions.isEmpty()) {
+    if (version0 == null || availableVersions.isEmpty()) {
         SimpleAlertDialog(
             title = stringResource(R.string.generic_warning),
-            text = stringResource(R.string.download_addon_no_installed_versions),
+            text = stringResource(
+                if (platform == Platform.HORIZON) {
+                    R.string.download_addon_horizon_version_required
+                } else {
+                    R.string.download_addon_no_installed_versions
+                }
+            ),
             confirmText = stringResource(R.string.generic_got_it),
             onDismiss = onDismiss
         )
     } else {
         //当前选择的版本，将会把资源安装到该版本
-        val selectedVersions = remember { mutableStateListOf(version0) }
+        val selectedVersions = remember(availableVersions, platform, classes) {
+            mutableStateListOf<Version>().apply {
+                if (isVersionSelectableForPlatform(platform, classes, version0) &&
+                    (platform != Platform.HORIZON ||
+                        RustContentStore.horizonEngineHomeFor(version0) != null)
+                ) {
+                    add(version0)
+                }
+            }
+        }
 
         //拆分依赖项目、可选项目
         val dependencies = remember(dependencyEntries) {
@@ -356,7 +430,7 @@ private fun DownloadDialog(
                                 LaunchedEffect(Unit) {
                                     val target = selectedVersions.firstOrNull() ?: return@LaunchedEffect
                                     runCatching {
-                                        val index = versions.indexOf(target)
+                                        val index = availableVersions.indexOf(target)
                                         if (index >= 0) {
                                             listState.scrollToItem(index)
                                         }
@@ -368,11 +442,14 @@ private fun DownloadDialog(
                                 //选择游戏版本
                                 ChoseGameVersionLayout(
                                     modifier = Modifier.fadeEdge(state = listState),
-                                    versions = versions,
+                                    versions = availableVersions,
                                     selectedVersions = selectedVersions,
                                     onVersionSelected = { selectedVersions.add(it) },
                                     onVersionUnSelected = { selectedVersions.remove(it) },
-                                    listState = listState
+                                    listState = listState,
+                                    platform = platform,
+                                    classes = classes,
+                                    sourceVersion = sourceVersion
                                 )
                             }
                         }
@@ -392,13 +469,19 @@ private fun DownloadDialog(
                                 enabled = selectedVersions.isNotEmpty(),
                                 onClick = {
                                     if (selectedVersions.isNotEmpty()) {
+                                        val selectedEntries = dependencyEntries.filter { entry ->
+                                            entry.project != null &&
+                                                entry.dependency.cacheKey() in selectedDependencyKeys
+                                        }
+                                        val requiresTrust = requiresHorizonNativeTrust ||
+                                            selectedEntries.any { entry ->
+                                                val project = entry.project as? HorizonSingleProject
+                                                project?.project?.kind == "native-mod"
+                                            }
                                         onInstall(
                                             selectedVersions,
-                                            dependencyEntries.mapNotNull { entry ->
+                                            selectedEntries.mapNotNull { entry ->
                                                 val project = entry.project ?: return@mapNotNull null
-                                                if (entry.dependency.cacheKey() !in selectedDependencyKeys) {
-                                                    return@mapNotNull null
-                                                }
                                                 DependencyRequest(
                                                     platform = entry.dependency.platform,
                                                     projectId = project.platformId(),
@@ -406,7 +489,8 @@ private fun DownloadDialog(
                                                     classes = project.platformClasses(classes),
                                                     projectTitle = project.platformTitle()
                                                 )
-                                            }
+                                            },
+                                            requiresTrust
                                         )
                                     }
                                 }
@@ -428,7 +512,10 @@ private fun ChoseGameVersionLayout(
     selectedVersions: List<Version>,
     onVersionSelected: (Version) -> Unit,
     onVersionUnSelected: (Version) -> Unit,
-    listState: LazyListState
+    listState: LazyListState,
+    platform: Platform,
+    classes: PlatformClasses,
+    sourceVersion: PlatformVersion
 ) {
     if (versions.isNotEmpty()) {
         LazyColumn(
@@ -441,15 +528,38 @@ private fun ChoseGameVersionLayout(
             state = listState
         ) {
             items(versions) { version ->
+                val enabled = isVersionSelectableForPlatform(platform, classes, version)
+                val supportingText = when {
+                    !enabled -> stringResource(R.string.download_addon_quick_incompatible)
+                    platform == Platform.HORIZON -> {
+                        val sourceGames = sourceVersion.platformGameVersion()
+                        val targetGame = version.getVersionInfo()?.minecraftVersion
+                        if (sourceGames.isNotEmpty() && targetGame != null &&
+                            sourceGames.none { it.equals(targetGame, ignoreCase = true) }
+                        ) {
+                            stringResource(R.string.download_addon_quick_incompatible)
+                        } else {
+                            null
+                        }
+                    }
+                    else -> null
+                }
                 SelectVersionListItem(
                     modifier = Modifier.fillMaxWidth(),
                     version = version,
                     checked = selectedVersions.contains(version),
+                    enabled = enabled,
                     onChose = {
-                        onVersionSelected(version)
+                        if (enabled) onVersionSelected(version)
                     },
                     onCancel = {
                         onVersionUnSelected(version)
+                    },
+                    supportingText = supportingText,
+                    supportingTextColor = if (supportingText != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     }
                 )
             }

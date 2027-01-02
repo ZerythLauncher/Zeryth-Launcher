@@ -22,6 +22,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.engine.EngineBridgeHost
+import android.zeryth.launcher.game.recorder.RustRecorderHost
 import android.zeryth.launcher.ui.screens.content.versions.RustHubContent
 import android.zeryth.launcher.ui.theme.ZalithLauncherTheme
 import android.zeryth.launcher.ui.toAndroidString
@@ -34,7 +36,7 @@ import java.io.File
  * reload so edits apply live; Customize Controls delegates to the Rust
  * layout editor.
  */
-class RustHubOverlayActivity : ComponentActivity() {
+open class RustHubOverlayActivity : ComponentActivity() {
 
     private fun hideSystemBars() {
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -78,14 +80,17 @@ class RustHubOverlayActivity : ComponentActivity() {
                         gameHome = gameHome,
                         onClose = { finish() },
                         onCustomize = {
-                            StarlingActivity.requestHubEditor()
+                            EngineBridgeHost.active.requestHubEditor()
                             finish()
                         },
                         submitError = {
                             errorMessage = it.message.toAndroidString(applicationContext)
                         },
                         onForceClose = {
-                            StarlingActivity.finishCurrentGame()
+                            // Zeryth H10a: close the engine this hub is hosted by,
+                            // whichever engine process the subclass runs in.
+                            EngineBridgeHost.active.setZerythHubOpen(false)
+                            EngineBridgeHost.active.finishCurrentGame()
                             finish()
                         }
                     )
@@ -106,9 +111,14 @@ class RustHubOverlayActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        // The engine reloads sunrise-touch.json before its next touch frame.
-        // (Hub-open flag is cleared engine-side on focus regain.)
-        StarlingActivity.requestTouchReload()
+        // Zeryth H10b: the hub is closed again, unless the recorder start
+        // flow it just launched is holding hub-open through permissions /
+        // consent / countdown (it clears on the engine's Focused(true)).
+        if (!RustRecorderHost.isStartInFlight()) {
+            EngineBridgeHost.active.setZerythHubOpen(false)
+        }
+        // The engine reloads its touch settings before the next touch frame.
+        EngineBridgeHost.active.requestTouchReload()
         super.onDestroy()
     }
 }

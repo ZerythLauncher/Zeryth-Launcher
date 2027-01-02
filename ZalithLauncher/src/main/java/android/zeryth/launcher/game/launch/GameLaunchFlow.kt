@@ -46,6 +46,9 @@ import android.zeryth.launcher.game.renderer.Renderers
 import android.zeryth.launcher.game.renderer.detectFpeEmulatorMods
 import android.zeryth.launcher.game.renderer.isSfpewConfiguredFor
 import android.zeryth.launcher.game.renderer.loadRenderer
+import android.zeryth.launcher.game.rustengine.HorizonEngineLauncher
+import android.zeryth.launcher.game.rustengine.HorizonModJars
+import android.zeryth.launcher.game.rustengine.RustEngineKind
 import android.zeryth.launcher.game.rustengine.RustEngineLauncher
 import android.zeryth.launcher.game.support.lwjgl3ify.patchLwjgl3ifyIfNeeded
 import android.zeryth.launcher.game.version.download.BaseMinecraftDownloader
@@ -90,6 +93,9 @@ private class LaunchRendererDeclined : RuntimeException("Launch declined at rend
 /** 用户在崩溃医生预检提示中选择取消时抛出 */
 private class LaunchCrashDoctorDeclined : RuntimeException("Launch declined at crash doctor pre-flight")
 
+/** 用户在 Horizon 模组依赖 jar 下载确认框选择取消时抛出 */
+private class LaunchHorizonJarsDeclined : RuntimeException("Launch declined at Horizon mod jar download")
+
 
 /**
  * 游戏启动器
@@ -118,6 +124,8 @@ class GameLaunchFlow(scope: CoroutineScope) {
         onRendererDeclined: () -> Unit = {},
         onCrashDoctorProblems: suspend (List<CrashFinding>, Version) -> Boolean = { _, _ -> true },
         onCrashDoctorDeclined: () -> Unit = {},
+        onHorizonJarDownloads: suspend (List<HorizonModJars.MissingJar>, Version) -> Boolean = { _, _ -> true },
+        onHorizonJarDownloadsDeclined: () -> Unit = {},
         onReloginRequired: (Account) -> Unit = {},
         onRefreshFailed: (Account, Throwable) -> Unit = { _, _ -> },
         isRunning: () -> Unit = {},
@@ -152,6 +160,7 @@ class GameLaunchFlow(scope: CoroutineScope) {
                             ensureVulkanSupported = ensureVulkanSupported,
                             onRendererUnsupported = onRendererUnsupported,
                             onCrashDoctorProblems = onCrashDoctorProblems,
+                            onHorizonJarDownloads = onHorizonJarDownloads,
                             onError = handleError
                         )
                     )
@@ -164,6 +173,7 @@ class GameLaunchFlow(scope: CoroutineScope) {
                     is LaunchCheckFailed -> onRefreshFailed(th.account, th.cause ?: th)
                     is LaunchRendererDeclined -> onRendererDeclined()
                     is LaunchCrashDoctorDeclined -> onCrashDoctorDeclined()
+                    is LaunchHorizonJarsDeclined -> onHorizonJarDownloadsDeclined()
                     else -> handleError(
                         ErrorViewModel.ThrowableMessage(
                             title = androidText(R.string.generic_error),
@@ -191,6 +201,7 @@ class GameLaunchFlow(scope: CoroutineScope) {
         ensureVulkanSupported: suspend (String?, VulkanCheckRequest) -> Boolean,
         onRendererUnsupported: suspend (RendererInterface, Version) -> Boolean,
         onCrashDoctorProblems: suspend (List<CrashFinding>, Version) -> Boolean,
+        onHorizonJarDownloads: suspend (List<HorizonModJars.MissingJar>, Version) -> Boolean,
         onError: (ErrorViewModel.ThrowableMessage) -> Unit
     ): TaskFlowExecutor.TaskPhase {
         //检查是否联网，根据这个条件决定是否校验账号
@@ -201,8 +212,19 @@ class GameLaunchFlow(scope: CoroutineScope) {
         }
 
         // Rust Engine 版本: 仅校验账号, 跳过 Java 专属的环境/渲染器/完整性流程,
-        // 最后交给 RustEngineLauncher (Stage + 拉起原生引擎活动)
-        if (version.isRustEngine()) {
+        // 最后按引擎种类交给 RustEngineLauncher / HorizonEngineLauncher。
+        // 旧配置推断（legacy heal）：仅当 rustEngine=true 且 rustEngineKind 缺失
+        // （旧 JSON，或曾因 R8/Gson 丢失字段的已安装版本）时用 vanillaId 推断，
+        // 26.4.1 这类仅 Horizon 支持的版本 → HORIZON；Java 路径不受影响。
+        val config = version.getVersionConfig()
+        val rustEngineKind = config.effectiveRustEngineKind(
+            if (config.rustEngine && config.rustEngineKind == null) {
+                version.getVersionInfo()?.minecraftVersion ?: version.getVersionName()
+            } else {
+                null
+            }
+        )
+        if (rustEngineKind != null) {
             return buildPhase {
                 if (hasNetwork && !skipAccountRefresh && AccountsManager.isLaunchCheckNeeded(account)) {
                     addTask(
@@ -230,16 +252,37 @@ class GameLaunchFlow(scope: CoroutineScope) {
                 addTask(
                     icon = R.drawable.ic_rocket_launch_filled,
                     title = androidText(R.string.main_launch_game)
-                ) { _ ->
+                ) { task ->
                     val vanillaId = version.getVersionInfo()?.minecraftVersion ?: version.getVersionName()
-                    val error = RustEngineLauncher.prepareAndLaunch(
-                        context = context,
-                        gameHome = java.io.File(version.getGameHome()),
-                        versionDir = version.getVersionPath(),
-                        versionName = version.getVersionName(),
-                        vanillaId = vanillaId,
-                        account = account
-                    )
+                    val error = when (rustEngineKind) {
+                        RustEngineKind.STARLING -> RustEngineLauncher.prepareAndLaunch(
+                            context = context,
+                            gameHome = java.io.File(version.getGameHome()),
+                            versionDir = version.getVersionPath(),
+                            versionName = version.getVersionName(),
+                            vanillaId = vanillaId,
+                            account = account,
+                            task = task
+                        )
+                        RustEngineKind.HORIZON -> when (
+                            val outcome = HorizonEngineLauncher.prepareAndLaunch(
+                                context = context,
+                                gameHome = java.io.File(version.getGameHome()),
+                                versionDir = version.getVersionPath(),
+                                versionName = version.getVersionName(),
+                                vanillaId = vanillaId,
+                                account = account,
+                                task = task,
+                                confirmJarDownloads = { missing ->
+                                    onHorizonJarDownloads(missing, version)
+                                }
+                            )
+                        ) {
+                            HorizonEngineLauncher.LaunchOutcome.Launched -> null
+                            HorizonEngineLauncher.LaunchOutcome.Cancelled -> throw LaunchHorizonJarsDeclined()
+                            is HorizonEngineLauncher.LaunchOutcome.Failed -> outcome.message
+                        }
+                    }
                     if (error != null) throw IllegalStateException(error)
                     exitActivity()
                 }

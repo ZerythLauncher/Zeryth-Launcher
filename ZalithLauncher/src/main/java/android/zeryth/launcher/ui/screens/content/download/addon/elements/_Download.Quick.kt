@@ -40,7 +40,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -49,10 +51,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.download.addon.platform.Platform
 import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.quick.QuickCompatibility
 import android.zeryth.launcher.game.download.addon.quick.QuickDownloadRequest
 import android.zeryth.launcher.game.download.addon.quick.downloadQuickForVersions
+import android.zeryth.launcher.game.rustengine.RustContentStore
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionsManager
 import android.zeryth.launcher.ui.components.AppDialog
@@ -126,16 +130,40 @@ fun QuickDownloadOperation(
             )
         }
         is QuickDownloadOperation.Install -> {
-            LaunchedEffect(operation) {
-                changeOperation(QuickDownloadOperation.None)
-                downloadQuickForVersions(
-                    request = operation.request,
-                    versions = operation.versions,
-                    submitError = { message ->
-                        if (submitError != null) submitError(message)
-                        else changeOperation(QuickDownloadOperation.Error(message))
+            val context = LocalContext.current
+            var needsTrust by remember(operation) {
+                mutableStateOf(
+                    operation.request.requiresHorizonNativeTrust &&
+                        !RustContentStore.horizonNativeTrusted(context)
+                )
+            }
+            if (needsTrust) {
+                SimpleAlertDialog(
+                    title = stringResource(R.string.rust_mod_lab_horizon_trust_title),
+                    text = stringResource(R.string.rust_mod_lab_horizon_trust_message),
+                    confirmText = stringResource(R.string.rust_mod_lab_horizon_trust_accept),
+                    onDismiss = {
+                        needsTrust = false
+                        changeOperation(QuickDownloadOperation.None)
+                    },
+                    onConfirm = {
+                        RustContentStore.setHorizonNativeTrusted(context, true)
+                        needsTrust = false
                     }
                 )
+            } else {
+                LaunchedEffect(operation) {
+                    changeOperation(QuickDownloadOperation.None)
+                    downloadQuickForVersions(
+                        request = operation.request,
+                        versions = operation.versions,
+                        submitError = { message ->
+                            if (submitError != null) submitError(message)
+                            else changeOperation(QuickDownloadOperation.Error(message))
+                        },
+                        context = context
+                    )
+                }
             }
         }
         is QuickDownloadOperation.Error -> {
@@ -159,28 +187,45 @@ private fun QuickDownloadDialog(
     val versions by rememberValidVersions()
     val currentVersion by VersionsManager.currentVersion.collectAsStateWithLifecycle()
     val current = currentVersion
+    val compatibleVersions = remember(versions, request.platform) {
+        if (request.platform == Platform.HORIZON) {
+            versions.filter { RustContentStore.horizonEngineHomeFor(it) != null }
+        } else {
+            versions
+        }
+    }
 
-    if (current == null || versions.isEmpty()) {
+    if (current == null || compatibleVersions.isEmpty()) {
         // 没有安装游戏版本
         SimpleAlertDialog(
             title = stringResource(R.string.generic_warning),
-            text = stringResource(R.string.download_addon_no_installed_versions),
+            text = stringResource(
+                if (request.platform == Platform.HORIZON) {
+                    R.string.download_addon_horizon_version_required
+                } else {
+                    R.string.download_addon_no_installed_versions
+                }
+            ),
             confirmText = stringResource(R.string.generic_got_it),
             onDismiss = onDismiss
         )
         return
     }
 
-    val selectedVersions = remember(request, current, versions) {
+    val selectedVersions = remember(request, current, compatibleVersions) {
         mutableStateListOf<Version>().apply {
-            if (current in versions) add(current)
+            if (current in compatibleVersions &&
+                isVersionSelectableForPlatform(request.platform, request.classes, current)
+            ) {
+                add(current)
+            }
         }
     }
 
     val listState = rememberLazyListState()
     // 定位到当前选中的游戏版本
-    LaunchedEffect(versions, current) {
-        val index = versions.indexOf(current)
+    LaunchedEffect(compatibleVersions, current) {
+        val index = compatibleVersions.indexOf(current)
         if (index >= 0) listState.scrollToItem(index)
     }
 
@@ -227,12 +272,18 @@ private fun QuickDownloadDialog(
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(versions) { version ->
+                        items(compatibleVersions) { version ->
                             val compatibility = request.compatibilityWith(version)
+                            val enabled = isVersionSelectableForPlatform(
+                                request.platform,
+                                request.classes,
+                                version
+                            )
                             SelectVersionListItem(
                                 modifier = Modifier.fillMaxWidth(),
                                 version = version,
                                 checked = version in selectedVersions,
+                                enabled = enabled,
                                 supportingText = when (compatibility) {
                                     QuickCompatibility.COMPATIBLE -> null
                                     QuickCompatibility.INCOMPATIBLE -> stringResource(R.string.download_addon_quick_incompatible)
@@ -243,7 +294,9 @@ private fun QuickDownloadDialog(
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                                 onChose = {
-                                    if (version !in selectedVersions) selectedVersions.add(version)
+                                    if (enabled && version !in selectedVersions) {
+                                        selectedVersions.add(version)
+                                    }
                                 },
                                 onCancel = {
                                     selectedVersions.remove(version)

@@ -82,6 +82,7 @@ import android.zeryth.launcher.game.download.addon.platform.PlatformClasses
 import android.zeryth.launcher.game.download.addon.platform.PlatformDisplayLabel
 import android.zeryth.launcher.game.download.addon.platform.PlatformFilterCode
 import android.zeryth.launcher.game.download.addon.platform.PlatformSearchData
+import android.zeryth.launcher.game.download.addon.platform.horizon.HorizonProjectSearchData
 import android.zeryth.launcher.game.download.addon.utils.getMcmodTitle
 import android.zeryth.launcher.game.version.mod.InstalledMod
 import android.zeryth.launcher.setting.LauncherSettings
@@ -386,6 +387,13 @@ private fun ResultList(
     onQuickDownload: ((PlatformSearchData) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val hasHorizonNative = remember(data) {
+        data.any { (item, _) ->
+            val horizon = item as? HorizonProjectSearchData
+            horizon?.project?.kind == "native-mod"
+        }
+    }
+    val horizonCardLookup = rememberHorizonNativeCardLookup(enabled = hasHorizonNative)
     LazyColumn(
         modifier = modifier,
         state = state,
@@ -403,6 +411,10 @@ private fun ResultList(
             val followsCount = remember(item) { item.platformFollows() }
 
             val isInstalled = installedInfo?.invoke(platform, item.platformId()) != null
+            val horizonData = item as? HorizonProjectSearchData
+            val horizonState = horizonData?.let {
+                horizonCardLookup(it.project.id, it.project.kind, it.versions)
+            } ?: HorizonNativeCardState()
 //            val isFavorite = FavoriteProjectsRepository.isFavorite(platform, item.platformId())
 
             ResultProjectLayout(
@@ -419,6 +431,20 @@ private fun ResultList(
                 categories = categories?.sortedWith { o1, o2 -> o1.index() - o2.index() },
                 followsCount = followsCount,
                 isInstalled = isInstalled,
+                enabled = !horizonState.building,
+                quickDownloadIcon = if (horizonState.needsBuild) {
+                    R.drawable.ic_build_filled
+                } else {
+                    R.drawable.ic_download
+                },
+                quickDownloadEnabled = !horizonState.building,
+                quickDownloadContentDescription = stringResource(
+                    if (horizonState.needsBuild) {
+                        R.string.rust_mod_lab_request_build
+                    } else {
+                        R.string.download_addon_quick_download
+                    }
+                ),
 //                isFavorite = isFavorite,
 //                onFavoriteClick = {
 //                    FavoriteProjectsRepository.toggle(item, classes)
@@ -448,6 +474,10 @@ fun ResultProjectLayout(
     categories: List<PlatformFilterCode>? = null,
     followsCount: Long? = null,
     isInstalled: Boolean = false,
+    enabled: Boolean = true,
+    quickDownloadIcon: Int = R.drawable.ic_download,
+    quickDownloadEnabled: Boolean = true,
+    quickDownloadContentDescription: String? = null,
 //    isFavorite: Boolean = false,
 //    onFavoriteClick: (() -> Unit)? = null,
     onQuickDownload: (() -> Unit)? = null,
@@ -466,11 +496,13 @@ fun ResultProjectLayout(
     }
 
     Surface(
-        modifier = modifier.graphicsLayer(scaleY = scale.value, scaleX = scale.value),
+        modifier = modifier
+            .graphicsLayer(scaleY = scale.value, scaleX = scale.value)
+            .alpha(if (enabled) 1f else 0.5f),
         shape = shape,
         color = color,
         contentColor = contentColor,
-        onClick = onClick
+        onClick = { if (enabled) onClick() }
     ) {
         Row(
             modifier = Modifier
@@ -630,12 +662,14 @@ fun ResultProjectLayout(
                                 .align(Alignment.Bottom)
                                 .padding(bottom = 2.dp),
                             onClick = handler,
+                            enabled = enabled && quickDownloadEnabled,
                             size = 32.dp
                         ) {
                             Icon(
                                 modifier = Modifier.size(20.dp),
-                                painter = painterResource(R.drawable.ic_download),
-                                contentDescription = stringResource(R.string.download_addon_quick_download)
+                                painter = painterResource(quickDownloadIcon),
+                                contentDescription = quickDownloadContentDescription
+                                    ?: stringResource(R.string.download_addon_quick_download)
                             )
                         }
                     }

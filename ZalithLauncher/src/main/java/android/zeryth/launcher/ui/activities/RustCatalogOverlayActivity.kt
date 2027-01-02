@@ -21,6 +21,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import android.zeryth.launcher.R
+import android.zeryth.launcher.game.rustengine.RustEngineLauncher
 import android.zeryth.launcher.ui.toAndroidString
 import android.zeryth.launcher.ui.screens.content.versions.RustModStoreContent
 import android.zeryth.launcher.ui.theme.ZalithLauncherTheme
@@ -33,6 +34,13 @@ import java.io.File
  * version manager's Mods tab; finishing returns to the game.
  */
 class RustCatalogOverlayActivity : ComponentActivity() {
+
+    companion object {
+        /** Zeryth H10b: which engine launched the catalog ("starling" when absent). */
+        const val EXTRA_ENGINE_KIND = "zeryth_engine_kind"
+        const val ENGINE_KIND_STARLING = "starling"
+        const val ENGINE_KIND_HORIZON = "horizon"
+    }
 
     private fun hideSystemBars() {
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -68,6 +76,13 @@ class RustCatalogOverlayActivity : ComponentActivity() {
             return
         }
         val gameHome = File(routedHome)
+        val engineKind = intent?.getStringExtra(EXTRA_ENGINE_KIND)
+            ?.takeIf { it.isNotEmpty() } ?: ENGINE_KIND_STARLING
+        val versionDir = intent?.getStringExtra(RustEngineLauncher.EXTRA_VERSION_DIR)
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { File(it) }
+        val engineHome = versionDir?.let { RustEngineLauncher.resolveEngineHome(gameHome, it) }
+            ?: gameHome
 
         setContent {
             var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -84,7 +99,9 @@ class RustCatalogOverlayActivity : ComponentActivity() {
                             errorMessage = it.message.toAndroidString(applicationContext)
                         },
                         onClose = { finish() },
-                        embedded = true
+                        embedded = true,
+                        engineKind = engineKind,
+                        engineHome = engineHome
                     )
                 }
                 errorMessage?.let { message ->

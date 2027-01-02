@@ -25,6 +25,7 @@ import android.zeryth.launcher.game.addons.modloader.forgelike.forge.ForgeVersio
 import android.zeryth.launcher.game.addons.modloader.forgelike.neoforge.NeoForgeVersion
 import android.zeryth.launcher.game.addons.modloader.modlike.ModVersion
 import android.zeryth.launcher.game.addons.modloader.optifine.OptiFineVersion
+import android.zeryth.launcher.game.rustengine.RustEngineKind
 
 data class GameDownloadInfo(
     /** Minecraft 版本 */
@@ -42,4 +43,6 @@ data class GameDownloadInfo(
     val quiltAPI: ModVersion? = null,
     /** 是否下载并使用 Rust 引擎（UI 已接入，引擎下载/安装流程待实现） */
     val rustEngine: Boolean = false,
+    /** 选择的 Rust 引擎种类（Starling/Horizon）；null 表示未选择（Java 引擎） */
+    val rustEngineKind: RustEngineKind? = null,
 )

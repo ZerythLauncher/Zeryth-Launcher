@@ -110,6 +110,11 @@ interface PlatformVersion {
     fun platformSha1(): String?
 
     /**
+     * 该版本的文件sha256值（Horizon 等仅提供 SHA-256 的平台）
+     */
+    fun platformSha256(): String? = null
+
+    /**
      * 该版本的文件总大小
      */
     fun platformFileSize(): Long

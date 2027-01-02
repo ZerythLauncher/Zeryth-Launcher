@@ -2,6 +2,8 @@ package android.zeryth.launcher.ui.screens.content.versions
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import android.zeryth.launcher.game.rustengine.RustEngineKind
+import android.zeryth.launcher.game.rustengine.RustEngineLauncher
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.ui.base.BaseScreen
 import android.zeryth.launcher.ui.screens.NestedNavKey
@@ -11,8 +13,10 @@ import android.zeryth.launcher.viewmodel.ErrorViewModel
 import android.zeryth.launcher.viewmodel.EventViewModel
 
 /**
- * Version-manager entry for the Sunrise mod store. The store UI itself is
+ * Version-manager entry for the Rust mod store. The store UI itself is
  * [RustModStoreContent], shared with the in-game catalog overlay activity.
+ * A Horizon version opens the Horizon catalog/Mod Lab (engineHome is its
+ * `--game-dir`); a Starling version opens the Starling store as before.
  */
 @Composable
 fun SunriseModsScreen(
@@ -29,6 +33,21 @@ fun SunriseModsScreen(
     }
 
     val gameHome = remember(version) { version.getGameDir() }
+    val versionDir = remember(version) { version.getVersionPath() }
+    val engineHome = remember(gameHome, versionDir) {
+        RustEngineLauncher.resolveEngineHome(gameHome, versionDir)
+    }
+    val isHorizon = remember(version) {
+        val config = version.getVersionConfig()
+        val kind = config.effectiveRustEngineKind(
+            if (config.rustEngine && config.rustEngineKind == null) {
+                version.getVersionInfo()?.minecraftVersion ?: version.getVersionName()
+            } else {
+                null
+            }
+        )
+        kind == RustEngineKind.HORIZON
+    }
 
     BaseScreen(
         levels1 = listOf(
@@ -39,7 +58,9 @@ fun SunriseModsScreen(
         RustModStoreContent(
             gameHome = gameHome,
             eventViewModel = eventViewModel,
-            submitError = submitError
+            submitError = submitError,
+            engineKind = if (isHorizon) "horizon" else "starling",
+            engineHome = engineHome
         )
     }
 }

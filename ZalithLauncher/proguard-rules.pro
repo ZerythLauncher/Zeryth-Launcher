@@ -26,6 +26,17 @@
 # them away and the corresponding engine actions (keyboard, clipboard,
 # pickers) silently die in release builds.
 -keep class io.github.juanluci.starling.** { *; }
+
+# Zeryth H12: Horizon engine shell (libhorizon.so, NativeActivity). The Rust
+# engine calls HorizonActivity.openHubFromNative by name, and the launcher calls
+# HorizonActivity's JNI external funs (nativeSendTouchEvent, nativeGetZerythFps,
+# ...) whose symbols are named Java_android_zeryth_launcher_engine_HorizonActivity_*;
+# without keeping the class and its native members R8 renames/removes them in
+# release builds and every call throws UnsatisfiedLinkError.
+-keep class android.zeryth.launcher.engine.HorizonActivity { *; }
+-keepclasseswithmembernames class android.zeryth.launcher.engine.HorizonActivity {
+    native <methods>;
+}
 -keep class com.oracle.dalvik.VMLauncher {
     *;
 }
@@ -62,6 +73,14 @@
 
 # Libraries
 -keep class com.github.steveice10.opennbt.** { *; }
+
+# RustEngineKind is persisted in version.config by Gson (rustEngineKind).
+# Its @SerializedName constants pin the JSON names; this rule also keeps the
+# enum constant fields themselves so Gson's EnumTypeAdapter (which enumerates
+# them reflectively) never sees a missing constant after R8 shrinking.
+-keepclassmembers,allowobfuscation enum android.zeryth.launcher.game.rustengine.RustEngineKind {
+    <fields>;
+}
 
 # SoraEditor language-textmate
 -keep class org.jcodings.** { *; }

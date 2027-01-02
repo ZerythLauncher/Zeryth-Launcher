@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,7 @@ import android.zeryth.launcher.game.download.addon.platform.PlatformFilterCode
 import android.zeryth.launcher.game.download.addon.platform.PlatformSearchFilter
 import android.zeryth.launcher.game.download.addon.platform.PlatformSearchData
 import android.zeryth.launcher.game.download.addon.platform.PlatformSearchResult
+import android.zeryth.launcher.game.download.addon.platform.horizon.HorizonCatalogRepository
 import android.zeryth.launcher.game.download.addon.platform.navigatePage
 import android.zeryth.launcher.game.download.addon.platform.nextPage
 import android.zeryth.launcher.game.download.addon.platform.previousPage
@@ -50,6 +52,8 @@ import android.zeryth.launcher.game.version.mod.InstalledMod
 import android.zeryth.launcher.game.versioninfo.MinecraftVersion
 import android.zeryth.launcher.game.versioninfo.MinecraftVersions
 import android.zeryth.launcher.game.versioninfo.popularVersions
+import android.zeryth.launcher.game.rustengine.RustEngineKind
+import android.zeryth.launcher.game.rustengine.RustEngineSupport
 import android.zeryth.launcher.ui.base.BaseScreen
 import android.zeryth.launcher.ui.components.AnimatedDirection
 import android.zeryth.launcher.ui.components.animated
@@ -126,13 +130,25 @@ private class SearchScreenViewModel(
         refreshVerSuggestions(version)
     }
 
-    private fun refreshVerSuggestions(
+    fun refreshVerSuggestions(
         version: String
     ) {
         currentSearchVersionJob?.cancel()
         currentSearchVersionJob = viewModelScope.launch {
             val allVersions = MinecraftVersions.allVersions.value
-            val result: List<String> = when {
+            val result: List<String> = if (searchPlatform == Platform.HORIZON) {
+                val catalogVersions = runCatching {
+                    HorizonCatalogRepository.catalog().gameVersions
+                }.getOrDefault(emptyList())
+                val supported = (RustEngineSupport.versionsFor(RustEngineKind.HORIZON) + catalogVersions)
+                    .distinct()
+                    .sortedDescending()
+                if (version.isEmpty()) {
+                    supported
+                } else {
+                    supported.filter { it.contains(version, ignoreCase = true) }.take(20)
+                }
+            } else when {
                 version.isEmpty() -> popularVersions
                 allVersions.isEmpty() -> popularVersions.filter { ver ->
                     ver.contains(version)
@@ -268,6 +284,8 @@ fun SearchAddonScreen(
     platformClasses: PlatformClasses,
     initialPlatform: Platform,
     onPlatformChange: (Platform) -> Unit = {},
+    availablePlatforms: List<Platform> = listOf(Platform.CURSEFORGE, Platform.MODRINTH),
+    lockedPlatform: Platform? = null,
     enablePlatform: Boolean = true,
     getCategories: (Platform) -> List<PlatformFilterCode>,
     enableModLoader: Boolean = false,
@@ -280,9 +298,24 @@ fun SearchAddonScreen(
 ) {
     val viewModel: SearchScreenViewModel = rememberSearchAddonViewModel(
         navKey = screenKey,
-        initialPlatform = initialPlatform,
+        initialPlatform = lockedPlatform ?: initialPlatform,
         platformClasses = platformClasses
     )
+
+    LaunchedEffect(Unit) {
+        HorizonCatalogRepository.preload()
+    }
+
+    LaunchedEffect(lockedPlatform, initialPlatform) {
+        val target = lockedPlatform ?: initialPlatform
+        if (viewModel.searchPlatform != target) {
+            viewModel.searchPlatform = target
+            viewModel.refreshVerSuggestions(viewModel.searchFilter.gameVersion)
+            viewModel.researchWithFilter(
+                viewModel.searchFilter.copy(categories = emptyList(), modloader = null)
+            )
+        }
+    }
 
     //跟随平台自动变更的内容
     val categories = remember(viewModel.searchPlatform) {
@@ -373,11 +406,20 @@ fun SearchAddonScreen(
                 enablePlatform = enablePlatform,
                 searchPlatform = viewModel.searchPlatform,
                 onPlatformChange = {
-                    viewModel.searchPlatform = it
-                    viewModel.researchWithFilter(
-                        viewModel.searchFilter.copy(categories = emptyList(), modloader = null)
-                    )
-                    onPlatformChange(it)
+                    if (lockedPlatform == null || it == lockedPlatform) {
+                        viewModel.searchPlatform = it
+                        viewModel.refreshVerSuggestions(viewModel.searchFilter.gameVersion)
+                        viewModel.researchWithFilter(
+                            viewModel.searchFilter.copy(categories = emptyList(), modloader = null)
+                        )
+                        onPlatformChange(it)
+                    }
+                },
+                availablePlatforms = availablePlatforms,
+                disabledPlatforms = if (lockedPlatform != null) {
+                    availablePlatforms.filter { it != lockedPlatform }.toSet()
+                } else {
+                    emptySet()
                 },
                 searchName = viewModel.searchFilter.searchName,
                 onSearchNameChange = {
@@ -405,7 +447,7 @@ fun SearchAddonScreen(
                         viewModel.searchFilter.copy(categories = categories)
                     )
                 },
-                enableModLoader = enableModLoader,
+                enableModLoader = enableModLoader && modloaders.isNotEmpty(),
                 modloaders = modloaders,
                 modloader = viewModel.searchFilter.modloader,
                 onModLoaderChange = {

@@ -7,6 +7,7 @@ import android.system.Os
 import android.zeryth.launcher.game.account.Account
 import android.zeryth.launcher.game.account.isLocalAccount
 import android.zeryth.launcher.game.account.isMicrosoftAccount
+import android.zeryth.launcher.coroutine.Task
 import android.zeryth.launcher.game.account.wardrobe.skin.AccountSkinStore
 import android.zeryth.launcher.game.account.wardrobe.skin.SkinModelType
 import android.zeryth.launcher.game.account.wardrobe.skin.WardrobeModel
@@ -82,9 +83,10 @@ object RustEngineLauncher {
         versionDir: File,
         versionName: String,
         vanillaId: String,
-        account: Account?
+        account: Account?,
+        task: Task? = null
     ): String? = withContext(Dispatchers.IO) {
-        if (!RustEngineSupport.supports(vanillaId)) {
+        if (!RustEngineSupport.supports(RustEngineKind.STARLING, vanillaId)) {
             return@withContext "Rust Engine is not available for Minecraft $vanillaId"
         }
         // No hard Vulkan gate: the engine's Auto backend order tries Vulkan
@@ -92,6 +94,10 @@ object RustEngineLauncher {
         // so launching is always attempted and fails gracefully in-engine.
         Logger.info(TAG, "Launching Rust engine (Vulkan 1.3 present: ${supportsVulkan(context)})")
         runCatching {
+            val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull()
+                ?: throw IllegalStateException("Cannot determine the device ABI for the Starling engine")
+            val manifest = EnginePacks.fetchManifest(context)
+            EnginePacks.ensureEnginePack(context, manifest, "starling", abi, task)
             val engineHome = resolveEngineHome(gameHome, versionDir)
             stageVanillaLayout(gameHome, engineHome, versionDir, versionName, vanillaId)
 
@@ -331,7 +337,7 @@ object RustEngineLauncher {
      * versions/libraries/assets folders there; the v0.8.0 preparer
      * downloads official files into the private dir regardless.
      */
-    private fun stageVanillaLayout(
+    internal fun stageVanillaLayout(
         gameHome: File,
         engineHome: File,
         versionDir: File,
@@ -383,7 +389,7 @@ object RustEngineLauncher {
      * group/world-readable or stale (>120s) session files, and deletes the
      * file after reading it, so it is rewritten on every launch.
      */
-    private fun writeSessionFile(privateDir: File, account: Account?): File? {
+    internal fun writeSessionFile(privateDir: File, account: Account?): File? {
         if (account == null || account.isLocalAccount()) return null
         val token = account.accessToken
         if (token.isBlank() || token == "0") return null
