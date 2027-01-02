@@ -2060,7 +2060,7 @@ fn register_natives_jni() {
                     let activity = jni::objects::JObject::from_raw(activity_ptr);
                     match env.get_object_class(&activity) {
                         Ok(class) => {
-                            let table: [(&str, &str, *const ()); 15] = [
+                            let table: [(&str, &str, *const ()); 16] = [
                                 (
                                     "nativeSendTouchEvent",
                                     "(IIFF)V",
@@ -10071,9 +10071,7 @@ impl Game<'_> {
     /// Whether the cursor is on the text field shown now; None where the
     /// field's place is not known.
     fn zeryth_on_text_field_at(&mut self, cursor: (f32, f32)) -> Option<bool> {
-        let size = self.window.as_ref()?.inner_size();
-        let size = [size.width.max(1), size.height.max(1)];
-        let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
+        let gui = self.pointer_metrics()?;
         let inside = |r: [f32; 4]| {
             cursor.0 >= r[0]
                 && cursor.0 < r[0] + r[2]
@@ -10132,13 +10130,9 @@ impl Game<'_> {
         };
         let was_context = self.zeryth_keyboard.context;
         let was_wanted = self.zeryth_keyboard.wanted;
-        let size = self
-            .window
-            .as_ref()
-            .map(|w| w.inner_size())
-            .unwrap_or_default();
-        let size = [size.width.max(1), size.height.max(1)];
-        let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
+        let Some(gui) = self.pointer_metrics() else {
+            return;
+        };
         let lift = self.zeryth_chat_lift(gui.scale);
         let on = self.zeryth_on_text_field_at((p[0], p[1]));
         let below_line = p[1] + lift >= gui.height - 16.0;
@@ -10156,17 +10150,13 @@ impl Game<'_> {
     /// lands and lifts without dragging is a tap; one that moved is a scroll or
     /// drag and leaves the keyboard as it is.
     pub(in crate::game) fn zeryth_keyboard_touch(&mut self, touch: &winit::event::Touch) {
-        let size = self
-            .window
-            .as_ref()
-            .map(|w| w.inner_size())
-            .unwrap_or_default();
-        let size = [size.width.max(1), size.height.max(1)];
-        let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
-        let p = [
-            touch.location.x as f32 / gui.scale,
-            touch.location.y as f32 / gui.scale,
-        ];
+        let Some(gui) = self.pointer_metrics() else {
+            return;
+        };
+        // As the pointer projects a touch (MouseHandler.getScaledXPos): the
+        // same GUI point the click under this finger lands on.
+        let (x, y) = gui.project(touch.location).input();
+        let p = [x, y];
         // Ten window pixels, in GUI pixels.
         let slop = 10.0 / gui.scale.max(0.001);
         match touch.phase {
