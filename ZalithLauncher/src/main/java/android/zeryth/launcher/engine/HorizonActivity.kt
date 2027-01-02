@@ -348,6 +348,11 @@ class HorizonActivity : NativeActivity(), HorizonTextMirror.Host {
         if (EngineBridgeHost.active is HorizonBridge) {
             EngineBridgeHost.active = StarlingBridge
         }
+        // Mirror StarlingActivity/GameActivity: the Rust engine event loop cannot
+        // start twice in one process. Without killing :horizon here, Quit Game or
+        // closing the task leaves the cached process with libhorizon/static engine
+        // state alive, and the next launch aborts before it can write a game log.
+        android.os.Process.killProcess(android.os.Process.myPid())
         super.onDestroy()
     }
 
