@@ -11166,6 +11166,73 @@ replace_once(
 )
 
 replace_once(
+    runtime_rs,
+    "        let mut packages = Vec::with_capacity(built.len());\n"
+    "        let mut refused = Vec::new();\n",
+    "        let mut packages = Vec::with_capacity(built.len());\n"
+    "        // Zeryth Android: compiled entries whose manifest side differs are aligned below.\n"
+    "        let mut aligned_built = Vec::with_capacity(built.len());\n"
+    "        let mut refused = Vec::new();\n",
+    "let mut aligned_built = Vec::with_capacity(built.len());",
+)
+replace_once(
+    runtime_rs,
+    "            match packages::read_native(&path) {\n"
+    "                Ok(package) => {\n"
+    "                    let m = &package.manifest;\n"
+    "                    if m.id != expected.id\n"
+    "                        || m.version != expected.version\n"
+    "                        || m.side != expected.side\n"
+    "                    {\n"
+    "                        refused.push(PackageError::Identity {\n"
+    "                            expected: *expected,\n"
+    "                            path,\n"
+    "                            found: Box::new(package.manifest),\n"
+    "                        });\n"
+    "                    } else {\n"
+    "                        packages.push(package);\n"
+    "                    }\n"
+    "                }\n",
+    "            match packages::read_native(&path) {\n"
+    "                Ok(package) => {\n"
+    "                    if package.manifest.id != expected.id\n"
+    "                        || package.manifest.version != expected.version\n"
+    "                    {\n"
+    "                        refused.push(PackageError::Identity {\n"
+    "                            expected: *expected,\n"
+    "                            path,\n"
+    "                            found: Box::new(package.manifest),\n"
+    "                        });\n"
+    "                    } else {\n"
+    "                        // Zeryth Android: the native-mod compiler records BuiltMod.side\n"
+    "                        // (a manifest without `side` defaults to Both there, Client in the\n"
+    "                        // engine parser). The installed package manifest is authoritative;\n"
+    "                        // align the compiled entry instead of refusing startup on a\n"
+    "                        // side-only mismatch (rustematica 1.4.2 crashed this way).\n"
+    "                        let mut effective = *expected;\n"
+    "                        effective.side = package.manifest.side;\n"
+    "                        packages.push(package);\n"
+    "                        aligned_built.push(effective);\n"
+    "                    }\n"
+    "                }\n",
+    "let mut effective = *expected;",
+)
+replace_once(
+    runtime_rs,
+    "            Ok(Self {\n"
+    "                built: built.to_vec(),\n"
+    "                packages,\n"
+    "                refused: Vec::new(),\n"
+    "            })\n",
+    "            Ok(Self {\n"
+    "                built: aligned_built,\n"
+    "                packages,\n"
+    "                refused: Vec::new(),\n"
+    "            })\n",
+    "built: aligned_built,",
+)
+
+replace_once(
     game_lib_rs,
     "    horizon_mod_host::main_with(Vec::new(), &[], &[], startup);\n",
     "    // Zeryth Android: the checked native mod libraries live in the game directory\n"
@@ -12605,6 +12672,10 @@ replace_once(
     "            horizon_client::android_main::bootlog(&format!(\n"
     "                \"Horizon: refusing native startup: {error}\"\n"
     "            ));\n"
+    "            // Zeryth Android: return instead of exiting under the JNI attachment.\n"
+    "            #[cfg(target_os = \"android\")]\n"
+    "            return;\n"
+    "            #[cfg(not(target_os = \"android\"))]\n"
     "            std::process::exit(1);\n"
     "        }\n",
     "zeryth-native:log-folder",
@@ -12672,6 +12743,11 @@ replace_once(
     "            eprintln!(\"Horizon: {error}\");\n"
     "            // zeryth-startup:log-runtime\n"
     "            horizon_client::android_main::bootlog(&format!(\"Horizon: {error}\"));\n"
+    "            // Zeryth Android: return from android_main instead of std::process::exit,\n"
+    "            // which trips jni 0.22.5's attachment assertion under the native glue.\n"
+    "            #[cfg(target_os = \"android\")]\n"
+    "            return;\n"
+    "            #[cfg(not(target_os = \"android\"))]\n"
     "            std::process::exit(1);\n"
     "        }\n"
     "    };\n",

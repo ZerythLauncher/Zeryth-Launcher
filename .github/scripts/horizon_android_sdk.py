@@ -1151,7 +1151,7 @@ def read_package(path: Path, out: Path) -> dict:
         raise Refused("E_NO_API: its Cargo.toml has no horizon-mod-api dependency")
     lib = lib_path(cargo)
     crate = crate_ident(cargo)
-    side = SIDES.get(str(manifest.get("side", "both")), "None")
+    side = SIDES.get(str(manifest.get("side", "client")), "None")
     if side == "None":
         raise Refused(f"has an invalid side {manifest.get('side')!r}")
     mod_deps = manifest.get("dependencies") or {}
