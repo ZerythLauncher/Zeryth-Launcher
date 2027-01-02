@@ -1228,7 +1228,8 @@ object RustContentStore {
     fun destForName(gameHome: File, fileName: String): File {
         val lower = fileName.lowercase()
         return when {
-            lower.endsWith(".sshader") -> File(File(gameHome, "shaderpacks"), fileName)
+            lower.endsWith(".sshader") || lower.endsWith(".hshader") ->
+                File(File(gameHome, "shaderpacks"), fileName)
             lower.endsWith(".zip") -> File(File(gameHome, "resourcepacks"), fileName)
             else -> File(File(gameHome, MODS_DIR), fileName)
         }
@@ -1254,7 +1255,7 @@ object RustContentStore {
 
     fun isShaderFileName(name: String): Boolean {
         val l = name.lowercase()
-        return l.endsWith(".zip") || l.endsWith(".sshader")
+        return l.endsWith(".zip") || l.endsWith(".sshader") || l.endsWith(".hshader")
     }
 
     // ------------------------------------------------------------ mod lab

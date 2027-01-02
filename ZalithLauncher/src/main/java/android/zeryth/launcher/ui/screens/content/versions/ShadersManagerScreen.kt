@@ -121,6 +121,9 @@ import kotlinx.coroutines.withContext
 import org.apache.commons.io.FileUtils
 import java.io.File
 
+// Java 光影包为 .zip；Starling 为 .sshader；Horizon 为 .hshader。
+private val SHADER_PACK_EXTENSIONS = listOf("zip", "sshader", "hshader")
+
 private class ShadersManageViewModel(
     shadersDir: File
 ) : ViewModel() {
@@ -129,9 +132,8 @@ private class ShadersManageViewModel(
         contentDir = shadersDir,
         readAll = {
             withContext(Dispatchers.IO) {
-                // 光影包只能是后缀为 .zip 的压缩包（Rust 引擎另支持 .sshader）
                 shadersDir.listFiles()?.filter {
-                    it.isFile && (it.extension.equals("zip", true) || it.extension.equals("sshader", true))
+                    it.isFile && it.extension.lowercase() in SHADER_PACK_EXTENSIONS
                 }?.map { file ->
                     ShaderPackInfo(
                         file = file,
@@ -462,12 +464,14 @@ private fun ShadersActionsHeader(
                     val taskBuilder = rememberMultipleUriImportTaskBuilder(
                         id = "ContentManager.Shaders.Import",
                         targetDir = shadersDir,
-                        checkExtension = listOf("zip"),
+                        checkExtension = SHADER_PACK_EXTENSIONS,
                         submitError = submitError,
                         onImported = refresh
                     )
                     ImportMultipleFileButton(
-                        extension = "zip",
+                        // All shader extensions share no MIME type; let the picker show all files
+                        // and enforce the extension list in the import task.
+                        extension = "*",
                         progressUris = { uris ->
                             TaskSystem.submitTask(
                                 taskBuilder(uris)

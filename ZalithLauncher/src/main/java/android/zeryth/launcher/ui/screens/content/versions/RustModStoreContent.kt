@@ -1200,7 +1200,7 @@ fun RustModStoreContent(
                         )
                         val importExtensions = when (kindFilter) {
                             "packs" -> listOf("zip")
-                            "shaders" -> listOf("zip", "sshader")
+                            "shaders" -> listOf("zip", "sshader", "hshader")
                             else -> listOf(if (isHorizon) "hmod" else "smod", "hmod", "jar")
                         }
                         val taskBuilder = rememberMultipleUriImportTaskBuilder(
@@ -1258,6 +1258,7 @@ fun RustModStoreContent(
                         } else {
                         ImportMultipleFileButton(
                             extension = when {
+                                kindFilter == "shaders" -> "*"
                                 kindFilter != "mods" -> "zip"
                                 isHorizon -> "hmod"
                                 else -> "smod"
