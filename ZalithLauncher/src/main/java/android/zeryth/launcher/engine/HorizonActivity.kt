@@ -505,19 +505,19 @@ class HorizonActivity : NativeActivity(), HorizonTextMirror.Host {
                 Log.i("ZerythControls", "showTextMirror suppressed during recorder start")
                 softKeyboardWanted = false
                 hideKeyboard()
-                return
+            } else {
+                val m = ensureMirror()
+                textFieldActive = true
+                softKeyboardWanted = true
+                Log.i("ZerythControls", "showTextMirror: field open")
+                m.show(text, cursor, anchor, maxLength, flags, generation)
+                // Insets are not a reliable IME signal in this window setup:
+                // the panel must not take touches as soon as a field is open.
+                zerythControls?.setImeVisible(true)
+                zerythControls?.setImeFieldOpen(true)
+                imePanelDropped = true
+                appendBootlog("launcher ime field open")
             }
-            val m = ensureMirror()
-            textFieldActive = true
-            softKeyboardWanted = true
-            Log.i("ZerythControls", "showTextMirror: field open")
-            m.show(text, cursor, anchor, maxLength, flags, generation)
-            // Insets are not a reliable IME signal in this window setup:
-            // the panel must not take touches as soon as a field is open.
-            zerythControls?.setImeVisible(true)
-            zerythControls?.setImeFieldOpen(true)
-            imePanelDropped = true
-            appendBootlog("launcher ime field open")
         }
     }
 
