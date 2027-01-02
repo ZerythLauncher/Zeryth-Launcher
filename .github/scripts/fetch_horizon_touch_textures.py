@@ -9,6 +9,15 @@ verified by sha256 + size, and written into the prepared Horizon resources
 tree at assets/minecraft/textures/gui/bedrock/<path>, where the HUD atlas
 walks textures and exposes them as sprites gui/bedrock/<path>. Idempotent:
 existing files with the right size and sha256 are kept.
+
+Starling's own drawn utility buttons (pause, inventory, settings; Starling's
+packaging/android + crates/sunrise-client assets/touch, MIT) are bundled too:
+bedrock_touch.rs stamps Starling's glyphs (pause bars, inventory dots) on the
+blanked bedrock plate, uses the custom_blank plate for the gear glyph, and
+android_utility_sprites writes the final sprites into android-controls. Those
+six 22x22 PNGs are embedded below (base64 + sha256) under zeryth/, so Horizon
+draws the exact sprites Starling shows instead of the raw bedrock pause/gear
+icons and white dots.
 """
 import hashlib, pathlib, sys, time, urllib.request
 
@@ -94,6 +103,29 @@ FILES = [
     ("LICENSE.md", "LICENSE.md", "ca18c0dede68ce24ea1cd6f9df0813579b6f9f979787983a50baec99345f975d", 222),
 ]
 
+
+# Zeryth: Starling's generated utility-button sprites (pause, inventory,
+# settings; normal and pressed), produced exactly as Starling's bedrock_touch.rs
+# + hud/atlas/starling.rs android_utility_sprites do: the bedrock ui/sprint.png
+# and ui/sprint_pressed.png plates with their icon blanked, the glyphs stamped in
+# black (ink 230 pressed), and alpha 204/255 for pause/settings. MIT for the
+# glyphs and drawn layout (Starling contributors); the plate is Mojang's (see
+# LICENSE.md above). 22x22 each.
+STARLING_UTILITY = [
+    ("zeryth/pause.png", "ed2e6358050405c72f77413dbdd277b7acc711e882d06d76b9d3d3aec5676c07",
+     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAl0lEQVR42mP8//8/Q2Nj4xkGKoL6+noTxoaGhjMMDAwML168oIqhEhISDAwMDAxM1DQU2SwWXDaSayAMMFHDUGx6WfApbmhowGBjE8MGmBhoBEYNHjUYEzA2NDScgeUaSjIIcu6TkJAY6mFMSSmHrpeFkAKKXPzixUuqBcGqVatRXXzx4hXqh7GBgT7VDMzLy4WkY1pVpgCYMTvx6H4+mgAAAABJRU5ErkJggg=="),
+    ("zeryth/pause_pressed.png", "893d360c0ec24dfcddc8a98d900aaeb85d939f69bc1ec0ebd1e40c1d6c60f6ac",
+     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAnUlEQVR42u2Vuw3DIBBAH4hh6OIiM1E4ilcAj2ApFRM4u3gAtrlU+SgCW4qhifwqhO4ep9PpUCJCCwzAOI5LTan3/qxCCAuAtbaKNKUEgK4p/XSZ0ou/Cp/oGtJcrlkLds69zjHG4l0OTSMO8SEuLKESuTldm90/6vGeLfeda7YCdlU8z/dqLej7y7virjsxTbcq4mG4AqBEpMmf9wBPuy5G2XGFFAAAAABJRU5ErkJggg=="),
+    ("zeryth/inventory.png", "14bf380235d44d487eed2157af1a688384eeef03d99b6d99a097e03eb97bba47",
+     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAkklEQVR42u2V0Q2EMAxD3YohssWx2LFC3XVgGiSGyE0RPhASIBAnGvjCf5WaVyty0mBmyDkbHJVSCoGkAYCqukBFBAAQPaFLVnX04lXgrOgB3auNuEkv+BxMEiT/Pj/mOJC0OYMlcVtmWUTeVDwNLtly29rq7EKRY9WfWwvatls77vvBv8d1/XEDNs13mry7PtMRZfA/VTXmtBkAAAAASUVORK5CYII="),
+    ("zeryth/inventory_pressed.png", "23b92ce7878c6089e2c89438f0e9db57a7cfed3bcf7a0b6bad6ff7598e26dc03",
+     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAmUlEQVR42u2VQQqEMAxFf0sP0914qiwUvULTIwhzCOdGuU1ciIwMI4pNXfl3heb1E35Sp6qooQAAOWdTekrJOWZWAIgxmkBFBADgLaFbVth78SpwlbeA/qv1qKQHfAwmIhDR6fNtjh0z65rBkrhtsywiTyruBpdsud/acHShyPE0fcxa0Lbd13HTvDCObxPwMPTLgKhqlT9vBg4aNIMlETf9AAAAAElFTkSuQmCC"),
+    ("zeryth/settings.png", "1df07d87364cab70684b67eada854f47f6dcf6c58ce351d772352895e8d61e3e",
+     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAwklEQVR42t2VwQ3DIAxFDWIItmgOHYpLswI/66SrcInUIegU9FAh0Qg7qHJUqf+E4vhhfxxiSim0LEsiRcUYrwZAIiLKOatAvfdERGQ1oS3LcTt+C6xyI1AA3fU+t4VbrgIALESKVRkAqe5UKz5K4rppOZZOkj2qom2993zYipFk7p3fWaGh7lRIsyvNdMv5w3GTpkTqzO09GrGjFxMvIe4KDSGIcdaKnJ9q3q7r/bPibXvoH940XdSA83x7fyBn/Uxf6YCBRNZ8al8AAAAASUVORK5CYII="),
+    ("zeryth/settings_pressed.png", "e8db1b711110e75207b290ac83fedd2cc621cc6340c55197d1ef18e895e09bd9",
+     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAA0klEQVR42sWVwQ3DIAxFP4hhuDWHzORDqmYFyAiRemKCdJcMwDb01DSxwKlUaC0hIdk80PeXUSkltAgDANM0rTWhzrleee9XALDWVoHGGAEAuiZ0zzKlG/dBRNs+hCACX6FLUCI6APlFPMcfpEsHc/uz3Cm4RmTBXMcQwrakOhHM9ZNgUh9+K0UTMNdSckVO98OskOwm2YqIiuD/2U1yhWQ3U0pIh6RcFmytzQ6hT0B8CJmzgq80XpZHtaYNw/X94q67YJ7vVcDjeAMAqJRSkz/vCTbqYNB3Q2IoAAAAAElFTkSuQmCC"),
+]
+
 def main() -> int:
     root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "horizon-prepared/26.4.1")
     target = root / "assets/minecraft/textures/gui/bedrock"
@@ -129,14 +161,33 @@ def main() -> int:
         ok += 1
         total += size
         print(f"fetched {path} ({size} B)")
+    # Starling's own previews of the utility buttons (embedded: see the table).
+    import base64
+    for path, sha, encoded in STARLING_UTILITY:
+        data = base64.b64decode(encoded)
+        if hashlib.sha256(data).hexdigest() != sha:
+            print(f"embedded checksum mismatch: {path}")
+            return 1
+        dest = target / path
+        if not (dest.is_file() and dest.read_bytes() == data):
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            fetched += 1
+        ok += 1
+        total += len(data)
     # Version marker for the Android launcher: existing installs whose
     # horizon-resources.json is already present still need this overlay subtree
     # copied from the APK; the marker makes that check cheap and lets an
     # interrupted copy resume (missing files are re-copied, present ones kept).
-    marker = f"bedrock-{REVISION}\n"
+    # Bump the suffix when the bundled overlay gains files: HorizonDownloads
+    # invalidates horizon-data.bin on a marker change and re-downloads the pack.
+    marker = f"bedrock-{REVISION}+starling-touch-v1\n"
     (target / "zeryth-touch-overlay.txt").write_text(marker)
-    print(f"touch textures ok={ok} fetched={fetched} total_bytes={total} marker={marker.strip()}")
-    return 0 if ok == len(FILES) else 1
+    print(
+        f"touch textures ok={ok} fetched={fetched} total_bytes={total} "
+        f"expected={len(FILES) + len(STARLING_UTILITY)} marker={marker.strip()}"
+    )
+    return 0 if ok == len(FILES) + len(STARLING_UTILITY) else 1
 
 
 if __name__ == "__main__":

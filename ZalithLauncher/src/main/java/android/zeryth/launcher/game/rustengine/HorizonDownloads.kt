@@ -23,6 +23,16 @@ private const val AUDIO_MARKER = ".zeryth-horizon-audio.json"
 private const val TOUCH_OVERLAY_DIR = "assets/minecraft/textures/gui/bedrock"
 private const val TOUCH_OVERLAY_MARKER = "zeryth-touch-overlay.txt"
 private const val TOUCH_CACHE_STAMP = "zeryth-touch-cache.txt"
+// Starling's drawn utility-button sprites added in the +starling-touch-v1 overlay.
+private const val TOUCH_OVERLAY_GENERATION = "starling-touch-v1"
+private val TOUCH_UTILITY_FILES = listOf(
+    "zeryth/pause.png",
+    "zeryth/pause_pressed.png",
+    "zeryth/inventory.png",
+    "zeryth/inventory_pressed.png",
+    "zeryth/settings.png",
+    "zeryth/settings_pressed.png",
+)
 private const val AUDIO_ROOT = "https://resources.download.minecraft.net"
 private const val BMCLAPI_ASSETS_ROOT = "https://bmclapi2.bangbang93.com/assets"
 
@@ -156,10 +166,13 @@ object HorizonDownloads {
             return false
         }
         val overlay = File(dir, TOUCH_OVERLAY_DIR)
-        return File(overlay, TOUCH_OVERLAY_MARKER).isFile &&
-            File(overlay, TOUCH_OVERLAY_MARKER).length() > 0L &&
+        val marker = File(overlay, TOUCH_OVERLAY_MARKER)
+        val generation = runCatching { marker.takeIf { it.isFile }?.readText()?.trim() }.getOrNull()
+        return generation != null &&
+            generation.contains(TOUCH_OVERLAY_GENERATION) &&
             File(overlay, "ui/attack.png").isFile &&
-            File(overlay, "gui.png").isFile
+            File(overlay, "gui.png").isFile &&
+            TOUCH_UTILITY_FILES.all { File(overlay, it).isFile }
     }
 
     /**
@@ -174,7 +187,9 @@ object HorizonDownloads {
         if (version.isNullOrEmpty()) {
             return "Touch texture overlay missing ($TOUCH_OVERLAY_DIR/$TOUCH_OVERLAY_MARKER)"
         }
-        if (!File(overlayDir, "ui/attack.png").isFile || !File(overlayDir, "gui.png").isFile) {
+        if (!File(overlayDir, "ui/attack.png").isFile || !File(overlayDir, "gui.png").isFile ||
+            TOUCH_UTILITY_FILES.any { !File(overlayDir, it).isFile }
+        ) {
             return "Touch texture overlay incomplete ($overlayDir)"
         }
         val cacheStamp = File(targetDir, TOUCH_CACHE_STAMP)

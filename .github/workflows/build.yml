@@ -356,7 +356,7 @@ jobs:
           test -f "$OUT/asset-index.json" || { echo "::error::asset-index.json missing from horizon-prepare output"; exit 1; }
           echo "asset-index.json sha1: $(sha1sum "$OUT/asset-index.json" | cut -d' ' -f1)"
 
-      - name: Bundle Starling MCPE touch textures (bedrock overlay, ~75 KB)
+      - name: Bundle Starling MCPE touch textures (bedrock overlay + Starling utility sprites, ~80 KB)
         if: steps.horizon-engine-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
@@ -368,7 +368,12 @@ jobs:
           test -f "$DIR/gui.png"
           test -f "$DIR/LICENSE.md"
           test -f "$DIR/zeryth-touch-overlay.txt"
+          for f in pause pause_pressed inventory inventory_pressed settings settings_pressed; do
+            test -f "$DIR/zeryth/$f.png"
+          done
+          grep -Fq "starling-touch-v1" "$DIR/zeryth-touch-overlay.txt"
           echo "touch texture files: $(find "$DIR" -name '*.png' | wc -l)"
+          test "$(find "$DIR" -name '*.png' | wc -l)" = 65
           du -sh "$DIR"
           find "$DIR" -name '*.png' | sort | head -10
 
