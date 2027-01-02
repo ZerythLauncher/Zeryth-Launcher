@@ -10348,7 +10348,7 @@ append_once(
 impl Title {
     /// Zeryth: the focused title field's box on screen, for the keyboard's tap
     /// trigger.
-    pub(crate) fn zeryth_field_rect(&self, size: (f32, f32)) -> Option<[f32; 4]> {
+    pub fn zeryth_field_rect(&self, size: (f32, f32)) -> Option<[f32; 4]> {
         self.focused_rect(size)
     }
 }
