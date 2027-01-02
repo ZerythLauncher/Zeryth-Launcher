@@ -73,6 +73,7 @@ import android.zeryth.launcher.R
 import android.zeryth.launcher.game.addons.modloader.ModLoader
 import android.zeryth.launcher.game.path.GamePath
 import android.zeryth.launcher.game.path.GamePathManager
+import android.zeryth.launcher.game.rustengine.RustEngineKind
 import android.zeryth.launcher.game.version.installed.Version
 import android.zeryth.launcher.game.version.installed.VersionsManager
 import android.zeryth.launcher.game.version.installed.cleanup.CleanFailedException
@@ -960,11 +961,17 @@ fun VersionIconImage(
     modifier: Modifier = Modifier
 ) {
     val defaultIconRes = remember(version) {
-        version?.getVersionInfo()?.let { info ->
-            when (val loader = info.primaryLoader?.loader) {
-                null -> getGameVersionIconRes(info.type)
-                ModLoader.OPTIFINE -> R.drawable.img_loader_optifine
-                else -> getLoaderIconRes(loader)
+        version?.let { current ->
+            when (current.getRustEngineKind()) {
+                RustEngineKind.STARLING -> R.drawable.img_loader_starling
+                RustEngineKind.HORIZON -> R.drawable.img_loader_horizon
+                null -> current.getVersionInfo()?.let { info ->
+                    when (val loader = info.primaryLoader?.loader) {
+                        null -> getGameVersionIconRes(info.type)
+                        ModLoader.OPTIFINE -> R.drawable.img_loader_optifine
+                        else -> getLoaderIconRes(loader)
+                    }
+                }
             }
         } ?: R.drawable.img_minecraft
     }

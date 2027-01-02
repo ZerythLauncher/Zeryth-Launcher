@@ -219,9 +219,9 @@ private class AddonsViewModel(
  * @param refreshErrorCheck 刷新版本名称错误检查
  */
 /**
- * Dims and touch-blocks a loader card while the Rust Engine option is selected:
- * Java loaders are incompatible with the Rust engine, so they must be
- * neither selectable nor expandable in that state.
+ * Dims and touch-blocks an incompatible card while a Rust Engine option is selected:
+ * Java loaders are incompatible with either Rust engine, and Horizon/Starling are
+ * mutually exclusive, so a disabled card must be neither selectable nor expandable.
  */
 @Composable
 private fun DisabledWhenRustSelected(
@@ -582,25 +582,33 @@ fun DownloadGameWithAddonScreen(
                 }
 
                 AnimatedItem { ctx ->
-                    HorizonList(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animated(ctx),
-                        gameVersion = key.gameVersion,
-                        currentAddon = viewModel.currentAddon,
-                        onValueChanged = { viewModel.refreshIcon() }
-                    )
+                    DisabledWhenRustSelected(
+                        disabled = viewModel.currentAddon.rustEngineSelected &&
+                                viewModel.currentAddon.rustEngineKind.value != RustEngineKind.HORIZON,
+                        modifier = Modifier.animated(ctx)
+                    ) {
+                        HorizonList(
+                            modifier = Modifier.fillMaxWidth(),
+                            gameVersion = key.gameVersion,
+                            currentAddon = viewModel.currentAddon,
+                            onValueChanged = { viewModel.refreshIcon() }
+                        )
+                    }
                 }
 
                 AnimatedItem { ctx ->
-                    StarlingList(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animated(ctx),
-                        gameVersion = key.gameVersion,
-                        currentAddon = viewModel.currentAddon,
-                        onValueChanged = { viewModel.refreshIcon() }
-                    )
+                    DisabledWhenRustSelected(
+                        disabled = viewModel.currentAddon.rustEngineSelected &&
+                                viewModel.currentAddon.rustEngineKind.value != RustEngineKind.STARLING,
+                        modifier = Modifier.animated(ctx)
+                    ) {
+                        StarlingList(
+                            modifier = Modifier.fillMaxWidth(),
+                            gameVersion = key.gameVersion,
+                            currentAddon = viewModel.currentAddon,
+                            onValueChanged = { viewModel.refreshIcon() }
+                        )
+                    }
                 }
 
                 Spacer(Modifier)
