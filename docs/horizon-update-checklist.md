@@ -27,9 +27,9 @@ every pin bump must be checked against them.
 | Engine packs | On-demand pack contains `libhorizon.so`, `horizon-wasm-std.wasm`, full DT_NEEDED closure, load order and `$ORIGIN` RUNPATH; arm64-v8a only | `.github/workflows/build.yml` Horizon job, `.github/scripts/horizon_android_sdk.py`, `.github/scripts/engine_pack.py`, `EnginePacks.kt` |
 | Resources/audio | Prepared 26.4.1 resources + `horizon-resources.json` + `asset-index.json`; mandatory sound/music downloaded and verified; touch texture overlay valid | `horizon-prepare` step, `.github/scripts/fetch_horizon_touch_textures.py`, `HorizonDownloads.kt` |
 | MCPE touch controls | Horizon touch controls active in play, hotbar/buttons/tap-and-hold semantics, look sensitivity, `horizon-touch.json` save/load | Patch blocks C1, C2, H9; `HorizonActivity.kt` overlay/input bridges |
-| Controls overlay / hub | Zeryth controls overlay suppresses the in-engine MCPE controls; bubble opens Zeryth hub via JNI; Hub Customize opens the Rust touch editor; no double controls/touches | Patch blocks C3, C4, C5, H9, H10, H12, H17; `HorizonActivity.kt`, `HorizonHubOverlayActivity.kt`, `RustHubOverlayActivity.kt`, `HorizonImeAnchor.kt` |
-| JNI bridge | All `HorizonActivity` externals resolve: touch, look, custom input/state, playing, FPS, cursor shape, hub-open, ball-visible, touch reload, hub editor, touch settings, IME text/backspace/enter; `jni register natives ok` in bootlog | Patch C3/H12 exported `Java_android_zeryth_launcher_engine_HorizonActivity_native*`; `HorizonActivity.kt` |
-| IME | Hidden `EditText` anchor sends text/backspace/enter to the engine field | Patch H17 / `nativeIme*`; `HorizonImeAnchor.kt`, `HorizonActivity.kt` |
+| Controls overlay / hub | Zeryth controls overlay suppresses the in-engine MCPE controls; bubble opens Zeryth hub via JNI; Hub Customize opens the Rust touch editor; no double controls/touches | Patch blocks C3, C4, C5, H9, H10, H12, H17; `HorizonActivity.kt`, `HorizonHubOverlayActivity.kt`, `RustHubOverlayActivity.kt`, `HorizonTextMirror.java` |
+| JNI bridge | All `HorizonActivity` externals resolve: touch, look, custom input/state, playing, FPS, cursor shape, hub-open, ball-visible, touch reload, hub editor, touch settings, mirror edit/action/key, IME height; `jni register natives ok` in bootlog | Patch C3/H12 exported `Java_android_zeryth_launcher_engine_HorizonActivity_native*`; `HorizonActivity.kt` |
+| IME | Hidden `EditText` mirror (port of Starling's `TextMirror`) mirrors the focused field and applies whole-text edits, with Starling's triggers (typing screens auto-open, tap-to-open/close, Back dismiss, keyboard-only overlay toggle, chat lift, action keys); unreadable fields keep incremental edits | Patch H17 / `game/interface/text_mirror.rs`, `nativeMirrorEdit/Action/Key`, `nativeImeHeight`; `HorizonTextMirror.java`, `HorizonActivity.kt` |
 | Diagnostics | Boot milestones written to `horizon-boot.log` in external/internal/`--game-dir`; panic hook does not kill the process abruptly | Patch H2-diag, H4; `HorizonEngineLauncher.kt` |
 | Download screens | Horizon target locked when opening Mod download from Horizon installed viewer; Shader/ResourcePack/Modpack tabs map to catalog `kind`; Horizon mod cards show wrench for unbuilt native mods, gray while building, and "May be incompatible" for mismatched game version; Java mod install disables Rust-engine cards | `RustContentStore.kt`, `HorizonInstaller.kt`, `HorizonModpack.kt`, `HorizonBuildAvailability.kt`, `_Download.Quick.kt`, `_Download.Single.kt`, `_Search.Result.kt` |
 | Engine download cards | Two addon-style cards labelled **Horizon** and **Starling**, each with only its single current release and supplied icons; version names and preview icon update; engine choice remains mutually exclusive with Java loaders | `DownloadGameModLoaderLists.kt` (`HorizonList`, `StarlingList`), `RustEngineSupport.kt`, `img_loader_horizon.png`, `img_loader_starling.png` |
@@ -187,8 +187,8 @@ Push the bumped pins and watch the Build CI run:
   - `libhorizon.so` exports `android_main`, `JNI_OnLoad`, and all
     `Java_android_zeryth_launcher_engine_HorizonActivity_native*` symbols
     (touch, look, custom input/state, playing, FPS, cursor shape, hub open,
-    ball visible, touch reload, hub editor, touch settings, IME
-    text/backspace/enter).
+    ball visible, touch reload, hub editor, touch settings, mirror
+    edit/action/key, IME height).
   - `horizon-wasm-std.wasm` is non-empty and present in the pack.
 - Check the published `engine-packs-manifest` release:
   - `engines.horizon.build` equals the new commit; source/license/source-offer
@@ -215,6 +215,14 @@ previous build:
 - **JNI/overlay**: custom input picker dispatches keys; touch reload reloads
   layout; FPS/cursor/play state/ball visibility update; touch settings page
   works.
+- **Keyboard**: chat, sign, book and command block open the keyboard with the
+  screen; other text fields open it on a tap on the field, a tap beside it or
+  the system Back key hides it, and a tap on an unchanged field reopens it;
+  action keys send/save/close as in Starling; the chat lifts above the
+  keyboard; the controls overlay's IME button toggles a keyboard-only mirror
+  whose edits never reach the engine; unreadable fields (options, world
+  options, block editor, dialogs, layout editor, mod fields) still type and
+  backspace.
 - **Native and content mods**:
   - Content/wasm mod installs/enables and appears in installed viewer.
   - Native catalog mod card shows wrench when unbuilt; requesting build shows
