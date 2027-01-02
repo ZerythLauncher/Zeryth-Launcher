@@ -23,8 +23,8 @@ private const val AUDIO_MARKER = ".zeryth-horizon-audio.json"
 private const val TOUCH_OVERLAY_DIR = "assets/minecraft/textures/gui/bedrock"
 private const val TOUCH_OVERLAY_MARKER = "zeryth-touch-overlay.txt"
 private const val TOUCH_CACHE_STAMP = "zeryth-touch-cache.txt"
-// Starling's drawn utility-button sprites added in the +starling-touch-v1 overlay.
-private const val TOUCH_OVERLAY_GENERATION = "starling-touch-v1"
+// Starling's drawn utility-button sprites added in the +starling-touch-v2 overlay.
+private const val TOUCH_OVERLAY_GENERATION = "starling-touch-v2"
 private val TOUCH_UTILITY_FILES = listOf(
     "zeryth/pause.png",
     "zeryth/pause_pressed.png",

@@ -112,20 +112,19 @@ FILES = [
 # glyphs and drawn layout (Starling contributors); the plate is Mojang's (see
 # LICENSE.md above). 22x22 each.
 STARLING_UTILITY = [
-    ("zeryth/pause.png", "ed2e6358050405c72f77413dbdd277b7acc711e882d06d76b9d3d3aec5676c07",
-     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAl0lEQVR42mP8//8/Q2Nj4xkGKoL6+noTxoaGhjMMDAwML168oIqhEhISDAwMDAxM1DQU2SwWXDaSayAMMFHDUGx6WfApbmhowGBjE8MGmBhoBEYNHjUYEzA2NDScgeUaSjIIcu6TkJAY6mFMSSmHrpeFkAKKXPzixUuqBcGqVatRXXzx4hXqh7GBgT7VDMzLy4WkY1pVpgCYMTvx6H4+mgAAAABJRU5ErkJggg=="),
-    ("zeryth/pause_pressed.png", "893d360c0ec24dfcddc8a98d900aaeb85d939f69bc1ec0ebd1e40c1d6c60f6ac",
-     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAnUlEQVR42u2Vuw3DIBBAH4hh6OIiM1E4ilcAj2ApFRM4u3gAtrlU+SgCW4qhifwqhO4ep9PpUCJCCwzAOI5LTan3/qxCCAuAtbaKNKUEgK4p/XSZ0ou/Cp/oGtJcrlkLds69zjHG4l0OTSMO8SEuLKESuTldm90/6vGeLfeda7YCdlU8z/dqLej7y7virjsxTbcq4mG4AqBEpMmf9wBPuy5G2XGFFAAAAABJRU5ErkJggg=="),
-    ("zeryth/inventory.png", "14bf380235d44d487eed2157af1a688384eeef03d99b6d99a097e03eb97bba47",
-     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAkklEQVR42u2V0Q2EMAxD3YohssWx2LFC3XVgGiSGyE0RPhASIBAnGvjCf5WaVyty0mBmyDkbHJVSCoGkAYCqukBFBAAQPaFLVnX04lXgrOgB3auNuEkv+BxMEiT/Pj/mOJC0OYMlcVtmWUTeVDwNLtly29rq7EKRY9WfWwvatls77vvBv8d1/XEDNs13mry7PtMRZfA/VTXmtBkAAAAASUVORK5CYII="),
-    ("zeryth/inventory_pressed.png", "23b92ce7878c6089e2c89438f0e9db57a7cfed3bcf7a0b6bad6ff7598e26dc03",
-     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAmUlEQVR42u2VQQqEMAxFf0sP0914qiwUvULTIwhzCOdGuU1ciIwMI4pNXfl3heb1E35Sp6qooQAAOWdTekrJOWZWAIgxmkBFBADgLaFbVth78SpwlbeA/qv1qKQHfAwmIhDR6fNtjh0z65rBkrhtsywiTyruBpdsud/acHShyPE0fcxa0Lbd13HTvDCObxPwMPTLgKhqlT9vBg4aNIMlETf9AAAAAElFTkSuQmCC"),
-    ("zeryth/settings.png", "1df07d87364cab70684b67eada854f47f6dcf6c58ce351d772352895e8d61e3e",
-     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAwklEQVR42t2VwQ3DIAxFDWIItmgOHYpLswI/66SrcInUIegU9FAh0Qg7qHJUqf+E4vhhfxxiSim0LEsiRcUYrwZAIiLKOatAvfdERGQ1oS3LcTt+C6xyI1AA3fU+t4VbrgIALESKVRkAqe5UKz5K4rppOZZOkj2qom2993zYipFk7p3fWaGh7lRIsyvNdMv5w3GTpkTqzO09GrGjFxMvIe4KDSGIcdaKnJ9q3q7r/bPibXvoH940XdSA83x7fyBn/Uxf6YCBRNZ8al8AAAAASUVORK5CYII="),
-    ("zeryth/settings_pressed.png", "e8db1b711110e75207b290ac83fedd2cc621cc6340c55197d1ef18e895e09bd9",
-     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAA0klEQVR42sWVwQ3DIAxFP4hhuDWHzORDqmYFyAiRemKCdJcMwDb01DSxwKlUaC0hIdk80PeXUSkltAgDANM0rTWhzrleee9XALDWVoHGGAEAuiZ0zzKlG/dBRNs+hCACX6FLUCI6APlFPMcfpEsHc/uz3Cm4RmTBXMcQwrakOhHM9ZNgUh9+K0UTMNdSckVO98OskOwm2YqIiuD/2U1yhWQ3U0pIh6RcFmytzQ6hT0B8CJmzgq80XpZHtaYNw/X94q67YJ7vVcDjeAMAqJRSkz/vCTbqYNB3Q2IoAAAAAElFTkSuQmCC"),
+    ("zeryth/pause.png", "b1fd8dc8e400d33f2ccbb4d0cc97b7335734f281a84341250f05a475b1746c03",
+     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAlklEQVR42u2VsQ3DIBBF3yGGYJAMxRiMwQxOEQ/ixlKGIEW8wrm1HZRE4UjlXwEHT19fp0NUFRGZMJSqXgSYAGKMJtCcMwDOErpl+WMhhPATsJSy2zsLaO2to5P8u2JK6WVdO6upm+MTfIIb+vib3v1/FMdB0jKE/KcLTY5LeZhFMAzXveN5vttnPI43M+CyPAGQXp/pCmWmNSg0isXNAAAAAElFTkSuQmCC"),
+    ("zeryth/pause_pressed.png", "f6ab6fba6b4eb4a491e782fcf2c2578edf5142d455e27976a50e1836f2cb6cb1",
+     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAoElEQVR42u2Vyw3DIBBE3yKKoYAU4wo4OB1RATnFhbgAWrCiuIXNLR+LOEq85OQ5AQtPo9VoEVWlhTyAiIyWUFU9CDAC5JxNoF3XAeAsoc8svyyUUn4ChhBe9s4CWnvraCS/Vowx3tcppbdnNTVzvIN38Jc5ruV0Lbv/b8VykGwZQv7ThU2Ocz6ZtaDvjw/Hw3Bmmi4m4Hm+AiCq2uTPuwGUHTPNcOMlogAAAABJRU5ErkJggg=="),
+    ("zeryth/inventory.png", "1c2e76664d6f06ed2d14378de1d69222985602a8fae92ab13a31bed8f7a2cac4",
+     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAl0lEQVR42u2VwQnDMAxFn0yG8IgeQ2NohvTQrBLoEM6hWUE9lEISCim1klN0E5IfH/EtibsjIk5guLsI4ACllBComQGQIqFLVrct5Jz/AtZaV3mKgH57mzgoLvA+WFVR1Z/z0xQL4B9Tt9ht6WUzu1xxNni7SFqWULfX0KS41ilsBH1/Wysex0f8jIfhHgac5+f75x11TF8fxTxV8NWxzQAAAABJRU5ErkJggg=="),
+    ("zeryth/inventory_pressed.png", "9918bf540e1b5651114bc0863041294ab1c56019ed4fb8cc0af3d61d9fd6edc7",
+     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAl0lEQVR42u3VwQnDMAyF4V/Gw3iFQAfRBDqki7l7FLKCt1EPpTQNhZRazim+CdsfwjxkcXdGrAwgIqG6u4sADlBrDUFVFYAUia6tvN1orf0FllI+6hSBfrubGLROeB82M8zs5/qwjgXwV6h74rbOsqqeqTga3g6SniGU9w50dVzrLewJ5vn6zjHANF1C4GW5P2F3H/LnPQCxkDTxNfMAUgAAAABJRU5ErkJggg=="),
+    ("zeryth/settings.png", "c465732ee56b63b97f0f258ad2392ad9578401b07011a2aa442789a5e1869e97",
+     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAv0lEQVR42sWVwQ3DIAxFvyOGYJAOlTE8BjOkh2aQXCJ1CHpoVnBPlQgCQ1On5QQyPH2+jSERAREtMBwiciEACwCM42gCDSEAAAZLaMpyecB7fwgYY9ytXQ+UmYvz/GwKH2oKmLkK0WIqWFPYo15V/O1oKk6vrqlvgnNAy4oa/LdWnAK2ssL1Ju/Tev5fuR19IC5vJO9+oR0qxdQmVNqQt9VSvGpFjA8zb6fpule8rnf75M3zzQy4bU8AAJ31mb4Aq5dqmlQC3FEAAAAASUVORK5CYII="),
+    ("zeryth/settings_pressed.png", "47e1d209d379db16cb3be6032e07ae48c8b844613d223e477beef67bc7769fd9",
+     "iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAA00lEQVR42sWV0Q3DIAxED8QwDNBhmMAf6UZMQL+aQTIAK0RVs4L7lxYXTKWSFgmJ6MwLOk7GMDOOGA4AjDHLSCgznwyABQBSSkOgIQQAgB0JfWU5KeSc34qJaF/HGKtA733xbVtQIiqA8kdSkweyrY21dU/rgkeMKlj6GGPcp1angqV/Gky7h99acQhYeqmlouZ70Su0uGmxIqIm+H9x01Khxc21BG2TplXB3vtqE/oEJJuQ6xV85XFKl2GXNk3n54nn+Yp1vQ0Bb9sdAGCY+ZA37wHUGWZX2zJuMgAAAABJRU5ErkJggg=="),
 ]
-
 def main() -> int:
     root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "horizon-prepared/26.4.1")
     target = root / "assets/minecraft/textures/gui/bedrock"
@@ -181,7 +180,7 @@ def main() -> int:
     # interrupted copy resume (missing files are re-copied, present ones kept).
     # Bump the suffix when the bundled overlay gains files: HorizonDownloads
     # invalidates horizon-data.bin on a marker change and re-downloads the pack.
-    marker = f"bedrock-{REVISION}+starling-touch-v1\n"
+    marker = f"bedrock-{REVISION}+starling-touch-v2\n"
     (target / "zeryth-touch-overlay.txt").write_text(marker)
     print(
         f"touch textures ok={ok} fetched={fetched} total_bytes={total} "

@@ -371,7 +371,7 @@ jobs:
           for f in pause pause_pressed inventory inventory_pressed settings settings_pressed; do
             test -f "$DIR/zeryth/$f.png"
           done
-          grep -Fq "starling-touch-v1" "$DIR/zeryth-touch-overlay.txt"
+          grep -Fq "starling-touch-v2" "$DIR/zeryth-touch-overlay.txt"
           echo "touch texture files: $(find "$DIR" -name '*.png' | wc -l)"
           test "$(find "$DIR" -name '*.png' | wc -l)" = 65
           du -sh "$DIR"
