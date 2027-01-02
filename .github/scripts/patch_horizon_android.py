@@ -10072,6 +10072,7 @@ impl Game<'_> {
     /// field's place is not known.
     fn zeryth_on_text_field_at(&mut self, cursor: (f32, f32)) -> Option<bool> {
         let gui = self.pointer_metrics()?;
+        let size = gui.screen;
         let inside = |r: [f32; 4]| {
             cursor.0 >= r[0]
                 && cursor.0 < r[0] + r[2]
