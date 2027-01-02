@@ -9297,6 +9297,276 @@ replace_once(
     "mod zeryth_tap_click_tests {",
 )
 
+# --- 21l. Zeryth H16: tap-to-interact aims every action at the finger --------
+# Starling's tap scheme aims through the touch point: no crosshair, the block
+# outline follows the finger, and attacks, use/place, entity hits and the look
+# sent with them all use the finger's ray instead of the tick's cached
+# crosshair pick.
+game_raycast_rs = CLIENT / "src" / "game" / "loop_split" / "game_raycast.rs"
+game_world_tick_rs = CLIENT / "src" / "game" / "loop_split" / "game_world_tick.rs"
+use_hand_rs = CLIENT / "src" / "game" / "items" / "use_hand.rs"
+remote_use_item_rs = CLIENT / "src" / "game" / "network" / "remote" / "use_item.rs"
+remote_use_prediction_rs = CLIENT / "src" / "game" / "network" / "remote" / "use_prediction.rs"
+remote_player_state_rs = CLIENT / "src" / "game" / "network" / "remote" / "player_state.rs"
+
+replace_once(
+    game_raycast_rs,
+    "    /// Zeryth H15: the live surface point of an MCPE long-press hold while\n"
+    "    /// the finger stays down, independent of any queued click.\n"
+    "    fn held_touch_aim(&self) -> Option<[f32; 2]> {\n"
+    "        if !self.mcpe_touch_active()\n"
+    "            || self.touch_controls.crosshair()\n"
+    "            || !self.touch_controls.holding\n"
+    "        {\n"
+    "            return None;\n"
+    "        }\n"
+    "        self.touch_controls.aim\n"
+    "    }\n"
+    "    pub(super) fn aim(&self) -> Option<([f64; 3], [f64; 3])> {\n"
+    "        // Zeryth H15: a touch click aims through its own surface point\n"
+    "        // (`screen_direction`) for the one action that consumes it; a\n"
+    "        // long-press hold aims at the held finger's point. Crosshair, split\n"
+    "        // and projectile aim never take a touch point (defense in depth:\n"
+    "        // `mcpe_dispatch_tap` passes None in those schemes).\n"
+    "        if let Some(point) = self\n"
+    "            .tap_aim\n"
+    "            .get()\n"
+    "            .filter(|_| !self.touch_controls.crosshair())\n"
+    "            .or_else(|| self.held_touch_aim())\n"
+    "        {\n"
+    "            let (origin, yaw, pitch) = if let Some(e) = self.spectated_camera_snapshot() {\n"
+    "                let [x, y, z] = e.position;\n"
+    "                ([x, y + f64::from(e.eye_height), z], e.y_rot, e.x_rot)\n"
+    "            } else {\n"
+    "                (self.eye_position()?, self.yaw, self.pitch)\n"
+    "            };\n"
+    "            let fov = self.fov_degrees(1.0, origin);\n"
+    "            let [width, height] = self\n"
+    "                .renderer\n"
+    "                .as_ref()\n"
+    "                .map_or([1, 1], |r| [r.config.width.max(1), r.config.height.max(1)]);\n"
+    "            let dir = horizon_client_render::touch::screen_direction(\n"
+    "                pick_view_vector(yaw, pitch),\n"
+    "                pick_view_vector(yaw, pitch - 90.0),\n"
+    "                point,\n"
+    "                f64::from(width) / f64::from(height),\n"
+    "                f64::from(fov),\n"
+    "            );\n"
+    "            return Some((origin, dir));\n"
+    "        }\n"
+    "        let (eye, dir) = self.view_aim()?;\n"
+    "        Some((eye, self.crosshair_direction(eye).unwrap_or(dir)))\n"
+    "    }\n",
+    "    /// Zeryth H16: the surface point a tap-to-interact finger aims at: a\n"
+    "    /// click's own point, else the touch controls' aim (a finger resting on\n"
+    "    /// the world, a held block, or the tick's tap point). None outside the\n"
+    "    /// tap schemes, in the layout editor or under the launcher overlay.\n"
+    "    pub(in crate::game) fn touch_aim_point(&self) -> Option<[f32; 2]> {\n"
+    "        if !self.mcpe_touch_active()\n"
+    "            || self.touch_controls.crosshair()\n"
+    "            || self.touch_controls.editor_active()\n"
+    "        {\n"
+    "            return None;\n"
+    "        }\n"
+    "        self.tap_aim.get().or(self.touch_controls.aim)\n"
+    "    }\n"
+    "    /// Zeryth H16: the ray through `point` from the camera, the camera's own\n"
+    "    /// fov and aspect (Starling's touch_aim_dir): the direction is normalized.\n"
+    "    fn touch_aim_direction(&self, point: [f32; 2]) -> Option<([f64; 3], [f64; 3])> {\n"
+    "        let (origin, yaw, pitch) = if let Some(e) = self.spectated_camera_snapshot() {\n"
+    "            let [x, y, z] = e.position;\n"
+    "            ([x, y + f64::from(e.eye_height), z], e.y_rot, e.x_rot)\n"
+    "        } else {\n"
+    "            (self.eye_position()?, self.yaw, self.pitch)\n"
+    "        };\n"
+    "        let fov = self.fov_degrees(1.0, origin);\n"
+    "        let [width, height] = self\n"
+    "            .renderer\n"
+    "            .as_ref()\n"
+    "            .map_or([1, 1], |r| [r.config.width.max(1), r.config.height.max(1)]);\n"
+    "        let dir = horizon_client_render::touch::screen_direction(\n"
+    "            pick_view_vector(yaw, pitch),\n"
+    "            pick_view_vector(yaw, pitch - 90.0),\n"
+    "            point,\n"
+    "            f64::from(width) / f64::from(height),\n"
+    "            f64::from(fov),\n"
+    "        );\n"
+    "        Some((origin, dir))\n"
+    "    }\n"
+    "    pub(super) fn aim(&self) -> Option<([f64; 3], [f64; 3])> {\n"
+    "        // Zeryth H15/H16: tap-to-interact aims through the finger's surface\n"
+    "        // point (`screen_direction`): a click's own point, a resting or\n"
+    "        // holding finger, or the tick's tap point. Crosshair, split and the\n"
+    "        // editor never take a touch point.\n"
+    "        if let Some(point) = self.touch_aim_point() {\n"
+    "            return self.touch_aim_direction(point);\n"
+    "        }\n"
+    "        let (eye, dir) = self.view_aim()?;\n"
+    "        Some((eye, self.crosshair_direction(eye).unwrap_or(dir)))\n"
+    "    }\n"
+    "    /// Zeryth H16: Starling's `touch_aim_rotation`: the yaw and pitch along\n"
+    "    /// the finger's ray, kept near the player's own yaw; None when no finger\n"
+    "    /// aims. Used for BlockPlaceContext and the server's PlayerRotation.\n"
+    "    pub(in crate::game) fn touch_aim_rotation(&self) -> Option<(f32, f32)> {\n"
+    "        let (_, dir) = self.touch_aim_direction(self.touch_aim_point()?)?;\n"
+    "        let yaw = (-dir[0]).atan2(dir[2]).to_degrees() as f32;\n"
+    "        let pitch = (-dir[1]).clamp(-1.0, 1.0).asin().to_degrees() as f32;\n"
+    "        let turn = (yaw - self.yaw).rem_euclid(360.0);\n"
+    "        let turn = if turn > 180.0 { turn - 360.0 } else { turn };\n"
+    "        Some((self.yaw + turn, pitch))\n"
+    "    }\n"
+    "    /// Zeryth H16: the look an interaction acts with (Starling's\n"
+    "    /// `interaction_rotation`): the finger's while tap-to-interact aims at\n"
+    "    /// it, else the view's.\n"
+    "    pub(in crate::game) fn interaction_rotation(&self) -> (f32, f32) {\n"
+    "        self.touch_aim_rotation().unwrap_or((self.yaw, self.pitch))\n"
+    "    }\n",
+    "pub(in crate::game) fn touch_aim_point(&self) -> Option<[f32; 2]> {",
+)
+
+# 21m. pick()/mob_hit() ignore the tick's cached crosshair hit while a finger
+# aims (tap-to-interact), so clicks and the outline use the finger's ray.
+replace_once(
+    game_raycast_rs,
+    "        if let client_targeting::Pick::Fixed(hit) = self.crosshair.block.get() {\n"
+    "            return hit;\n"
+    "        }\n",
+    "        // Zeryth H16: a finger aiming (tap-to-interact) picks along its own\n"
+    "        // ray, never the tick's cached crosshair hit.\n"
+    "        if self.touch_aim_point().is_none()\n"
+    "            && let client_targeting::Pick::Fixed(hit) = self.crosshair.block.get()\n"
+    "        {\n"
+    "            return hit;\n"
+    "        }\n",
+    "a finger aiming (tap-to-interact) picks along its own",
+)
+replace_once(
+    game_world_tick_rs,
+    "    pub(super) fn mob_hit(&self) -> Option<(usize, f64, [f64; 3])> {\n"
+    "        if let client_targeting::Pick::Fixed(hit) = self.crosshair.mob {\n",
+    "    pub(super) fn mob_hit(&self) -> Option<(usize, f64, [f64; 3])> {\n"
+    "        // Zeryth H16: a finger aiming (tap-to-interact) picks along its own\n"
+    "        // ray, never the tick's cached crosshair mob.\n"
+    "        if self.touch_aim_point().is_none()\n"
+    "            && let client_targeting::Pick::Fixed(hit) = self.crosshair.mob\n"
+    "        {\n",
+    "never the tick's cached crosshair mob",
+)
+
+# 21n. use_hand.rs: BlockPlaceContext's player look is the finger's while tap
+# to interact aims (Starling interaction_rotation).
+replace_once(
+    use_hand_rs,
+    "            source: PlacementSource::Player {\n"
+    "                yaw: self.yaw,\n"
+    "                pitch: self.pitch,\n"
+    "                sneaking: self.keys.held(Mapping::Sneak),\n"
+    "            },\n",
+    "            source: {\n"
+    "                // Zeryth H16: the look the finger aims with (tap to interact).\n"
+    "                let (yaw, pitch) = self.interaction_rotation();\n"
+    "                PlacementSource::Player {\n"
+    "                    yaw,\n"
+    "                    pitch,\n"
+    "                    sneaking: self.keys.held(Mapping::Sneak),\n"
+    "                }\n"
+    "            },\n",
+    "let (yaw, pitch) = self.interaction_rotation();",
+)
+
+# 21o. use_prediction.rs: the placement preview/can-place contexts use the same
+# finger look.
+replace_once(
+    remote_use_prediction_rs,
+    "            source: horizon_world::level::PlacementSource::Player {\n"
+    "                yaw: self.yaw,\n"
+    "                pitch: self.pitch,\n"
+    "                sneaking: self.remote_shift_down(),\n"
+    "            },\n"
+    "            item: stack.item.to_string(),\n"
+    "            can_use_game_master_blocks: self.can_use_game_master_blocks(),\n"
+    "        };\n"
+    "        self.with_placed_stack(stack, |b, level, live| {\n"
+    "            b.block_place_can_place_dry(&mut DryLevel::new(level), live, &ctx)\n",
+    "            // Zeryth H16: the first placement preview uses the finger look.\n"
+    "            source: {\n"
+    "                let (yaw, pitch) = self.interaction_rotation();\n"
+    "                horizon_world::level::PlacementSource::Player {\n"
+    "                    yaw,\n"
+    "                    pitch,\n"
+    "                    sneaking: self.remote_shift_down(),\n"
+    "                }\n"
+    "            },\n"
+    "            item: stack.item.to_string(),\n"
+    "            can_use_game_master_blocks: self.can_use_game_master_blocks(),\n"
+    "        };\n"
+    "        self.with_placed_stack(stack, |b, level, live| {\n"
+    "            b.block_place_can_place_dry(&mut DryLevel::new(level), live, &ctx)\n",
+    "Zeryth H16: the first placement preview uses the finger look",
+)
+replace_once(
+    remote_use_prediction_rs,
+    "            source: horizon_world::level::PlacementSource::Player {\n"
+    "                yaw: self.yaw,\n"
+    "                pitch: self.pitch,\n"
+    "                sneaking: self.remote_shift_down(),\n"
+    "            },\n"
+    "            item: stack.item.to_string(),\n"
+    "            can_use_game_master_blocks: self.can_use_game_master_blocks(),\n"
+    "        };\n"
+    "        let registry = &self.pack.assets.registry.clone();\n",
+    "            // Zeryth H16: the second placement preview uses the finger look.\n"
+    "            source: {\n"
+    "                let (yaw, pitch) = self.interaction_rotation();\n"
+    "                horizon_world::level::PlacementSource::Player {\n"
+    "                    yaw,\n"
+    "                    pitch,\n"
+    "                    sneaking: self.remote_shift_down(),\n"
+    "                }\n"
+    "            },\n"
+    "            item: stack.item.to_string(),\n"
+    "            can_use_game_master_blocks: self.can_use_game_master_blocks(),\n"
+    "        };\n"
+    "        let registry = &self.pack.assets.registry.clone();\n",
+    "Zeryth H16: the second placement preview uses the finger look",
+)
+
+# 21p. use_item.rs: ServerboundUseItem's yaw/pitch is the finger's look while
+# aiming (Starling interaction_rotation).
+replace_once(
+    remote_use_item_rs,
+    "        let seq = self.next_sequence();\n"
+    "        self.send(S::UseItem(play::UseItem {\n"
+    "            hand: hand_id(hand),\n"
+    "            sequence: seq,\n"
+    "            yaw: self.yaw,\n"
+    "            pitch: self.pitch,\n"
+    "        }));\n",
+    "        let seq = self.next_sequence();\n"
+    "        // Zeryth H16: the server takes the look a finger aims with (tap to interact).\n"
+    "        let (yaw, pitch) = self.interaction_rotation();\n"
+    "        self.send(S::UseItem(play::UseItem {\n"
+    "            hand: hand_id(hand),\n"
+    "            sequence: seq,\n"
+    "            yaw,\n"
+    "            pitch,\n"
+    "        }));\n",
+    "the server takes the look a finger aims with",
+)
+
+# 21q. player_state.rs: the PlayerRotation movement packets carry the finger's
+# look while aiming, so the server sees the player look at what the tap acts on.
+replace_once(
+    remote_player_state_rs,
+    "        let (yaw, pitch) = (self.yaw, self.pitch);\n"
+    "        let riding = self.riding.is_some();\n",
+    "        // Zeryth H16: the look a finger aims with (tap to interact) goes to the\n"
+    "        // server while it aims, as Starling's interaction_rotation; else the view's.\n"
+    "        let (yaw, pitch) = self.interaction_rotation();\n"
+    "        let riding = self.riding.is_some();\n",
+    "let (yaw, pitch) = self.interaction_rotation();\n        let riding = self.riding.is_some();",
+)
+
 # 22. Zeryth H16: the launcher overlay panel routes every Android touch
 # through the JNI queue (Game::zeryth_drain), so winit never delivers
 # WindowEvent::Touch and App::window_event's H13 Back-button hook never
